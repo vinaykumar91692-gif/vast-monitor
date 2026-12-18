@@ -1,0 +1,87 @@
+name: Build and release the Linux agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  publish-source:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Put the published source in the repository tree
+        run: |
+          if [ -f agent/Cargo.toml ]; then
+            exit 0
+          fi
+          tar -xzf Vast-Monitor-Agent-source.tar.gz
+          tar -xzf Vast-Monitor-macOS-source.tar.gz
+          git add agent desktop
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Add Linux agent and macOS app source"
+          git push origin HEAD:main
+
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and test
+        run: |
+          if [ ! -f agent/Cargo.toml ]; then
+            tar -xzf Vast-Monitor-Agent-source.tar.gz
+          fi
+          cargo test --manifest-path agent/Cargo.toml
+          cargo build --release --manifest-path agent/Cargo.toml
+      - name: Package installer and binary
+        env:
+          AGENT_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p package/agent
+          install -m 755 agent/target/release/vast-monitor-agent package/agent/
+          install -m 755 agent/install-user.sh package/agent/
+          install -m 644 agent/setup-ui.py agent/README.md package/agent/
+          asset="Vast-Monitor-Agent-linux-$AGENT_ARCH.tar.gz"
+          tar -C package -czf "$asset" agent
+          sha256sum "$asset" > "$asset.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: Vast-Monitor-Agent-linux-*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: agent-*
+          merge-multiple: true
+      - name: Publish the Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "$RELEASE_TAG" Vast-Monitor-Agent-linux-* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Vast Monitor Agent $RELEASE_TAG" \
+            --notes "Password-protected Linux telemetry agent for x86_64 and arm64."
