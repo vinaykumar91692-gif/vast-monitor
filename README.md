@@ -1,69 +1,164 @@
+<div align="center">
+
+<img src="desktop/windows/icon.svg" width="96" alt="Vast Monitor icon">
+
 # Vast Monitor
 
-Vast Monitor is a desktop dashboard for Vast.ai hosts. Review your fleet, earnings and alerts, then open **Vitals** for live hardware telemetry from your Linux machines. The macOS, Windows and Linux desktop apps share one design and feature set.
+**A desktop dashboard and telemetry agent for [Vast.ai](https://vast.ai) hosts — rentals, earnings, live GPU vitals and alerts on macOS, Windows and Linux.**
 
-| App | Download | Requirements |
+[![Build and release](https://github.com/vinaykumar91692-gif/vast-monitor/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vinaykumar91692-gif/vast-monitor/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/vinaykumar91692-gif/vast-monitor?sort=semver)](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-1a1a1a)
+![Agent](https://img.shields.io/badge/agent-Linux%20x86__64%20%7C%20ARM64-2f8a5c)
+
+</div>
+
+---
+
+## Screenshots
+
+| macOS Overview | macOS Earnings |
+| --- | --- |
+| ![Overview](docs/screenshots/mac-overview.png) | ![Earnings](docs/screenshots/mac-earnings.png) |
+
+| macOS Vitals | macOS Machines |
+| --- | --- |
+| ![Vitals](docs/screenshots/mac-vitals.png) | ![Machines](docs/screenshots/mac-machines.png) |
+
+| Windows Overview | Windows Earnings |
+| --- | --- |
+| ![Windows overview](docs/screenshots/windows-overview.png) | ![Windows earnings](docs/screenshots/windows-earnings.png) |
+
+The macOS app is native SwiftUI. The Windows and Linux desktop apps share one web-based client and look and behave the same as the Mac app.
+
+## Download
+
+| Platform | Download | Notes |
 | --- | --- | --- |
-| macOS | [Disk image][mac-dmg] · [ZIP][mac-zip] | macOS 14 or later, Apple silicon or Intel |
-| Windows | [Installer][win] | Windows 10 or 11 x64 with Microsoft Edge, Chrome or Brave |
-| Linux | [Desktop app][linux] | x86_64 with `python3` and Chromium, Chrome or Brave |
-| Linux agent | [Release assets][releases] · [Host setup](Linux-Agent-Setup.md) | Linux x86_64 or ARM64, private network access from the desktop |
+| **macOS** 14+ | [Vast-Monitor-macOS.dmg](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.dmg) · [ZIP](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.zip) | Universal (Apple silicon + Intel), includes widgets |
+| **Windows** 10/11 x64 | [Vast-Monitor-Setup-Windows-x64.exe](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe) | Installer with Start-menu shortcut and uninstaller; needs Edge, Chrome or Brave |
+| **Linux** desktop (x86_64) | [Vast-Monitor-Linux-x64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz) | Extract, then `./install.sh`; needs `python3` and Chromium/Chrome/Brave |
+| **Linux agent** x86_64 | [Vast-Monitor-Agent-linux-x86_64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-x86_64.tar.gz) | Telemetry agent for hosts; see [Linux agent setup](Linux-Agent-Setup.md) |
+| **Linux agent** ARM64 | [Vast-Monitor-Agent-linux-aarch64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-aarch64.tar.gz) | Same agent, ARM64 build |
 
-Current assets and their SHA-256 checksums are published together on [GitHub Releases][releases]. The Mac app is ad hoc signed, the Windows EXE and installer are unsigned, and the Linux build is a signed-free tarball with an install script.
+SHA-256 checksums for every asset are attached to each [release](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest).
 
-## What's inside
+The macOS app is signed with a local ad-hoc identity and the Windows installer is unsigned — on first launch choose **Open** (macOS) or **More info → Run anyway** (Windows).
 
-- **Overview** — today's and period earnings, account balance and rented GPUs, a daily earnings chart, the GPU rental panel with next payout, and **System vitals** with seven live tiles (CPU, RAM, busiest GPU, GPU power, root disk, network, Docker) plus the latest per-GPU readings table.
-- **Machines** — filterable machine cards with GPU / CPU / network / storage / motherboard details, offer terms, average earnings and expandable active contracts.
-- **Vitals** — CPU, RAM, GPU, storage, network, sensor and Docker charts with live streaming, range filters and per-GPU / per-container views.
-- **Earnings** — period figures with GPU rental / storage / bandwidth legends, daily earnings chart, daily breakdown table (GPU, storage, upload, download) and **Payout history** with the next pending payout.
-- **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98%, or host CPU / RAM / disk usage reaches 95%. On macOS these are system notifications; on Windows and Linux they use desktop notifications from the app window (**Enable alerts** in the header, or allow when your browser asks).
-- **Windows widgets** — on macOS, add **Vast Monitor** widgets from the desktop's Edit Widgets gallery: Overview (Large / Extra Large), GPU fleet, Earnings and Host vitals.
+## Features
 
-## Connect
+- **Overview** — today's and period earnings, account balance, rented GPUs, a daily earnings chart, the GPU rental panel with the next payout, and **System vitals** with seven live tiles (CPU, RAM, busiest GPU, GPU power, root disk, network, Docker) plus a per-GPU readings table.
+- **Machines** — filterable machine cards with GPU / CPU / network / storage / motherboard specs, offer terms, average earnings and expandable active contracts.
+- **Vitals** — CPU, RAM, GPU, storage, network, sensors and Docker charts with live streaming, range filters, per-GPU and per-container breakdowns.
+- **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
+- **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %.
+- **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
+- **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 
-1. Open the desktop app and choose **Connect Vast.ai** to use an API key for the fleet, earnings and alerts. Read-only keys work for monitoring. Confirmed host changes require `machine_write` and payouts require `billing_read`.
-2. Install the [Linux agent](Linux-Agent-Setup.md) on each host, or use an existing Beszel Hub.
-3. Open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password, then compare the **Host ID** displayed by the app with the one on the host. For Beszel, enter the Hub address, port, system name and user credentials.
-4. Choose **Add or update host** to save another machine. Use **Switch host** to change the dashboard. The app restores the last selected host and your Vast.ai account when reopened.
+## Quick start
 
-macOS stores credentials in Keychain and Windows encrypts them with DPAPI for your Windows account. On Linux, saved credentials live in `~/.local/share/Vast Monitor` with owner-only permissions. **Forget this host** removes the selected machine's saved connection. **Disconnect** in the Vast.ai account dialog removes the saved API key.
+1. **Connect Vast.ai** — open the app and choose **Connect Vast.ai**. Paste a Vast.ai API key. Read access covers the fleet, earnings and alerts; `billing_read` is needed for payout history and `machine_write` for confirmed host changes (start/stop, price edits and listing changes).
+2. **Install the agent on each host** — follow [Linux-Agent-Setup.md](Linux-Agent-Setup.md), or point the app at an existing Beszel Hub.
+3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
+4. **Turn on alerts** — macOS asks for notification permission on first launch; on Windows and Linux use **Enable alerts** in the header (or allow notifications when the browser asks).
 
-### Install on Linux
+macOS keeps credentials in Keychain and Windows uses DPAPI for your Windows account. On Linux saved credentials live in `~/.local/share/Vast Monitor` with owner-only permissions. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
 
-```sh
-tar -xzf Vast-Monitor-Linux-x64.tar.gz
-./install.sh          # installs to ~/.local/share/vast-monitor + app menu entry
-vast-monitor          # or launch "Vast Monitor" from your app menu
+## Pages
+
+| Page | What it shows |
+| --- | --- |
+| **Overview** | Summary bar (today, period earnings, balance, GPUs rented), daily earnings chart, GPU rental card, next payout, System vitals and latest GPU readings. |
+| **Machines** | Search and filters (GPU model, status, verification, listing state, sort), machine cards with five spec groups, terms chips, average earnings and expandable active contracts. |
+| **Vitals** | Live host telemetry: CPU, memory, GPU, disk, network, sensors and Docker charts, latest GPU and container tables, source details and host switcher. |
+| **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
+| **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
+
+### System vitals in the Overview
+
+The **System vitals** panel shows seven tiles — CPU (with load average), RAM (used / total), busiest GPU (count + temperature), GPU power (combined draw), root disk, network (↓ / ↑) and Docker containers — plus a **Latest GPU readings** table with each GPU's utilization, VRAM, temperature and power, and the combined power draw. When there are no readings yet, or the host is disconnected, the panel links straight to the Vitals page.
+
+### Alerts
+
+| Condition | Source | Default threshold |
+| --- | --- | --- |
+| Machine offline | Vast.ai machine list | `online = false` |
+| GPU temperature | Machine list / live reading | ≥ 85 °C |
+| Low reliability | Machine list | < 98 % |
+| Host reports | Machine list | > 0 reports |
+| Host CPU / RAM / root disk | Live reading | ≥ 95 % |
+
+Notifications are deduplicated per condition and repeat at most every 6 hours while the condition persists.
+
+## Repository layout
+
+```
+agent/                    Rust telemetry agent (protocol, metrics, installer UI)
+desktop/
+  mac/                    macOS app (SwiftUI): Overview, Machines, Vitals, Earnings, Alerts, menus, keychain
+  widgets/                macOS WidgetKit extension: Overview, GPU fleet, Earnings, Host vitals
+  windows/                Windows/Linux desktop app (Python backend + HTML/CSS/JS client)
+  linux/                  Linux desktop packaging (launcher, install.sh, .desktop, build-linux.sh)
+  Native.plist            shared macOS bundle metadata and version
+  build-native             compiles and signs the macOS app + widget
+  release-mac.sh          builds the universal macOS DMG/ZIP
+.github/workflows/        CI: tests, builds all apps and publishes versioned releases
+docs/                     screenshots and architecture notes
+Linux-Agent-Setup.md      agent install and host setup guide
+install-agent.sh          one-line agent installer
 ```
 
-The Linux app opens in a Chromium-based browser window (Chromium, Chrome or Brave). Install one with your distribution's package manager if it is missing.
-
-## Read Vitals
-
-The latest GPU table shows utilization, VRAM, temperature and power for each reporting device. Combined GPU power sums readings from the same sample, with partial totals labeled when a card has no power reading. Charts show live activity or the last hour, with filters for individual GPUs and containers. System metrics cover CPU, RAM, root disk, network and available sensors. Hardware support, permissions and the selected source determine which readings a host can report.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components, data flow, API surface and the security model.
 
 ## Build from source
 
-| Target | Command |
-| --- | --- |
-| macOS, with Xcode or current Apple Command Line Tools | `sh desktop/release-mac.sh` |
-| Windows, with x64 CPython 3.12, .NET Framework 4.x and [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `python desktop/windows/build.py` |
-| Linux desktop, with `python3` | `sh desktop/linux/build-linux.sh` |
-| Linux agent, with stable Rust and a C toolchain | `cargo build --release --manifest-path agent/Cargo.toml` |
+| Target | Requirements | Command |
+| --- | --- | --- |
+| macOS app + widgets | Xcode or current Apple Command Line Tools | `sh desktop/release-mac.sh` |
+| Windows app + installer | x64 CPython 3.12, .NET Framework 4.x, [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `python desktop/windows/build.py` |
+| Linux desktop app | `python3` (packaging only) | `sh desktop/linux/build-linux.sh` |
+| Linux agent | stable Rust and a C toolchain | `cargo build --release --manifest-path agent/Cargo.toml` |
 
-Desktop packages appear in `dist/`. The [build workflow](.github/workflows/build.yml) tests the clients and Linux agent, packages all apps, and publishes versioned releases when a `v*` tag is pushed.
+Packages are written to `dist/`.
 
-## Versioning
+### Tests
 
-Releases follow a small incremental `0.x.y` scheme starting at `v0.1.0` — features bump the minor version, fixes bump the patch version. Every release is built and published by the workflow above.
+```sh
+python -B -m unittest discover -s desktop/windows -v      # backend + Vitals data
+cargo test --manifest-path agent/Cargo.toml                # agent
+node --check desktop/windows/app.js                        # client syntax
+```
+
+The Windows build script also runs the app's `--self-test` before packaging the installer.
+
+## Releasing
+
+Releases use a small incremental `0.x.y` scheme starting at `v0.1.0` — features bump the minor version, fixes bump the patch version.
+
+```sh
+# bump the version in desktop/Native.plist and desktop/windows/monitor.py
+git commit -am "0.x.y: summary"
+git tag v0.x.y
+git push origin main v0.x.y
+```
+
+Pushing a `v*` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums and publishes a GitHub release. Tag pushes matching `vX.Y.Z` only.
+
+See [CHANGELOG.md](CHANGELOG.md) for the release history.
+
+## Troubleshooting
+
+- **keychain prompt on macOS** — since 0.2.1 the app stores its saved connections in a Keychain item owned by the signed app; approve access once after upgrading from an older build and it will not ask again.
+- **Linux/Windows window does not open** — install a Chromium-based browser (Chromium, Chrome, Edge or Brave). The app opens in a dedicated app window powered by it.
+- **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC.
+- **Payout history missing** — the Vast.ai key needs `billing_read`.
+- **A machine shows `—` for specs** — the Vast.ai API omits fields for machines that never reported them; the app shows what is available.
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and pull request checklist. Please report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) © Vast Monitor contributors.
-
-[releases]: https://github.com/vinaykumar91692-gif/vast-monitor/releases
-[mac-dmg]: https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.dmg
-[mac-zip]: https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.zip
-[win]: https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe
-[linux]: https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz
+[MIT](LICENSE) © Vast Monitor contributors

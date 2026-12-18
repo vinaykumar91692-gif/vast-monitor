@@ -1,0 +1,114 @@
+# Architecture
+
+Vast Monitor has four parts: the macOS native app, the shared Windows/Linux desktop client, the Linux telemetry agent, and the Vast.ai API it reads. There is no backend server — every desktop app talks directly to Vast.ai and to the hosts you connect.
+
+```
+                     ┌──────────────────────────────┐
+                     │  console.vast.ai  (REST API) │
+                     └──────────────┬───────────────┘
+                                    │ Vast API key
+        ┌───────────────────────────┴────────────────────────────┐
+        │                                                        │
+┌───────┴──────────┐                                  ┌──────────┴───────────────┐
+│  macOS app        │                                  │  Windows / Linux app     │
+│  SwiftUI + WidgetKit                                │  Python stdlib + web UI  │
+└───────┬──────────┘                                  └──────────┬───────────────┘
+        │ HTTPS: live readings + history                        │
+        │                                                       │
+        └───────────────┬───────────────────────────────────────┘
+                        │  private network, agent port (default 9455)
+              ┌─────────┴──────────┐
+              │  vast-monitor-agent │  Rust binary on each Linux host
+              └────────────────────┘  (or Beszel Hub, HTTP)
+```
+
+## Components
+
+| Component | Location | Technology | Notes |
+| --- | --- | --- | --- |
+| macOS app | `desktop/mac/` | SwiftUI (macOS 14+, universal) | Native window, menus, `UserNotifications`, Keychain, widgets |
+| macOS widgets | `desktop/widgets/` | WidgetKit extension | Reads JSON snapshots written by the app |
+| Windows / Linux desktop app | `desktop/windows/` + `desktop/linux/` | Python 3 standard library + HTML/CSS/JS | Local HTTP server + Chromium app window; no third-party packages |
+| Linux agent | `agent/` | Rust | HTTPS server, systemd user service, tiny installer UI |
+| CI / releases | `.github/workflows/build.yml` | GitHub Actions + Inno Setup | Tests, packages and publishes every `v*` tag |
+
+## macOS app
+
+- `Monitor.swift` — window chrome, page shell (Overview / Machines / Vitals / Earnings / Alerts), sign-in flow, earnings tables.
+- `Dashboard.swift` — observable state: snapshot refreshes, host vitals stream, history archive, notification hooks.
+- `Services.swift` — Vast.ai API client (`users/current`, `machines`, `machine-earnings`, `invoices`, machine contracts) and the `Snapshot` model.
+- `MachineData.swift` + `MachinesPage.swift` — machine parsing and the filterable card grid.
+- `Vitals.swift` / `VitalsCharts.swift` / `Telemetry.swift` — live telemetry, charts, per-GPU / per-container views and the Overview income plot.
+- `Beszel.swift`, `DirectAgent.swift` — two host sources: direct agent (HTTPS + token) and Beszel (HTTP + token).
+- `SavedConnections.swift` — Keychain persistence for the Vast key and host credentials.
+- `Notifications.swift` — local anomaly notifications (deduplicated per condition, 6 h cooldown).
+- `WidgetPublishing.swift` — writes the widget JSON snapshots used by the WidgetKit extension.
+
+The macOS bundle version lives in `desktop/Native.plist`; `desktop/build-native` compiles and signs the app and widget, and `desktop/release-mac.sh` wraps them in `dist/Vast-Monitor-macOS.dmg` / `.zip`.
+
+The app is normally ad-hoc signed. For local development a stable signing identity can be supplied with `VAST_SIGN_IDENTITY` (and optionally `VAST_SIGN_KEYCHAIN`) so Keychain approvals survive rebuilds.
+
+## Windows and Linux desktop app
+
+- `window.py` starts a small local server on `127.0.0.1` (random port, desktop launch-token cookie) and opens a Chromium app window (`--app=...`) using Edge, Chrome, Brave or Chromium. Without a Chromium browser the app explains what to install.
+- `monitor.py` implements the local `/api/*` endpoints and the Vast.ai client. The API key is saved through `credentials.py`: DPAPI on Windows, owner-only files under `$XDG_DATA_HOME/Vast Monitor` on Linux; both are wiped by **Disconnect**.
+- `app.js`, `vitals.js`, `motion.js`, `style.css`, `index.html` are the shared client. `app.js` renders Overview / Machines / Earnings / Alerts, `vitals.js` renders the Vitals page and its charts.
+- `build.py` builds the Windows app folder (embedded CPython 3.12 runtime + `Vast Monitor.exe` launcher + `app/`) and compiles `installer.iss` with Inno Setup 6 into `Vast-Monitor-Setup-Windows-x64.exe`.
+- `desktop/linux/build-linux.sh` packages the same client with a launcher, `.desktop` entry and `install.sh` into `Vast-Monitor-Linux-x64.tar.gz`.
+
+### Local API surface (desktop client)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/view` | Current snapshot for the selected period/session |
+| POST | `/api/view` | Refresh the snapshot (`span` 7/14/30/90) |
+| POST | `/api/connect` | Save and verify a Vast.ai API key |
+| POST | `/api/disconnect` | Remove the saved API key |
+| POST | `/api/contracts` | Active contracts for one machine |
+| POST | `/api/payouts` | Payout history for the selected period |
+| POST | `/api/hub/connect` · `/api/hub/view` · `/api/hub/select` · `/api/hub/disconnect` · `/api/hub/discover` | Host connections (direct agent or Beszel), latest reading and host list |
+| GET | `/api/hub/live` | Server-sent events stream with new readings |
+| GET | `/api/rate` | USD → INR reference rate for the currency picker |
+| POST | `/api/review` · `/api/confirm` | Two-step confirmed host actions (requires `machine_write`) |
+
+All endpoints are bound to `127.0.0.1` and require the per-launch cookie set by the app window. Host credentials never leave the machine except to the host you connect.
+
+### Vitals data
+
+A reading contains CPU %, memory %, per-GPU entries (`u` utilization, `mu`/`mt` VRAM used/total, `temp`, `p` power), disk %, network bytes per second, load averages, sensors and optional Docker container stats. Readings arrive over `< 2 s` polling or the Agent's event stream; history keeps roughly one hour (240 samples at 15 s) in the app and in agent memory.
+
+## Linux agent
+
+`agent/` is a single Rust binary (`vast-monitor-agent`). It serves HTTPS (self-signed certificate created by the installer) on a private interface. `install-user.sh` / `setup-ui.py` configure the listen address, port (default 9455) and password, print the **Host ID** (first 20 hex characters of the certificate SHA-256 fingerprint) and register a systemd user service. Metrics come from `/proc`, `/sys`, `nvidia-smi` and `docker stats`. See [Linux-Agent-Setup.md](../Linux-Agent-Setup.md).
+
+## Vast.ai API calls
+
+| Endpoint | Used for |
+| --- | --- |
+| `GET /api/v0/users/current` | Account id and balance |
+| `GET /api/v0/machines?owner=me&user_id=…` | Machine specs, status, pricing, verification |
+| `GET /api/v0/users/{id}/machine-earnings?owner=me&sday=…&eday=…` | Daily and per-machine earnings, period summary |
+| `GET /api/v1/invoices` | Payout history and the next pending payout |
+| `GET /api/v0/machines/{id}/contracts` | Active contracts per machine |
+
+The key is sent as `Authorization: Bearer <key>`. A read-only key is enough for monitoring; payouts require `billing_read` and host changes need `machine_write` in addition.
+
+## Storage and security
+
+| Data | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Vast.ai API key | Keychain item (`local.vastmonitor.desktop.connections.v2`, account `vast`) | DPAPI-encrypted file in `%LOCALAPPDATA%\Vast Monitor\Connections` | Owner-only file (`0600`) in `$XDG_DATA_HOME/Vast Monitor/Connections` |
+| Host credentials | Same Keychain item (account `hosts`) | Same DPAPI store | Same owner-only files |
+| Widget snapshots | `~/Library/Application Support/Vast Monitor Widgets/*.json` (0600) | n/a | n/a |
+
+Secrets never appear in logs or the repository. The desktop apps talk only to `console.vast.ai`, the configured host/agent address and the local loopback server. macOS notifications are local `UNUserNotificationCenter` notifications; Windows/Linux notifications use the browser `Notification` API from the local page.
+
+## Release pipeline
+
+`.github/workflows/build.yml` runs on every pull request and push:
+
+1. `macos` — builds the universal app + widgets, verifies signatures and writes `SHA256-macOS.txt`.
+2. `windows` — runs the unittest suite, checks the browser scripts, builds the app and Inno Setup installer, writes `SHA256-Windows.txt`.
+3. `linux-desktop` — runs the tests and builds `Vast-Monitor-Linux-x64.tar.gz` with `SHA256-Linux.txt`.
+4. `agent` — builds x86_64 and aarch64 agent tarballs with checksums.
+5. On `vX.Y.Z` tags only, `publish` downloads all artifacts and creates a GitHub release with notes and checksums.

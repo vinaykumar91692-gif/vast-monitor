@@ -47,10 +47,22 @@ import os
               for: .overview, force: force)
     }
 
-    static func vitals(_ reading: Reading, force: Bool = false) {
+    static func vitals(_ reading: Reading, host: String? = nil, force: Bool = false) {
         let temperature = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
+        let powers = reading.gpus.values.compactMap { number($0["p"]) }
+        let network = [reading.network(0), reading.network(1)].compactMap { $0 }
+        let gpus = reading.gpus.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { id in
+            let card = reading.gpus[id] ?? [:]
+            return WidgetGPU(id: id, u: number(card["u"]), temp: reading.gpuTemperature(id),
+                             p: number(card["p"]), mu: number(card["mu"]), mt: number(card["mt"]))
+        }
         let stored = write(WidgetData(updated: reading.date, temperature: temperature,
-                                      gpu: reading.peakGPU, cpu: reading.cpu, ram: reading.ramPercent),
+                                      gpu: reading.peakGPU, cpu: reading.cpu, ram: reading.ramPercent,
+                                      host: host.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
+                                      disk: reading.diskPercent,
+                                      power: powers.isEmpty ? nil : powers.reduce(0, +),
+                                      network: network.isEmpty ? nil : network.reduce(0, +),
+                                      gpus: gpus.isEmpty ? nil : gpus),
                            for: .vitals, force: force)
         if stored { reload(.overview, force: force) }
     }

@@ -48,9 +48,15 @@ struct MonitorWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(widget == .overview ? "Vast Monitor" : widget.name, systemImage: widget.symbol)
-                .font(.subheadline.weight(.semibold))
-                .widgetAccentable()
+            HStack(spacing: 6) {
+                Label(widget == .overview ? "Vast Monitor" : widget.name, systemImage: widget.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .widgetAccentable()
+                Spacer(minLength: 0)
+                if widget == .vitals, let host = entry.data?.host {
+                    Text(host).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
             Spacer(minLength: 2)
             if let data = entry.data {
                 metrics(data)
@@ -114,13 +120,7 @@ struct MonitorWidgetView: View {
                 .accessibilityHidden(true)
             }
         case .vitals:
-            headline(data.temperature.map { String(format: "%.0f°C", $0) } ?? "—", "Hottest GPU")
-            HStack(spacing: 12) {
-                if let gpu = data.gpu { Text("GPU " + String(format: "%.0f%%", gpu)) }
-                if let cpu = data.cpu { Text("CPU " + String(format: "%.0f%%", cpu)) }
-            }
-            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            .lineLimit(1).minimumScaleFactor(0.75)
+            VitalsWidgetView(data: data, size: size)
         }
     }
 
@@ -134,6 +134,108 @@ struct MonitorWidgetView: View {
         .accessibilityElement(children: .combine)
     }
 
+}
+
+/// Host vitals only — no earnings, balances or payouts.
+struct VitalsWidgetView: View {
+    let data: WidgetData
+    let size: WidgetFamily
+
+    var body: some View {
+        switch size {
+        case .systemSmall:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(temperature).font(.system(.title2, design: .rounded, weight: .semibold))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                Text("Hottest GPU").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 10) {
+                    if let gpu = data.gpu { Text("GPU " + percent(gpu)) }
+                    if let cpu = data.cpu { Text("CPU " + percent(cpu)) }
+                }
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                if let ram = data.ram {
+                    Text("RAM " + percent(ram)).font(.caption).monospacedDigit()
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        case .systemMedium:
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    tile("GPU temp", temperature)
+                    tile("GPU", data.gpu.map(percent) ?? "—")
+                    tile("CPU", data.cpu.map(percent) ?? "—")
+                    tile("RAM", data.ram.map(percent) ?? "—")
+                }
+                HStack(spacing: 12) {
+                    detail("Power", data.power.map { String(format: "%.0f W", $0) })
+                    detail("Disk", data.disk.map(percent))
+                    detail("Network", data.network.map(rate))
+                }
+            }
+        default:
+            VStack(alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    tile("CPU", data.cpu.map(percent) ?? "—")
+                    tile("RAM", data.ram.map(percent) ?? "—")
+                    tile("GPU", data.gpu.map(percent) ?? "—")
+                    tile("GPU temp", temperature)
+                    tile("GPU power", data.power.map { String(format: "%.0f W", $0) } ?? "—")
+                    tile("Root disk", data.disk.map(percent) ?? "—")
+                    tile("Network", data.network.map(rate) ?? "—")
+                    tile("GPUs", data.gpus.map { "\($0.count)" } ?? "—")
+                }
+                if let gpus = data.gpus, !gpus.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(gpus) { gpu in
+                            HStack(spacing: 8) {
+                                Text("GPU \(gpu.id)").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                Spacer(minLength: 4)
+                                Text(gpu.u.map(percent) ?? "—")
+                                if let used = gpu.mu, let total = gpu.mt, total > 0 {
+                                    Text(String(format: "%.1f/%.0f GiB", used / 1024, total / 1024))
+                                }
+                                Text(gpu.temp.map { String(format: "%.0f°C", $0) } ?? "—")
+                                Text(gpu.p.map { String(format: "%.0f W", $0) } ?? "—")
+                            }
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var temperature: String {
+        data.temperature.map { String(format: "%.0f°C", $0) } ?? "—"
+    }
+
+    private func percent(_ value: Double) -> String { String(format: "%.0f%%", value) }
+
+    private func rate(_ value: Double) -> String {
+        if abs(value) >= 1_000_000 { return String(format: "%.1f MB/s", value / 1_000_000) }
+        if abs(value) >= 1_000 { return String(format: "%.0f KB/s", value / 1_000) }
+        return String(format: "%.0f B/s", value)
+    }
+
+    private func tile(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Text(value).font(.system(.callout, design: .rounded, weight: .semibold))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 6).padding(.vertical, 5)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func detail(_ title: String, _ value: String?) -> some View {
+        HStack(spacing: 3) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value ?? "—").monospacedDigit().foregroundStyle(.white.opacity(0.85))
+        }
+        .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+    }
 }
 
 func widgetMoney(_ value: Double?, currency: String?, digits: Int = 2) -> String {
@@ -164,7 +266,8 @@ private func families(for widget: MonitorWidget) -> [WidgetFamily] {
     switch widget {
     case .overview: return [.systemLarge, .systemExtraLarge]
     case .earnings: return [.systemSmall, .systemMedium]
-    case .fleet, .vitals: return [.systemSmall]
+    case .fleet: return [.systemSmall]
+    case .vitals: return [.systemSmall, .systemMedium, .systemLarge]
     }
 }
 

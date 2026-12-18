@@ -459,7 +459,7 @@ enum Page: String, CaseIterable, Identifiable {
         vitalsSource = target
         history = initial
         if let latest { ticks = [latest] }
-        if let reading { WidgetPublishing.vitals(reading, force: true) }
+        if let reading { WidgetPublishing.vitals(reading, host: vitalsSource?.name, force: true) }
         let session = generation
         feed = Task { [weak self] in
             while !Task.isCancelled {
@@ -476,7 +476,7 @@ enum Page: String, CaseIterable, Identifiable {
                         let minute = Int(floor(point.date.timeIntervalSince1970 / 60))
                         if self.lastArchivedLiveMinute != minute {
                             self.lastArchivedLiveMinute = minute
-                            WidgetPublishing.vitals(point)
+                            WidgetPublishing.vitals(point, host: self.vitalsSource?.name)
                             AnomalyNotifier.shared.evaluate(machines: self.snapshot.machines, reading: point, host: self.vitalsSource?.name)
                             let recent = self.ticks.last { $0.date < Date(timeIntervalSince1970: Double(minute) * 60) }
                             let points = [recent, point].compactMap { $0 }
@@ -506,7 +506,7 @@ enum Page: String, CaseIterable, Identifiable {
                 let points = try await agent.history()
                 if generation == session {
                     history = points
-                    if let reading { WidgetPublishing.vitals(reading) }
+                    if let reading { WidgetPublishing.vitals(reading, host: vitalsSource?.name) }
                     containerHistory = points.compactMap(\.containers)
                     vitalsWarning = ""
                     await saveHistory(points, containers: containerHistory, session: session)
@@ -525,7 +525,7 @@ enum Page: String, CaseIterable, Identifiable {
             let points = try await target.history()
             if generation == session {
                 history = points
-                if let reading { WidgetPublishing.vitals(reading) }
+                if let reading { WidgetPublishing.vitals(reading, host: vitalsSource?.name) }
                 vitalsWarning = ""
                 await saveHistory(points, containers: [], session: session)
             }

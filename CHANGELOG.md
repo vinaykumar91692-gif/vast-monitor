@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
+
+## [Unreleased]
+
+## [0.2.2] - 2026-12-18
+
+### Added
+- **Host vitals** macOS widget now supports Small, Medium and Large sizes with CPU, RAM, GPU, GPU temperature, GPU power, disk and network tiles, per-GPU rows on the large size and the host name in the header — vitals only, no earnings or balances.
+- Project documentation: README with screenshots and platform guides, architecture notes, contributing guide, security policy, changelog, issue templates and a pull request template.
+
+### Changed
+- Widget vitals data (`vitals.json`) now includes host name, disk, combined GPU power, network rate and per-GPU readings.
+
+## [0.2.1] - 2026-12-18
+
+### Fixed
+- **macOS Keychain prompt** on every launch. Saved connections move to a Keychain item created by the stably signed app; after one approval the prompt no longer returns across rebuilds.
+- CI publish job tried to upload the unpacked Windows app folder as a release asset. The publisher now uploads files only and the Windows artifact contains only the installer and checksum.
+
+## [0.2.0] - 2026-12-18
+
+### Added
+- **Windows installer** — Inno Setup setup exe with Start-menu shortcut, optional desktop shortcut, uninstall entry and launch-after-install (replaces the portable exe).
+- **Linux desktop app** — `Vast-Monitor-Linux-x64.tar.gz` with launcher, `.desktop` entry and `install.sh`.
+- **macOS** — System vitals with seven tiles and a per-GPU readings table on the Overview; redesigned Earnings page with figures, chart legend, daily breakdown (upload/download) and Payout history with next payout; local anomaly notifications (offline machine, GPU ≥ 85 °C, reliability < 98 %, host CPU/RAM/disk ≥ 95 %); stable local code-signing identity support.
+- **Windows / Linux client** — shared with the macOS design: summary bar, chart + GPU rental sidebar, figures, ledger, payout history, machine filters and cards, active contracts, web notifications.
+- **Backend** — payout history, earnings upload/download split, machine contracts endpoint, richer machine payload (`hw`, `listing`, averages).
+- MIT license.
+
+### Fixed
+- Chart bars use fat rounded bars, stacked legend totals, no empty gap in the Next payout strip.
+- Machine cards show `Threads` when core count is not reported, `N / M GPUs rented` chips, and average hourly/daily earnings.
+- Demo mode includes two machines and payout history.
+
+## [0.1.0] - 2026-12-18
+
+### Added
+- Initial public release: Linux telemetry agent (`x86_64` and `aarch64`) with HTTPS API, Host ID verification and an interactive installer.

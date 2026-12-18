@@ -1,0 +1,45 @@
+name: Bug report
+description: Report something that is not working correctly.
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please remove API keys, passwords and Host IDs before posting.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [macOS app, Windows app, Linux desktop app, Linux agent, CI / release]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Footer of the app, release tag, or agent version
+      placeholder: "0.2.2"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ...\n3. ..."
+  - type: input
+    id: os
+    attributes:
+      label: OS / environment
+      placeholder: "macOS 15.2 · Windows 11 · Ubuntu 24.04"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs
+      description: Drag images in here (no secrets).

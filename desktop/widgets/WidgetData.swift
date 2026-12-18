@@ -27,7 +27,7 @@ enum MonitorWidget: String, CaseIterable {
         case .overview: return "Today’s earnings, balance, rented GPUs, next payout, and host vitals."
         case .fleet: return "Rented GPUs and machine status."
         case .earnings: return "Today’s earnings and the last seven UTC days."
-        case .vitals: return "GPU temperature, peak utilization, and CPU for the selected host."
+        case .vitals: return "System vitals only for the selected host: CPU, memory, GPU, temperature, power, disk and network."
         }
     }
 
@@ -37,6 +37,15 @@ enum MonitorWidget: String, CaseIterable {
             .appendingPathComponent("Library/Application Support/Vast Monitor Widgets", isDirectory: true)
             .appendingPathComponent(rawValue + ".json")
     }
+}
+
+struct WidgetGPU: Codable, Equatable, Identifiable {
+    var id: String
+    var u: Double?
+    var temp: Double?
+    var p: Double?
+    var mu: Double?
+    var mt: Double?
 }
 
 struct WidgetData: Codable, Equatable {
@@ -51,6 +60,10 @@ struct WidgetData: Codable, Equatable {
     var payoutChecked: Bool?
     var gpuModel: String?
     var listingRate, reliability: Double?
+    // Host vitals widget (vitals only, no earnings)
+    var host: String?
+    var disk, power, network: Double?
+    var gpus: [WidgetGPU]?
 
     var displayedBalance: Double? {
         balanceInCurrency ?? (currency == "INR" ? nil : balanceUSD)
@@ -73,7 +86,11 @@ struct WidgetData: Codable, Equatable {
         case .earnings:
             return Self(updated: Date(), currency: "USD", today: 5.42, week: 42.83,
                         days: [4.5, 7.0, 3.8, 7.11, 8.25, 6.75, 5.42])
-        case .vitals: return Self(updated: Date(), temperature: 72, gpu: 64, cpu: 31, ram: 42)
+        case .vitals:
+            return Self(updated: Date(), temperature: 72, gpu: 64, cpu: 31, ram: 42, host: "nxtlab",
+                        disk: 48, power: 275, network: 1_600_000,
+                        gpus: [WidgetGPU(id: "0", u: 99, temp: 84, p: 271, mu: 23100, mt: 24576),
+                               WidgetGPU(id: "1", u: 64, temp: 72, p: 180, mu: 12300, mt: 24576)])
         }
     }
 }
