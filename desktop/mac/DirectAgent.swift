@@ -1,0 +1,249 @@
+import CommonCrypto
+import CryptoKit
+import Foundation
+import Security
+
+struct AgentEndpoint: Sendable {
+    let ip: String
+    let port: Int
+    var address: String { "\(ip):\(port)" }
+
+    init(ip: String, port: String) throws {
+        self.ip = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.port = try Hub.address(self.ip, port.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func discover() async throws -> AgentIdentity {
+        let trust = AgentTrust(host: ip)
+        let session = makeAgentSession(trust)
+        defer { session.finishTasksAndInvalidate() }
+        let response = try await agentRequest("auth", endpoint: self, session: session)
+        let salt = text(response["salt"])
+        guard let fingerprint = trust.fingerprint, AgentIdentity.isHexDigest(salt) else {
+            throw Problem("The host did not provide valid agent authentication information.")
+        }
+        return AgentIdentity(endpoint: self, fingerprint: fingerprint, salt: salt)
+    }
+}
+
+struct AgentIdentity: Sendable {
+    let endpoint: AgentEndpoint
+    let fingerprint: String
+    let salt: String
+    private var storageKey: String { "agentCertificate." + endpoint.address }
+
+    @MainActor var isTrusted: Bool { UserDefaults.standard.string(forKey: storageKey) == fingerprint }
+    @MainActor var hasChanged: Bool { UserDefaults.standard.string(forKey: storageKey).map { $0 != fingerprint } ?? false }
+    @MainActor func remember() { UserDefaults.standard.set(fingerprint, forKey: storageKey) }
+
+    var displayedFingerprint: String {
+        var chunks = [String]()
+        var start = fingerprint.startIndex
+        while start < fingerprint.endIndex {
+            let end = fingerprint.index(start, offsetBy: 2, limitedBy: fingerprint.endIndex) ?? fingerprint.endIndex
+            chunks.append(String(fingerprint[start..<end]).uppercased())
+            start = end
+        }
+        return chunks.joined(separator: ":")
+    }
+
+    static func isHexDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    func deriveToken(password: String) throws -> String {
+        let bytes = Array(password.precomposedStringWithCanonicalMapping.utf8)
+        guard (1...1024).contains(bytes.count) else { throw Problem("Enter the agent password.") }
+        guard Self.isHexDigest(salt) else { throw Problem("Invalid authentication parameters.") }
+        let digits = Array(salt.utf8)
+        func nibble(_ digit: UInt8) -> UInt8 { digit <= 57 ? digit - 48 : digit - 87 }
+        let saltBytes = stride(from: 0, to: digits.count, by: 2).map { offset in
+            16 * nibble(digits[offset]) + nibble(digits[offset + 1])
+        }
+        var derived = [UInt8](repeating: 0, count: 32)
+        let status = bytes.withUnsafeBytes { input in
+            CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
+                                 input.bindMemory(to: CChar.self).baseAddress, bytes.count,
+                                 saltBytes, saltBytes.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                                 600_000, &derived, 32)
+        }
+        guard status == kCCSuccess else { throw Problem("Couldn’t prepare the agent password.") }
+        return derived.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private final class AgentTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let host: String
+    let expectedFingerprint: String?
+    private let lock = NSLock()
+    private var observed: String?
+    var fingerprint: String? { lock.withLock { observed } }
+
+    init(host: String, expectedFingerprint: String? = nil) {
+        self.host = host
+        self.expectedFingerprint = expectedFingerprint
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.host == host, space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = space.serverTrust, let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let certificate = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let hash = SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
+            .map { String(format: "%02x", $0) }.joined()
+        // Only the discovery session can omit a pin, and it never sends credentials.
+        guard expectedFingerprint == nil || hash == expectedFingerprint,
+              SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        lock.withLock { observed = hash }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private func makeAgentSession(_ trust: AgentTrust) -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 8
+    config.timeoutIntervalForResource = 12
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.tlsMinimumSupportedProtocolVersion = .TLSv12
+    return URLSession(configuration: config, delegate: trust, delegateQueue: nil)
+}
+
+private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, token: String? = nil) async throws -> Row {
+    let url = URL(string: "https://\(endpoint.address)/v1/\(path)")!
+    var request = URLRequest(url: url)
+    if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    let (data, response): (Data, URLResponse)
+    do {
+        (data, response) = try await session.data(for: request)
+    } catch let error as URLError where [.cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                                           .serverCertificateHasUnknownRoot, .secureConnectionFailed].contains(error.code) {
+        try Task.checkCancellation()
+        throw Problem("Couldn’t verify the agent certificate. Check the host IP address and clock.")
+    }
+    switch (response as? HTTPURLResponse)?.statusCode {
+    case 401: throw Problem("The agent did not accept this password.")
+    case 404 where path == "auth": throw Problem("Update the host to the password-based agent.")
+    case 503: throw Problem("The agent is waiting for its first reading. Try again in a few seconds.")
+    default: break
+    }
+    try Transport.check(response)
+    let result = try parseRow(data)
+    guard integer(result["version"]) == 1 else { throw Problem("This agent uses an unsupported API version.") }
+    return result
+}
+
+final class DirectAgent: @unchecked Sendable {
+    let endpoint: AgentEndpoint
+    var ip: String { endpoint.ip }
+    var port: Int { endpoint.port }
+    private let token: String
+    private let session: URLSession
+
+    init(identity: AgentIdentity, password: String) throws {
+        guard AgentIdentity.isHexDigest(identity.fingerprint) else { throw Problem("Invalid agent identity.") }
+        endpoint = identity.endpoint
+        token = try identity.deriveToken(password: password)
+        session = makeAgentSession(AgentTrust(host: identity.endpoint.ip, expectedFingerprint: identity.fingerprint))
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    private func request(_ path: String) async throws -> Row {
+        try await agentRequest(path, endpoint: endpoint, session: session, token: token)
+    }
+
+    func latest() async throws -> (name: String, reading: Reading) {
+        let row = try await request("latest")
+        guard let reading = Self.decodeReading(row["sample"]),
+              (-60...60).contains(reading.date.timeIntervalSinceNow) else {
+            throw Problem("The agent reading is missing or its clock differs from this Mac.")
+        }
+        let name = String(text(row["name"]).prefix(100))
+        return (name.isEmpty ? ip : name, reading)
+    }
+
+    func history() async throws -> [Reading] {
+        let row = try await request("history")
+        guard let samples = row["samples"] as? [Row], samples.count <= 61 else {
+            throw Problem("Unexpected agent history response.")
+        }
+        var dates = Set<Date>()
+        return samples.compactMap { record in
+            guard let reading = Self.decodeReading(record), dates.insert(reading.date).inserted,
+                  (-3660...60).contains(reading.date.timeIntervalSinceNow) else { return nil }
+            return reading
+        }.sorted { $0.date < $1.date }
+    }
+
+    static func decodeReading(_ payload: Any?) -> Reading? {
+        guard let row = payload as? Row, let timestamp = number(row["created"]),
+              timestamp > 0, timestamp < 4_102_444_800,
+              let values = row["stats"] as? Row, !values.isEmpty else { return nil }
+        let date = Date(timeIntervalSince1970: timestamp)
+        return Reading(date: date, values: values, containers: ContainerReading(date: date, payload: row["container"]))
+    }
+
+    func listen(_ receive: @escaping @MainActor (Reading) -> Void) async throws {
+        while !Task.isCancelled {
+            let (_, reading) = try await latest()
+            await receive(reading)
+            try await Task.sleep(for: .seconds(2))
+        }
+    }
+}
+
+enum VitalsSource {
+    case direct(DirectAgent, name: String)
+    case beszel(Hub)
+
+    var name: String {
+        switch self {
+        case let .direct(_, name): return name
+        case let .beszel(hub): return hub.name
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .direct: return "Direct agent"
+        case .beszel: return "Beszel"
+        }
+    }
+
+    var address: String {
+        switch self {
+        case let .direct(agent, _): return "\(agent.ip):\(agent.port)"
+        case let .beszel(hub): return "\(hub.ip):\(hub.port)"
+        }
+    }
+
+    var beszelPage: URL? {
+        guard case let .beszel(hub) = self else { return nil }
+        return URL(string: "http://\(hub.ip):\(hub.port)/system/\(hub.system)")
+    }
+
+    func listen(_ receive: @escaping @MainActor (Reading) -> Void) async throws {
+        switch self {
+        case let .direct(agent, _): try await agent.listen(receive)
+        case let .beszel(hub): try await hub.listen(receive)
+        }
+    }
+}
