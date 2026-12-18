@@ -41,6 +41,7 @@ public sealed class MainWindow : Window
     string sortMode = "Name";
     string statusFilter = "Any status";
     bool building;
+    readonly bool demo = Environment.GetCommandLineArgs().Contains("--demo");
 
     public MainWindow()
     {
@@ -226,6 +227,17 @@ public sealed class MainWindow : Window
     {
         buildText.Text = "v" + AppVersion + " · native";
         await LoadRateAsync();
+        if (demo)
+        {
+            var now = DateTime.Now;
+            snap = Demo.Snapshot(now);
+            vitalsHistory.Clear();
+            foreach (var r in Demo.History(now)) vitalsHistory.Add(r);
+            reading = vitalsHistory[^1];
+            notifier.Evaluate(AlertEngine.Evaluate(snap, reading, store.Rules));
+            Render();
+            return;
+        }
         Render();
         if (!string.IsNullOrEmpty(store.VastKey))
         {
@@ -301,9 +313,9 @@ public sealed class MainWindow : Window
             var filters = page != "vitals" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
             accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
-            var mode = snap == null ? "" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
+            var mode = snap == null ? "" : demo ? "Sample data" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
             statusText.Text = mode;
-            statusText.Foreground = mode == "Live" ? Ui.GoodBrush : mode == "Stale" ? Ui.BadBrush : Ui.MutedBrush;
+            statusText.Foreground = demo ? Ui.MutedBrush : mode == "Live" ? Ui.GoodBrush : mode == "Stale" ? Ui.BadBrush : Ui.MutedBrush;
             timeText.Text = snap?.UpdatedAt != null ? "Updated " + snap.UpdatedAt.Value.ToLocalTime().ToString("h:mm tt") : "";
             var notes = new List<string>();
             if (error != null) notes.Add(error);

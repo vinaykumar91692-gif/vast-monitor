@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -298,18 +298,19 @@ def earnings(raw, start, end):
 def sample(start, end):
     fleet, daily, totals = [], [], []
     specs = [
-        dict(id=159361, name="nxtlab", model="RTX 3090", count=2, rented=2, rate=.13, reliability=.9907,
-             temp=84.0, loc="India, IN", cpu="AMD Ryzen 5 3600 6-Core Processor", cores=None, threads=12,
-             cuda=13.2, flops=88.80, vram=24.6, vram_bw=799.6, memory=64.2, disk_model="ADATA LEGEND 710",
-             disk_total=953.9, disk_speed=540, pci_gen=4, lanes=8, pci_bw=12.8, vms=False, ports=101,
-             ip="122.179.163.172", mobo="ROG STRIX X570-E GAMING", disk=281.0, up=254, down=273,
-             expiry=end + 44, avg_hour=.2768, avg_day=5.945, min_gpus=1, vol_size=0, driver="595.112.07"),
-        dict(id=142874, name="rig-02", model="RTX 4090", count=4, rented=2, rate=.39, reliability=.9980,
-             temp=71.0, loc="Mumbai, India", cpu="AMD EPYC 7443 24-Core Processor", cores=24, threads=48,
+        dict(id=100001, name="sample-host", model="RTX 4090", count=2, rented=2, rate=.39, reliability=.9940,
+             temp=68.0, loc="Frankfurt, DE", cpu="AMD EPYC 7443 24-Core Processor", cores=24, threads=48,
              cuda=12.4, flops=330.60, vram=24.0, vram_bw=1008.0, memory=128.0,
              disk_model="Samsung SSD 980 PRO 2TB", disk_total=1907.7, disk_speed=1280, pci_gen=4, lanes=16,
-             pci_bw=31.5, vms=True, ports=64, ip="103.203.155.102", mobo="ASRockRack ROMED8-2T", disk=1200.0,
-             up=920, down=940, expiry=end + 18, avg_hour=.78, avg_day=18.72, min_gpus=1, vol_size=0,
+             pci_bw=31.5, vms=True, ports=64, ip="203.0.113.10", mobo="Sample X12 Mainboard", disk=980.0,
+             up=920, down=940, expiry=end + 44, avg_hour=.78, avg_day=18.72, min_gpus=1, vol_size=0,
+             driver="580.65.06"),
+        dict(id=100002, name="sample-rig-2", model="RTX 3090", count=4, rented=2, rate=.13, reliability=.9910,
+             temp=71.0, loc="Amsterdam, NL", cpu="AMD Ryzen 9 5950X 16-Core Processor", cores=16, threads=32,
+             cuda=12.8, flops=142.60, vram=24.0, vram_bw=936.0, memory=64.0,
+             disk_model="Crucial MX500 2TB", disk_total=1907.7, disk_speed=540, pci_gen=4, lanes=8,
+             pci_bw=12.8, vms=False, ports=101, ip="198.51.100.24", mobo="Sample B550 Mainboard", disk=640.0,
+             up=480, down=500, expiry=end + 18, avg_hour=.21, avg_day=5.9, min_gpus=1, vol_size=0,
              driver="580.65.06"),
     ]
     for i, spec in enumerate(specs):

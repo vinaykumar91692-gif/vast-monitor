@@ -68,6 +68,8 @@ enum Page: String, CaseIterable, Identifiable {
     private var feed: Task<Void,Never>?
     private var generation = UUID()
     private var historyRequest: UUID?
+    private var demoTask: Task<Void, Never>?
+    private var demoPhase = 0.0
     private let archive = VitalsArchive()
     private var lastArchivedLiveMinute: Int?
     var connected: Bool { api != nil }
@@ -116,6 +118,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func restoreConnections() async {
+        if DemoData.enabled { loadDemo(); return }
         async let account: Void = restoreVast()
         async let host: Void = restoreVitals()
         async let cleanup: Void = pruneVitalsHistory()
@@ -247,6 +250,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func refreshMachines() async {
+        guard !DemoData.enabled else { return }
         guard !busy, let client = api else { return }
         let account = snapshot.account
         busy = true
@@ -269,7 +273,34 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
+    private func loadDemo() {
+        checkedVast = true
+        checkedVitals = true
+        savedVast = true
+        api = Vast(key: "demo")
+        snapshot = DemoData.snapshot()
+        history = DemoData.history()
+        ticks = Array(history.suffix(1))
+        containerHistory = history.compactMap(\.containers)
+        vitalsSource = .demo(name: DemoData.hostName)
+        warning = ""
+        restoreWarning = ""
+        // Keep the sample host ticking so the vitals panel reads "Live".
+        demoPhase = Double(30) * 0.35
+        demoTask?.cancel()
+        demoTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                let point = DemoData.reading(at: Date(), phase: self.demoPhase)
+                self.demoPhase += 0.35
+                self.ticks = [point]
+            }
+        }
+    }
+
     func refresh(forcePayout: Bool = false) async {
+        guard !DemoData.enabled else { return }
         guard !busy, let client = api else { return }
         busy = true
         defer { busy = false }
@@ -507,6 +538,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func updateHistory() async {
+        guard !DemoData.enabled else { return }
         guard let target = vitalsSource, !connecting, historyRequest == nil else { return }
         let session = generation
         historyRequest = session
@@ -527,6 +559,8 @@ enum Page: String, CaseIterable, Identifiable {
             }
         case let .beszel(hub):
             await updateBeszelHistory(hub, session: session)
+        case .demo:
+            return
         }
     }
 

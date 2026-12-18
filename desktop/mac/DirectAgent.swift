@@ -213,11 +213,13 @@ final class DirectAgent: @unchecked Sendable {
 enum VitalsSource {
     case direct(DirectAgent, name: String)
     case beszel(Hub)
+    case demo(name: String)
 
     var name: String {
         switch self {
         case let .direct(_, name): return name
         case let .beszel(hub): return hub.name
+        case let .demo(name): return name
         }
     }
 
@@ -225,6 +227,7 @@ enum VitalsSource {
         switch self {
         case .direct: return "Direct agent"
         case .beszel: return "Beszel"
+        case .demo: return "Sample"
         }
     }
 
@@ -232,6 +235,7 @@ enum VitalsSource {
         switch self {
         case let .direct(agent, _): return "\(agent.ip):\(agent.port)"
         case let .beszel(hub): return "\(hub.ip):\(hub.port)"
+        case .demo: return ""
         }
     }
 
@@ -244,6 +248,7 @@ enum VitalsSource {
         switch self {
         case let .direct(agent, _): try await agent.listen(receive)
         case let .beszel(hub): try await hub.listen(receive)
+        case .demo: while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) }
         }
     }
 }

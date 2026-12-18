@@ -4,6 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-18
+
+### Added
+- **Demo mode** — macOS (`VastMonitor --demo`) and the native Windows app (`VastMonitor.exe --demo`) start with a generic sample account (`sample-host`, 2 × RTX 4090 and sample-rig-2, 4 × RTX 3090; sample earnings, payouts and host vitals) so the UI can be previewed without connecting a real account. No network requests are made for account data and nothing is written to the widgets.
+
+### Changed
+- Sample data in the Linux client’s preview mode is now generic (sample-host / sample-rig-2, documentation IPs, neutral hardware) instead of a real machine.
+- README screenshots (macOS and Windows) are captured from the demo account — no real account number, host name, IP or earnings appear.
+
+
 ## [0.2.6] - 2026-12-18
 
 ### Added
