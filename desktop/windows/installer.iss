@@ -28,7 +28,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=Vast-Monitor-Setup-Windows-x64
 SetupIconFile={#AppDir}\VastMonitor.ico
-UninstallDisplayIcon={app}\Vast Monitor.exe
+UninstallDisplayIcon={app}\VastMonitor.exe
 UninstallDisplayName=Vast Monitor
 Compression=lzma2
 SolidCompression=yes
@@ -43,9 +43,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Vast Monitor"; Filename: "{app}\Vast Monitor.exe"
+Name: "{group}\Vast Monitor"; Filename: "{app}\VastMonitor.exe"
 Name: "{group}\Uninstall Vast Monitor"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Vast Monitor"; Filename: "{app}\Vast Monitor.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Vast Monitor"; Filename: "{app}\VastMonitor.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Vast Monitor.exe"; Description: "Launch Vast Monitor"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VastMonitor.exe"; Description: "Launch Vast Monitor"; Flags: nowait postinstall skipifsilent

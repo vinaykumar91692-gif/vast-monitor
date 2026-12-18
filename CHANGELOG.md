@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-18
+
+### Added
+- **Native Windows app** — Vast Monitor for Windows is now a real desktop application written in C# / .NET 8 with Avalonia (no browser, WebView or Python needed on Windows). Native window with the same design as the macOS app: Overview (summary, bar chart, GPU rental sidebar, 7-tile System vitals + per-GPU table), Machines (cards with five spec groups, search/sort/status filters), Earnings (figures, chart, daily breakdown, payout history), Alerts and Vitals pages; Connect Vast.ai and Connect host dialogs; DPAPI-protected saved credentials.
+- The Windows installer now ships the self-contained `VastMonitor.exe` (single file, .NET 8 bundled) and the build pipeline publishes and smoke-tests it on every release.
+
+### Changed
+- Windows screenshots in the README show the native app.
+- Docs: architecture notes describe the native app and the Linux client separately.
+
+
 ## [0.2.2] - 2026-12-18
 
 ### Added

@@ -1,0 +1,886 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using System.Globalization;
+
+namespace VastMonitor;
+
+public sealed class MainWindow : Window
+{
+    readonly Store.Data store = Store.Load();
+    string page = "overview";
+    int span = 30;
+    Snapshot? snap;
+    VastApi? api;
+    string? error;
+    bool busy;
+    HostClient? host;
+    HostInfo? hostInfo;
+    Reading? reading;
+    string? hostError;
+    DispatcherTimer? pollTimer;
+
+    TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
+    readonly StackPanel pageHost = new() { Spacing = 15 };
+    readonly Dictionary<string, Button> navButtons = new();
+    Button accountBtn = null!, exportBtn = null!;
+    ComboBox currencyBox = null!, periodBox = null!;
+    StackPanel? machineList;
+    string search = "";
+    string sortMode = "Name";
+    string statusFilter = "Any status";
+    bool building;
+
+    public MainWindow()
+    {
+        Title = "Vast Monitor";
+        Width = 1340; Height = 900; MinWidth = 1060; MinHeight = 700;
+        Background = Ui.BgBrush;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Money.Currency = store.Currency == "USD" ? "USD" : "INR";
+
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = new Thickness(34, 0, 34, 0) };
+
+        // ---- header ----
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), Height = 67 };
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        brand.Children.Add(new Border
+        {
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Ui.InkBrush,
+            Child = new TextBlock { Text = "V", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = Ui.BgBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+        });
+        brand.Children.Add(Ui.T("Vast Monitor", 16, FontWeight.SemiBold));
+        header.Children.Add(brand);
+
+        var nav = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Center };
+        var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (key, label) in new[] { ("overview", "Overview"), ("machines", "Machines"), ("vitals", "Vitals"), ("earnings", "Earnings"), ("alerts", "Alerts") })
+        {
+            var k = key;
+            var b = new Button
+            {
+                Content = label, FontSize = 12, FontFamily = Ui.Font, FontWeight = FontWeight.Medium,
+                Background = Brushes.Transparent, Foreground = Ui.InkBrush, Padding = new Thickness(13, 6),
+                CornerRadius = new CornerRadius(99), BorderThickness = new Thickness(0), Focusable = false
+            };
+            b.Click += (_, _) => Navigate(k);
+            navButtons[key] = b;
+            navStack.Children.Add(b);
+        }
+        nav.Child = navStack;
+        Grid.SetColumn(nav, 1);
+        header.Children.Add(nav);
+
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        accountBtn = Ui.Btn("Connect Vast.ai", ShowConnectDialog, false, 12);
+        right.Children.Add(accountBtn);
+        Grid.SetColumn(right, 2);
+        header.Children.Add(right);
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        // ---- title row ----
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 8, 0, 8) };
+        var titleStack = new StackPanel { Spacing = 3 };
+        titleBlock = Ui.T("Host overview", 31, FontWeight.SemiBold);
+        timeText = Ui.T("", 12.5, fg: Ui.MutedBrush);
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        statusText = Ui.T("", 11.5, FontWeight.Medium, Ui.MutedBrush);
+        statusRow.Children.Add(statusText);
+        statusRow.Children.Add(timeText);
+        titleStack.Children.Add(titleBlock);
+        titleStack.Children.Add(statusRow);
+        titleRow.Children.Add(titleStack);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(Ui.Btn("Refresh", () => _ = RefreshAsync(), false, 12));
+        currencyBox = new ComboBox { ItemsSource = new[] { "₹ INR", "$ USD" }, FontSize = 12, MinWidth = 88 };
+        currencyBox.SelectedIndex = Money.Inr ? 0 : 1;
+        currencyBox.SelectionChanged += (_, _) =>
+        {
+            if (building || currencyBox.SelectedIndex < 0) return;
+            Money.Currency = currencyBox.SelectedIndex == 0 ? "INR" : "USD";
+            store.Currency = Money.Currency; Store.Save(store);
+            Render();
+        };
+        actions.Children.Add(currencyBox);
+        periodBox = new ComboBox { ItemsSource = new[] { "Last 7 days", "Last 14 days", "Last 30 days", "Last 90 days" }, FontSize = 12, MinWidth = 120 };
+        periodBox.SelectedIndex = span == 7 ? 0 : span == 14 ? 1 : span == 30 ? 2 : 3;
+        periodBox.SelectionChanged += (_, _) =>
+        {
+            if (building || periodBox.SelectedIndex < 0) return;
+            span = periodBox.SelectedIndex switch { 0 => 7, 1 => 14, 2 => 30, _ => 90 };
+            _ = RefreshAsync();
+        };
+        actions.Children.Add(periodBox);
+        exportBtn = Ui.Btn("Export", ExportCsv, false, 12);
+        actions.Children.Add(exportBtn);
+        Grid.SetColumn(actions, 1);
+        titleRow.Children.Add(actions);
+        Grid.SetRow(titleRow, 1);
+        root.Children.Add(titleRow);
+
+        noticeText = Ui.T("", 12, fg: Ui.BadBrush, wrap: true);
+        noticeText.Margin = new Thickness(0, 0, 0, 8);
+        noticeText.IsVisible = false;
+        Grid.SetRow(noticeText, 2);
+        root.Children.Add(noticeText);
+
+        var scroll = new ScrollViewer { Content = pageHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Grid.SetRow(scroll, 3);
+        root.Children.Add(scroll);
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 14, 0, 16) };
+        buildText = Ui.T("", 12, fg: Ui.MutedBrush);
+        footerText = Ui.T("", 12, fg: Ui.MutedBrush);
+        var link = Ui.T("Vast.ai console ↗", 12, fg: Ui.MutedBrush);
+        footer.Children.Add(buildText);
+        footer.Children.Add(footerText);
+        footer.Children.Add(link);
+        Grid.SetRow(footer, 4);
+        root.Children.Add(footer);
+
+        Content = root;
+        Closed += (_, _) => pollTimer?.Stop();
+
+        _ = InitAsync();
+    }
+
+    // ------------------------------------------------------------------ startup
+
+    async Task InitAsync()
+    {
+        buildText.Text = "v0.2.3 · native";
+        await LoadRateAsync();
+        Render();
+        if (!string.IsNullOrEmpty(store.VastKey))
+        {
+            api = new VastApi(store.VastKey!);
+            await RefreshAsync();
+        }
+        if (!string.IsNullOrEmpty(store.SelectedHost))
+        {
+            hostInfo = store.Hosts.FirstOrDefault(h => HostKey(h) == store.SelectedHost);
+            if (hostInfo != null) _ = ConnectHostAsync(hostInfo, null);
+        }
+    }
+
+    async Task LoadRateAsync()
+    {
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            var txt = await http.GetStringAsync("https://open.er-api.com/v6/latest/USD");
+            var node = System.Text.Json.Nodes.JsonNode.Parse(txt);
+            var rate = Json.Num(Json.Field(Json.Field(node, "rates"), "INR"));
+            var date = Json.Text(Json.Field(node, "time_last_update_utc"));
+            if (rate is > 0)
+            {
+                Money.Rate = rate.Value;
+                var parts = date.Split(' ');
+                Money.RateDate = date.Length >= 16 && DateTime.TryParse(date.Replace("  ", " "), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt) ? dt.ToString("yyyy-MM-dd") : "";
+            }
+        }
+        catch { }
+    }
+
+    static string HostKey(HostInfo h) => h.Source + "|" + h.Ip + ":" + h.Port + "|" + h.Name;
+
+    async Task RefreshAsync()
+    {
+        if (busy || api == null) return;
+        busy = true;
+        try
+        {
+            snap = await api.SnapshotAsync(span);
+            error = null;
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+        Render();
+    }
+
+    void Navigate(string next)
+    {
+        page = next;
+        Render();
+    }
+
+    // ------------------------------------------------------------------ render
+
+    void Render()
+    {
+        if (building) return;
+        building = true;
+        try
+        {
+            foreach (var (k, b) in navButtons)
+            {
+                b.Background = k == page ? Ui.InkBrush : Brushes.Transparent;
+                b.Foreground = k == page ? Ui.BgBrush : Ui.InkBrush;
+            }
+            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", _ => "Host overview" };
+            var filters = page != "vitals";
+            currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
+            accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
+            var mode = snap == null ? "" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
+            statusText.Text = mode;
+            statusText.Foreground = mode == "Live" ? Ui.GoodBrush : mode == "Stale" ? Ui.BadBrush : Ui.MutedBrush;
+            timeText.Text = snap?.UpdatedAt != null ? "Updated " + snap.UpdatedAt.Value.ToLocalTime().ToString("h:mm tt") : "";
+            var notes = new List<string>();
+            if (error != null) notes.Add(error);
+            if (snap != null) notes.AddRange(snap.Errors);
+            noticeText.Text = string.Join("   ·   ", notes);
+            noticeText.IsVisible = notes.Count > 0;
+            footerText.Text = Money.RateLabel();
+            buildText.Text = "v0.2.3";
+
+            pageHost.Children.Clear();
+            switch (page)
+            {
+                case "overview": BuildOverview(); break;
+                case "machines": BuildMachines(); break;
+                case "earnings": BuildEarnings(); break;
+                case "alerts": BuildAlerts(); break;
+                case "vitals": BuildVitals(); break;
+            }
+        }
+        finally { building = false; }
+    }
+
+    // ------------------------------------------------------------------ overview
+
+    void BuildOverview()
+    {
+        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); pageHost.Children.Add(VitalsPanel()); return; }
+        pageHost.Children.Add(SummaryPanel());
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,380") };
+        var chart = ChartPanel(250);
+        chart.Margin = new Thickness(0, 0, 15, 0);
+        grid.Children.Add(chart);
+        var side = SidebarPanel();
+        Grid.SetColumn(side, 1);
+        grid.Children.Add(side);
+        pageHost.Children.Add(grid);
+        pageHost.Children.Add(VitalsPanel());
+    }
+
+    Control WelcomePanel()
+    {
+        var sp = new StackPanel { Spacing = 10 };
+        sp.Children.Add(Ui.T("Connect your Vast.ai account", 19, FontWeight.SemiBold));
+        sp.Children.Add(Ui.T("Add an API key with read access to your account, machines and earnings. It is stored on this PC only.", 13, fg: Ui.MutedBrush, wrap: true));
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        btnRow.Children.Add(Ui.Btn("Connect Vast.ai", ShowConnectDialog, true, 13));
+        sp.Children.Add(btnRow);
+        return sp;
+    }
+
+    double? Today()
+    {
+        if (snap == null) return null;
+        return snap.Days.TryGetValue(snap.Last, out var v) ? v[0] + v[1] + v[2] + v[3] : null;
+    }
+
+    double? Total()
+    {
+        if (snap?.Summary == null) return null;
+        var s = snap.Summary;
+        return s[0] + s[1] + s[2] + s[3];
+    }
+
+    Control SummaryPanel()
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+        var used = snap!.Machines.Where(m => m.Used != null).Sum(m => m.Used ?? 0);
+        var totalGpus = snap.Machines.Where(m => m.N != null).Sum(m => m.N ?? 0);
+        var known = snap.Machines.Count > 0 && snap.Machines.All(m => m.N != null && m.Used != null);
+        var cells = new (string, string, string)[]
+        {
+            ("Today", Money.Fmt(Today()), "Since 00:00 UTC"),
+            ("Period earnings", Money.Fmt(Total()), $"Last {snap.Span} days"),
+            ("Account balance", Money.Fmt(snap.Balance), Money.Inr ? "Vast.ai · INR estimate" : "Reported by Vast.ai"),
+            ("GPUs rented", known ? $"{used:0} / {totalGpus:0}" : "—", snap.Machines.Count > 0 ? $"{snap.Machines.Count} machine{(snap.Machines.Count == 1 ? "" : "s")}" : "Fleet unavailable")
+        };
+        for (var i = 0; i < 4; i++)
+        {
+            var cell = new StackPanel { Spacing = 2 };
+            cell.Children.Add(Ui.T(cells[i].Item1, 13, FontWeight.Medium));
+            cell.Children.Add(Ui.T(cells[i].Item2, 26, FontWeight.SemiBold));
+            cell.Children.Add(Ui.T(cells[i].Item3, 12, fg: Ui.MutedBrush));
+            Control content = cell;
+            if (i > 0)
+                content = new Border { BorderBrush = Ui.LineBrush, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(18, 0, 0, 0), Child = cell };
+            Grid.SetColumn(content, i);
+            grid.Children.Add(content);
+        }
+        return new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(19, 16, 19, 16), Child = grid };
+    }
+
+    Control ChartPanel(double height)
+    {
+        var sp = new StackPanel { Spacing = 8 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(Ui.T("Daily earnings", 16.5, FontWeight.Bold));
+        var axis = Ui.T((Money.Inr ? "INR" : "USD") + " · UTC", 12, fg: Ui.MutedBrush);
+        Grid.SetColumn(axis, 1);
+        head.Children.Add(axis);
+        sp.Children.Add(head);
+        var chart = new BarChart { Height = height };
+        var days = Enumerable.Range(snap!.First, snap.Span).ToArray();
+        var vals = days.Select(d => snap.Days.TryGetValue(d, out var v) ? Money.Convert(v[0] + v[1] + v[2] + v[3]) : 0).ToArray();
+        var labels = days.Select(Ui.DayLabel).ToArray();
+        var step = snap.Span <= 14 ? 1 : snap.Span <= 30 ? 5 : 15;
+        var culture = CultureInfo.GetCultureInfo(Money.Inr ? "en-IN" : "en-US");
+        chart.Format = v => v.ToString(Money.Inr ? "C0" : "C0", culture);
+        chart.Set(vals, labels, step);
+        sp.Children.Add(chart);
+        return Ui.Box(sp);
+    }
+
+    Control SidebarPanel()
+    {
+        var sp = new StackPanel { Spacing = 10 };
+        sp.Children.Add(Ui.T("GPU rental", 16.5, FontWeight.Bold));
+        if (snap!.Machines.Count == 0) sp.Children.Add(Ui.T("No machines reported.", 12, fg: Ui.MutedBrush));
+        else
+        {
+            var single = snap.Machines.Count == 1;
+            for (var i = 0; i < Math.Min(4, snap.Machines.Count); i++)
+            {
+                var m = snap.Machines[i];
+                if (i > 0) sp.Children.Add(Ui.Divider());
+                sp.Children.Add(Ui.T(m.Name, 14.5, FontWeight.SemiBold));
+                sp.Children.Add(Ui.T($"{m.Model} · {m.Status}", 12, fg: Ui.MutedBrush));
+                if (m.N is > 0 && m.Used != null)
+                    sp.Children.Add(new ProgressBar { Minimum = 0, Maximum = m.N.Value, Value = m.Used.Value, Height = 6, Foreground = Ui.GoodBrush, Background = Ui.ControlBrush, MinWidth = 40 });
+                if (single)
+                {
+                    sp.Children.Add(KeyValue("GPU / hour", Money.Hourly(m.Rate)));
+                    sp.Children.Add(KeyValue("Minimum bid", Money.Hourly(m.Bid)));
+                    sp.Children.Add(KeyValue("Reliability", m.Reliability != null ? m.Reliability.Value.ToString("0.00", CultureInfo.InvariantCulture) + "%" : "—"));
+                    sp.Children.Add(KeyValue("Temperature", Ui.Temp1(m.Temp)));
+                }
+            }
+        }
+        sp.Children.Add(Ui.Divider());
+        sp.Children.Add(Ui.T("Next payout", 16.5, FontWeight.Bold));
+        if (snap.NextPayout != null)
+        {
+            var amountRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            amountRow.Children.Add(Ui.T(Money.Fmt(snap.NextPayout.Amount), 21, FontWeight.SemiBold));
+            amountRow.Children.Add(Ui.Chip("Pending"));
+            sp.Children.Add(amountRow);
+            sp.Children.Add(Ui.T($"{snap.NextPayout.Method} · Issued {snap.NextPayout.Date.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}", 12, fg: Ui.MutedBrush));
+        }
+        else sp.Children.Add(Ui.T(snap.PayoutsChecked ? "No pending payout." : "Payout information unavailable.", 12, fg: Ui.MutedBrush));
+        return Ui.Box(sp);
+    }
+
+    static Control KeyValue(string key, string value)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var k = Ui.T(key, 12.5, fg: Ui.MutedBrush);
+        var v = Ui.T(value, 12.5, FontWeight.Medium);
+        Grid.SetColumn(v, 1);
+        g.Children.Add(k);
+        g.Children.Add(v);
+        return g;
+    }
+
+    // ------------------------------------------------------------------ vitals
+
+    Control Tile(string label, string value, string detail)
+    {
+        var sp = new StackPanel { Spacing = 1 };
+        sp.Children.Add(Ui.T(label, 11, FontWeight.Medium, Ui.MutedBrush));
+        sp.Children.Add(Ui.T(value, 19, FontWeight.SemiBold));
+        sp.Children.Add(Ui.T(string.IsNullOrEmpty(detail) ? " " : detail, 11, fg: Ui.MutedBrush));
+        return new Border { Background = Ui.ControlBrush, CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8), Child = sp };
+    }
+
+    Control VitalsPanel()
+    {
+        var sp = new StackPanel { Spacing = 10 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        left.Children.Add(Ui.T("System vitals", 15, FontWeight.SemiBold));
+        if (reading != null && host != null) left.Children.Add(Ui.T(host.Info.Name, 12.5, fg: Ui.MutedBrush));
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (reading != null) right.Children.Add(Ui.Chip("Live", true));
+        right.Children.Add(Ui.Btn(reading == null ? "Connect host" : "View vitals", () => { if (reading == null) ShowHostDialog(); else Navigate("vitals"); }));
+        Grid.SetColumn(right, 1);
+        head.Children.Add(left);
+        head.Children.Add(right);
+        sp.Children.Add(head);
+
+        if (reading == null)
+        {
+            sp.Children.Add(Ui.T(hostError ?? "Connect a Linux host to see system and GPU readings.", 12, fg: hostError != null ? Ui.BadBrush : Ui.MutedBrush, wrap: true));
+            return Ui.Box(sp);
+        }
+
+        var r = reading;
+        var tiles = new UniformGrid { Columns = 7, Rows = 1 };
+        void AddTile(int col, string label, string value, string detail)
+        {
+            var t = Tile(label, value, detail);
+            ((Border)t).Margin = new Thickness(col == 0 ? 0 : 4, 0, col == 6 ? 0 : 4, 0);
+            tiles.Children.Add(t);
+        }
+        AddTile(0, "CPU", Ui.Pct(r.Cpu), r.Load1 != null ? "Load " + r.Load1.Value.ToString("0.00", CultureInfo.InvariantCulture) : "");
+        AddTile(1, "RAM", Ui.Pct(r.RamPct), r.RamUsed != null && r.RamTotal != null ? $"{r.RamUsed:0.0} / {r.RamTotal:0.0} GiB" : "");
+        AddTile(2, "Busiest GPU", Ui.Pct(r.GpuPeak), r.Gpus.Count > 0 ? $"{r.Gpus.Count} GPU{(r.Gpus.Count == 1 ? "" : "s")}{(r.GpuTemp != null ? " · " + Ui.Temp(r.GpuTemp) : "")}" : "");
+        AddTile(3, "GPU power", Ui.Watts(r.Power), r.Power != null ? "Combined draw" : "");
+        AddTile(4, "Root disk", Ui.Pct(r.DiskPct), r.DiskUsed != null && r.DiskTotal != null ? $"{r.DiskUsed:0} / {r.DiskTotal:0} GiB" : "");
+        AddTile(5, "Network", Ui.Rate((r.NetRx ?? 0) + (r.NetTx ?? 0)), r.NetRx != null || r.NetTx != null ? $"↓ {Ui.Rate(r.NetRx)} · ↑ {Ui.Rate(r.NetTx)}" : "");
+        AddTile(6, "Docker", r.Containers.Count.ToString(CultureInfo.InvariantCulture), "reporting");
+        sp.Children.Add(tiles);
+
+        if (r.Gpus.Count > 0)
+        {
+            sp.Children.Add(new Border { Height = 1, Background = Ui.LineBrush, Margin = new Thickness(0, 4) });
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("1.8*,*,*,*,*") };
+            var header = new[] { "Device", "Utilization", "VRAM", "Temperature", "Power" };
+            for (var i = 0; i < header.Length; i++)
+            {
+                var tb = Ui.T(header[i], 11.5, fg: Ui.MutedBrush);
+                if (i > 0) tb.TextAlignment = TextAlignment.Right;
+                Grid.SetColumn(tb, i);
+                g.Children.Add(tb);
+            }
+            var row = 1;
+            g.RowDefinitions = new RowDefinitions("Auto," + string.Join(",", Enumerable.Repeat("Auto", Math.Min(r.Gpus.Count, 8))));
+            foreach (var gpu in r.Gpus.OrderBy(x => x.Id.Length).ThenBy(x => x.Id).Take(8))
+            {
+                var name = $"GPU {gpu.Id} · {gpu.Name}";
+                var vals = new[] { name, Ui.Pct(gpu.U), gpu.Mu != null && gpu.Mt is > 0 ? $"{gpu.Mu / 1024:0.0} / {gpu.Mt / 1024:0.0} GiB" : "—", Ui.Temp(gpu.Temp), Ui.Watts(gpu.P) };
+                for (var i = 0; i < vals.Length; i++)
+                {
+                    var tb = Ui.T(vals[i], 12, i == 0 ? FontWeight.Medium : null);
+                    if (i > 0) tb.TextAlignment = TextAlignment.Right;
+                    tb.Margin = new Thickness(0, row == 1 ? 4 : 2, 0, 0);
+                    Grid.SetColumn(tb, i);
+                    Grid.SetRow(tb, row);
+                    g.Children.Add(tb);
+                }
+                row++;
+            }
+            sp.Children.Add(g);
+        }
+        if (r.Containers.Count > 0)
+        {
+            sp.Children.Add(Ui.Divider());
+            foreach (var c in r.Containers.Take(6))
+                sp.Children.Add(KeyValue(c.Name, $"{(c.Cpu != null ? c.Cpu.Value.ToString("0.0", CultureInfo.InvariantCulture) + "%" : "—")} · {(c.Memory != null ? (c.Memory.Value / 1048576).ToString("0", CultureInfo.InvariantCulture) + " MB" : "—")}"));
+        }
+        return Ui.Box(sp);
+    }
+
+    void BuildVitals()
+    {
+        pageHost.Children.Add(VitalsPanel());
+        if (host == null)
+            pageHost.Children.Add(Ui.Box(Ui.T("Direct agent or Beszel Hub: enter the host address, port and password from the host’s setup.", 12, fg: Ui.MutedBrush, wrap: true)));
+    }
+
+    // ------------------------------------------------------------------ machines
+
+    void BuildMachines()
+    {
+        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
+        var sp = new StackPanel { Spacing = 12 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var searchBox = new TextBox { Watermark = "Search name, GPU, IP or ID", Text = search, Width = 300, FontSize = 12.5 };
+        searchBox.TextChanged += (_, _) => { search = searchBox.Text ?? ""; FillMachines(); };
+        row.Children.Add(searchBox);
+        var sortBox = new ComboBox { ItemsSource = new[] { "Name", "Lowest price", "Highest reliability", "Highest earnings" }, SelectedIndex = Math.Max(0, Array.IndexOf(new[] { "Name", "Lowest price", "Highest reliability", "Highest earnings" }, sortMode)), FontSize = 12.5, MinWidth = 150 };
+        sortBox.SelectionChanged += (_, _) => { if (!building && sortBox.SelectedIndex >= 0) { sortMode = (string)sortBox.SelectedItem!; FillMachines(); } };
+        row.Children.Add(sortBox);
+        var statusBox = new ComboBox { ItemsSource = new[] { "Any status", "Rented", "Partial", "Idle", "Online", "Offline", "Unknown" }, SelectedIndex = 0, FontSize = 12.5, MinWidth = 120 };
+        statusBox.SelectionChanged += (_, _) => { if (!building && statusBox.SelectedIndex >= 0) { statusFilter = (string)statusBox.SelectedItem!; FillMachines(); } };
+        row.Children.Add(statusBox);
+        sp.Children.Add(row);
+        machineList = new StackPanel { Spacing = 15 };
+        sp.Children.Add(machineList);
+        pageHost.Children.Add(Ui.Box(sp));
+        FillMachines();
+    }
+
+    List<Machine> FilteredMachines()
+    {
+        var list = snap!.Machines.AsEnumerable();
+        var q = search.Trim().ToLowerInvariant();
+        if (q != "")
+            list = list.Where(m => $"{m.Name} {m.Model} {m.Id} {m.Location} {m.Ip}".ToLowerInvariant().Contains(q));
+        if (statusFilter != "Any status") list = list.Where(m => m.Status == statusFilter);
+        list = sortMode switch
+        {
+            "Lowest price" => list.OrderBy(m => m.Rate ?? double.MaxValue),
+            "Highest reliability" => list.OrderByDescending(m => m.Reliability ?? -1),
+            "Highest earnings" => list.OrderByDescending(m => snap!.Hosts.TryGetValue(m.Id, out var v) ? v.Sum() : 0),
+            _ => list.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        return list.ToList();
+    }
+
+    void FillMachines()
+    {
+        if (machineList == null || snap == null) return;
+        machineList.Children.Clear();
+        var list = FilteredMachines();
+        if (list.Count == 0) { machineList.Children.Add(Ui.T(snap.Machines.Count == 0 ? "No machines reported." : "No machines match these filters.", 12.5, fg: Ui.MutedBrush)); return; }
+        foreach (var m in list) machineList.Children.Add(MachineCard(m));
+    }
+
+    Control MachineCard(Machine m)
+    {
+        var sp = new StackPanel { Spacing = 8 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var name = new StackPanel { Spacing = 2 };
+        name.Children.Add(Ui.T($"{m.N?.ToString() ?? "—"} × {m.Model}", 17, FontWeight.SemiBold));
+        name.Children.Add(Ui.T($"{m.Name} · #{m.Id}", 12, fg: Ui.MutedBrush));
+        head.Children.Add(name);
+        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        tags.Children.Add(Ui.Chip(m.Status, m.Status is "Rented" or "Partial" or "Online"));
+        if (!string.IsNullOrEmpty(m.Verify)) tags.Children.Add(Ui.Chip(char.ToUpperInvariant(m.Verify[0]) + m.Verify[1..]));
+        if (m.Listed != null) tags.Children.Add(Ui.Chip(m.Listed == true ? "Listed" : "Unlisted"));
+        Grid.SetColumn(tags, 1);
+        head.Children.Add(tags);
+        var price = new StackPanel { Spacing = 1, Margin = new Thickness(16, 0, 0, 0) };
+        var priceText = Ui.T(Money.Hourly(m.Rate), 14.5, FontWeight.SemiBold);
+        priceText.TextAlignment = TextAlignment.Right;
+        var priceSub = Ui.T("per GPU / hour", 11, fg: Ui.MutedBrush);
+        priceSub.TextAlignment = TextAlignment.Right;
+        price.Children.Add(priceText); price.Children.Add(priceSub);
+        Grid.SetColumn(price, 2);
+        head.Children.Add(price);
+        sp.Children.Add(head);
+        sp.Children.Add(Ui.Divider());
+
+        var specs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*") };
+        void Spec(int col, string title, params (string, string)[] rows)
+        {
+            var s = new StackPanel { Spacing = 1 };
+            s.Children.Add(Ui.T(title, 12.5, FontWeight.SemiBold));
+            s.Children.Add(new Border { Height = 3 });
+            foreach (var (k, v) in rows)
+                s.Children.Add(KeyValue(k, string.IsNullOrEmpty(v) ? "—" : v));
+            s.Margin = new Thickness(0, 0, col == 4 ? 0 : 14, 0);
+            Grid.SetColumn(s, col);
+            specs.Children.Add(s);
+        }
+        string N(double? v, int d = 1, string u = "") => v == null ? "—" : v.Value.ToString("F" + d, CultureInfo.InvariantCulture) + u;
+        Spec(0, "GPU", ("CUDA max", N(m.Cuda)), ("Compute", N(m.Flops, 2, " TFLOPS")), ("VRAM / GPU", N(m.Vram, 1, " GB")), ("Memory BW", N(m.VramBandwidth, 1, " GB/s")), ("Driver", m.Driver));
+        Spec(1, "CPU & memory", ("CPU", m.Cpu), (m.Cores == null ? "Threads" : "Cores / threads", m.Cores == null ? (m.Threads?.ToString() ?? "—") : $"{m.Cores} / {(m.Threads?.ToString() ?? "—")}"), ("RAM", N(m.Memory, 1, " GB")), ("Virtual machines", m.Vms == null ? "—" : m.Vms == true ? "Enabled" : "Disabled"));
+        Spec(2, "Network", ("IP", m.Ip), ("Location", m.Location), ("Ports", m.Ports?.ToString() ?? "—"), ("Upload", N(m.Up, 0, " Mbps")), ("Download", N(m.Down, 0, " Mbps")));
+        Spec(3, "Storage", ("Drive", m.DiskModel), ("Read speed", N(m.DiskSpeed, 0, " MB/s")), ("Available", N(m.Disk, 1, " GB")), ("Total", N(m.DiskTotal, 1, " GB")), ("Volume offer", m.VolumeSize == 0 ? "Off" : m.VolumeSize != null ? N(m.VolumeSize, 0, " GB") : "—"));
+        Spec(4, "Motherboard", ("Model", m.Motherboard), ("PCIe", (m.PciGen != null ? "PCIe " + N(m.PciGen, 0) : "") + (m.Lanes != null ? " ×" + m.Lanes : "")), ("Bandwidth", N(m.PciBandwidth, 1, " GB/s")), ("Reliability", m.Reliability != null ? m.Reliability.Value.ToString("0.00", CultureInfo.InvariantCulture) + "%" : "—"));
+        sp.Children.Add(specs);
+
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        if (m.Used != null && m.N != null) chips.Children.Add(Ui.T($"{m.Used} / {m.N} GPUs rented", 12, fg: Ui.MutedBrush));
+        if (m.Temp != null) chips.Children.Add(Ui.T("GPU " + Ui.Temp1(m.Temp), 12, fg: Ui.MutedBrush));
+        if (m.MinGpus != null) chips.Children.Add(Ui.T($"Min. {m.MinGpus:0} GPUs", 12, fg: Ui.MutedBrush));
+        if (m.Expiry != null) chips.Children.Add(Ui.T("Offer ends " + Ui.Stamp(m.Expiry.Value), 12, fg: Ui.MutedBrush));
+        if (m.AvgDay != null) chips.Children.Add(Ui.T($"Avg. {(m.AvgHour != null ? Money.Fmt(m.AvgHour) + "/hr · " : "")}{Money.Fmt(m.AvgDay)}/day", 12, fg: Ui.MutedBrush));
+        sp.Children.Add(chips);
+        return Ui.Box(sp);
+    }
+
+    // ------------------------------------------------------------------ earnings
+
+    void BuildEarnings()
+    {
+        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
+        var figs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+        var s = snap.Summary ?? new double[4];
+        void Fig(int col, string title, double? usd, string detail, bool lead)
+        {
+            var fg = lead ? Ui.BgBrush : Ui.InkBrush;
+            var sp = new StackPanel { Spacing = 5 };
+            sp.Children.Add(Ui.T(title, 13, FontWeight.Medium, fg));
+            sp.Children.Add(Ui.T(Money.Fmt(usd), 26, FontWeight.SemiBold, fg));
+            sp.Children.Add(Ui.T(detail, 12, fg: lead ? Ui.BgBrush : Ui.MutedBrush));
+            var card = new Border { Background = lead ? Ui.InkBrush : Ui.PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(19), Child = sp, Margin = new Thickness(0, 0, col == 3 ? 0 : 14, 0) };
+            Grid.SetColumn(card, col);
+            figs.Children.Add(card);
+        }
+        Fig(0, "Period earnings", Total(), $"Last {snap.Span} days", true);
+        Fig(1, "GPU rental", s[0], "Compute", false);
+        Fig(2, "Storage", s[1], "Disk", false);
+        Fig(3, "Bandwidth", s[2] + s[3], "Upload and download", false);
+        pageHost.Children.Add(figs);
+        pageHost.Children.Add(ChartPanel(300));
+        pageHost.Children.Add(LedgerPanel());
+        pageHost.Children.Add(PayoutHistoryPanel());
+    }
+
+    Control LedgerPanel()
+    {
+        var sp = new StackPanel { Spacing = 8 };
+        sp.Children.Add(Ui.T("Daily breakdown", 16.5, FontWeight.Bold));
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("1.4*,*,*,*,*,*") };
+        var cols = new[] { "Date UTC", "GPU rental", "Storage", "Upload", "Download", "Total" };
+        for (var i = 0; i < cols.Length; i++)
+        {
+            var t = Ui.T(cols[i], 12, fg: Ui.MutedBrush);
+            if (i > 0) t.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(t, i);
+            g.Children.Add(t);
+        }
+        var r = 1;
+        var rows = Enumerable.Range(snap!.First, snap.Span).Reverse().Take(40).ToList();
+        g.RowDefinitions = new RowDefinitions("Auto," + string.Join(",", rows.Select(_ => "Auto")));
+        foreach (var d in rows)
+        {
+            snap.Days.TryGetValue(d, out var v);
+            var vals = v == null ? new[] { "—", "—", "—", "—", "—" } : new[] { Money.Fmt(v[0]), Money.Fmt(v[1]), Money.Fmt(v[2]), Money.Fmt(v[3]), Money.Fmt(v[0] + v[1] + v[2] + v[3]) };
+            var cells = new List<string> { Ui.DayFull(d) };
+            cells.AddRange(vals);
+            for (var i = 0; i < cells.Count; i++)
+            {
+                var t = Ui.T(cells[i], 12.5, i == 5 ? FontWeight.SemiBold : null);
+                t.Margin = new Thickness(0, 4, 0, 0);
+                if (i > 0) t.TextAlignment = TextAlignment.Right;
+                Grid.SetColumn(t, i);
+                Grid.SetRow(t, r);
+                g.Children.Add(t);
+            }
+            r++;
+        }
+        sp.Children.Add(g);
+        return Ui.Box(sp);
+    }
+
+    Control PayoutHistoryPanel()
+    {
+        var sp = new StackPanel { Spacing = 8 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(Ui.T("Payout history", 16.5, FontWeight.Bold));
+        var next = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (snap!.NextPayout != null)
+        {
+            next.Children.Add(Ui.T("Next payout", 12, fg: Ui.MutedBrush));
+            next.Children.Add(Ui.T(Money.Fmt(snap.NextPayout.Amount), 13.5, FontWeight.SemiBold));
+            next.Children.Add(Ui.Chip("Pending"));
+            next.Children.Add(Ui.T($"{snap.NextPayout.Method} · Issued {snap.NextPayout.Date.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}", 12, fg: Ui.MutedBrush));
+        }
+        else next.Children.Add(Ui.T(snap.PayoutsChecked ? "No pending payout." : "", 12, fg: Ui.MutedBrush));
+        Grid.SetColumn(next, 1);
+        head.Children.Add(next);
+        sp.Children.Add(head);
+        if (snap.Payouts.Count == 0) { sp.Children.Add(Ui.T(snap.PayoutsChecked ? "No payouts in this period." : "Payout history unavailable.", 12, fg: Ui.MutedBrush)); return Ui.Box(sp); }
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("1.4*,*,*,*,*") };
+        var cols = new[] { "Date", "Invoice ID", "Paid date", "Service", "Amount" };
+        for (var i = 0; i < cols.Length; i++)
+        {
+            var t = Ui.T(cols[i], 12, fg: Ui.MutedBrush);
+            if (i > 0) t.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(t, i);
+            g.Children.Add(t);
+        }
+        var rows = snap.Payouts.Take(10).ToList();
+        g.RowDefinitions = new RowDefinitions("Auto," + string.Join(",", rows.Select(_ => "Auto")));
+        var r = 1;
+        foreach (var p in rows)
+        {
+            var cells = new[] { p.Date.ToString("d MMM yyyy", CultureInfo.InvariantCulture), p.Id == "" ? "—" : p.Id, p.Paid != null ? p.Paid.Value.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "Pending", p.Method, Money.Fmt(p.Amount) };
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var t = Ui.T(cells[i], 12.5, i == 4 ? FontWeight.SemiBold : null);
+                t.Margin = new Thickness(0, 4, 0, 0);
+                if (i > 0) t.TextAlignment = TextAlignment.Right;
+                Grid.SetColumn(t, i);
+                Grid.SetRow(t, r);
+                g.Children.Add(t);
+            }
+            r++;
+        }
+        sp.Children.Add(g);
+        return Ui.Box(sp);
+    }
+
+    // ------------------------------------------------------------------ alerts
+
+    void BuildAlerts()
+    {
+        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
+        var issues = new List<(Machine m, string title, string detail)>();
+        foreach (var m in snap.Machines)
+        {
+            if (m.Online == false) issues.Add((m, "Machine offline", "Check power, network connectivity and the Vast.ai host service."));
+            if (m.Temp >= 85) issues.Add((m, "GPU temperature at or above 85°C", $"{m.Temp:0.0}°C reported. Check cooling and airflow."));
+            if (m.Reports > 0) issues.Add((m, $"{m.Reports} host report{(m.Reports == 1 ? "" : "s")}", "Review the machine reports in the Vast.ai host console."));
+            if (m.Reliability != null && m.Reliability < 98) issues.Add((m, "Reliability below 98%", $"{m.Reliability:0.00}% reported reliability. Review recent downtime."));
+        }
+        var sp = new StackPanel { Spacing = 10 };
+        if (issues.Count == 0) sp.Children.Add(Ui.T("No alerts in the available readings.", 12.5, fg: Ui.MutedBrush));
+        foreach (var (m, title, detail) in issues)
+        {
+            var row = new StackPanel { Spacing = 2 };
+            row.Children.Add(Ui.T($"{m.Name} · {title}", 13, FontWeight.SemiBold));
+            row.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush));
+            sp.Children.Add(row);
+            if (issues.Count > 1) sp.Children.Add(Ui.Divider());
+        }
+        pageHost.Children.Add(Ui.Box(sp));
+    }
+
+    // ------------------------------------------------------------------ dialogs
+
+    void ShowConnectDialog()
+    {
+        var win = new Window { Title = "Connect Vast.ai", Width = 480, Height = 300, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
+        var box = new StackPanel { Margin = new Thickness(22), Spacing = 10 };
+        box.Children.Add(Ui.T("Connect Vast.ai", 19, FontWeight.SemiBold));
+        box.Children.Add(Ui.T("Use a key with read access to your account, machines and earnings. Confirmed host changes also need machine_write.", 12, fg: Ui.MutedBrush, wrap: true));
+        var keyBox = new TextBox { Watermark = "Paste your Vast.ai API key", PasswordChar = '•', FontSize = 13 };
+        var msg = Ui.T("", 12, fg: Ui.BadBrush, wrap: true);
+        box.Children.Add(keyBox);
+        box.Children.Add(msg);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        row.Children.Add(Ui.Btn("Cancel", () => win.Close()));
+        row.Children.Add(Ui.Btn("Connect account", async () =>
+        {
+            var key = keyBox.Text?.Trim() ?? "";
+            if (key.Length < 10) { msg.Text = "Enter your Vast.ai API key."; return; }
+            try
+            {
+                var test = new VastApi(key);
+                await test.GetAsync("users/current");
+                store.VastKey = key;
+                Store.Save(store);
+                api = test;
+                win.Close();
+                await RefreshAsync();
+            }
+            catch (Exception ex) { msg.Text = ex.Message; }
+        }, true));
+        box.Children.Add(row);
+        win.Content = box;
+        win.ShowDialog(this);
+    }
+
+    void ShowHostDialog()
+    {
+        var win = new Window { Title = "Connect host", Width = 480, Height = 400, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
+        var box = new StackPanel { Margin = new Thickness(22), Spacing = 8 };
+        box.Children.Add(Ui.T("Connect host", 19, FontWeight.SemiBold));
+        box.Children.Add(Ui.T("Direct agent — install the Linux agent on the host and enter its address and password. The host ID stays on this PC after the first connection.", 12, fg: Ui.MutedBrush, wrap: true));
+        var ipBox = new TextBox { Watermark = "Private IPv4 address", FontSize = 13, Text = hostInfo?.Ip ?? "" };
+        var portBox = new TextBox { Watermark = "Port", FontSize = 13, Text = (hostInfo?.Port ?? 9455).ToString() };
+        var nameBox = new TextBox { Watermark = "Host name (optional)", FontSize = 13, Text = hostInfo?.Name ?? "" };
+        var passBox = new TextBox { Watermark = "Agent password", PasswordChar = '•', FontSize = 13 };
+        var msg = Ui.T("", 12, fg: Ui.BadBrush, wrap: true);
+        box.Children.Add(ipBox); box.Children.Add(portBox); box.Children.Add(nameBox); box.Children.Add(passBox); box.Children.Add(msg);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        row.Children.Add(Ui.Btn("Cancel", () => win.Close()));
+        row.Children.Add(Ui.Btn("Connect", async () =>
+        {
+            if (!TryParseIp(ipBox.Text, out _)) { msg.Text = "Enter a private IPv4 address (10.x, 172.16–31.x, 192.168.x)."; return; }
+            if (!int.TryParse(portBox.Text?.Trim(), out var port) || port is < 1 or > 65535) { msg.Text = "Enter a port between 1 and 65535."; return; }
+            var info = new HostInfo { Source = "agent", Ip = ipBox.Text!.Trim(), Port = port, Name = nameBox.Text?.Trim() ?? "", Secret = "" };
+            try
+            {
+                var client = await HostClient.ConnectAsync(info, passBox.Text ?? "");
+                info.Secret = passBox.Text ?? "";
+                await CompleteHostConnect(client, info);
+                win.Close();
+            }
+            catch (Exception ex) { msg.Text = ex.Message; }
+        }, true));
+        box.Children.Add(row);
+        win.Content = box;
+        win.ShowDialog(this);
+    }
+
+    static bool TryParseIp(string? text, out string ip)
+    {
+        ip = (text ?? "").Trim();
+        var parts = ip.Split('.');
+        if (parts.Length != 4) return false;
+        var nums = new int[4];
+        for (var i = 0; i < 4; i++) if (!int.TryParse(parts[i], out nums[i]) || nums[i] < 0 || nums[i] > 255) return false;
+        return nums[0] == 10 || nums[0] == 127 || (nums[0] == 192 && nums[1] == 168) || (nums[0] == 172 && nums[1] >= 16 && nums[1] <= 31);
+    }
+
+    async Task ConnectHostAsync(HostInfo info, string? password)
+    {
+        try
+        {
+            var client = await HostClient.ConnectAsync(info, password ?? info.Secret);
+            await CompleteHostConnect(client, info);
+        }
+        catch (Exception ex) { hostError = ex.Message; Render(); }
+    }
+
+    async Task CompleteHostConnect(HostClient client, HostInfo info)
+    {
+        host = client;
+        hostInfo = info;
+        hostError = null;
+        var existing = store.Hosts.FirstOrDefault(h => HostKey(h) == HostKey(info));
+        if (existing != null) store.Hosts[store.Hosts.IndexOf(existing)] = info;
+        else store.Hosts.Add(info);
+        store.SelectedHost = HostKey(info);
+        Store.Save(store);
+        await PollAsync();
+        pollTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        pollTimer.Tick -= OnPollTick;
+        pollTimer.Tick += OnPollTick;
+        pollTimer.Start();
+    }
+
+    void OnPollTick(object? sender, EventArgs e) => _ = PollAsync();
+
+    async Task PollAsync()
+    {
+        if (host == null) return;
+        try
+        {
+            var r = await host.LatestAsync();
+            hostError = null;
+            reading = r;
+        }
+        catch (Exception ex) { hostError = ex.Message; }
+        if (page == "overview" || page == "vitals") Render();
+    }
+
+    // ------------------------------------------------------------------ export
+
+    void ExportCsv()
+    {
+        if (snap == null) return;
+        var sb = new System.Text.StringBuilder();
+        if (page == "alerts")
+        {
+            sb.AppendLine("Machine,Status,Detail");
+            foreach (var m in snap.Machines)
+            {
+                if (m.Online == false) sb.AppendLine($"\"{m.Name}\",offline,\"Check power and network\"");
+                if (m.Temp >= 85) sb.AppendLine($"\"{m.Name}\",gpu-temp,\"{m.Temp:0.0} C\"");
+            }
+        }
+        else
+        {
+            sb.AppendLine("Date UTC,GPU rental,Storage,Upload,Download,Total");
+            foreach (var d in Enumerable.Range(snap.First, snap.Span).Reverse())
+            {
+                if (!snap.Days.TryGetValue(d, out var v)) continue;
+                sb.AppendLine($"{DateTimeOffset.FromUnixTimeSeconds((long)d * 86400).UtcDateTime:yyyy-MM-dd},{v[0]:0.00},{v[1]:0.00},{v[2]:0.00},{v[3]:0.00},{v.Sum():0.00}");
+            }
+        }
+        try
+        {
+            Directory.CreateDirectory(Store.Dir);
+            var path = Path.Combine(Store.Dir, $"vast-{page}-{DateTime.Now:yyyyMMdd}.csv");
+            File.WriteAllText(path, sb.ToString());
+            footerText.Text = "Saved " + path;
+        }
+        catch (Exception ex) { footerText.Text = ex.Message; }
+    }
+}

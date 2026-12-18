@@ -30,14 +30,14 @@
 | --- | --- |
 | ![Windows overview](docs/screenshots/windows-overview.png) | ![Windows earnings](docs/screenshots/windows-earnings.png) |
 
-The macOS app is native SwiftUI. The Windows and Linux desktop apps share one web-based client and look and behave the same as the Mac app.
+The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop app (Avalonia) — both share the same design. The Linux desktop app uses the shared Python + HTML client and matches the same layout.
 
 ## Download
 
 | Platform | Download | Notes |
 | --- | --- | --- |
 | **macOS** 14+ | [Vast-Monitor-macOS.dmg](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.dmg) · [ZIP](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.zip) | Universal (Apple silicon + Intel), includes widgets |
-| **Windows** 10/11 x64 | [Vast-Monitor-Setup-Windows-x64.exe](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe) | Installer with Start-menu shortcut and uninstaller; needs Edge, Chrome or Brave |
+| **Windows** 10/11 x64 | [Vast-Monitor-Setup-Windows-x64.exe](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe) | Native Windows app (C# / .NET 8, self-contained — no browser needed); installer with Start-menu shortcut and uninstaller |
 | **Linux** desktop (x86_64) | [Vast-Monitor-Linux-x64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz) | Extract, then `./install.sh`; needs `python3` and Chromium/Chrome/Brave |
 | **Linux agent** x86_64 | [Vast-Monitor-Agent-linux-x86_64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-x86_64.tar.gz) | Telemetry agent for hosts; see [Linux agent setup](Linux-Agent-Setup.md) |
 | **Linux agent** ARM64 | [Vast-Monitor-Agent-linux-aarch64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-aarch64.tar.gz) | Same agent, ARM64 build |
@@ -54,6 +54,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
+- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows.
 - **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 
 ## Quick start
@@ -61,7 +62,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 1. **Connect Vast.ai** — open the app and choose **Connect Vast.ai**. Paste a Vast.ai API key. Read access covers the fleet, earnings and alerts; `billing_read` is needed for payout history and `machine_write` for confirmed host changes (start/stop, price edits and listing changes).
 2. **Install the agent on each host** — follow [Linux-Agent-Setup.md](Linux-Agent-Setup.md), or point the app at an existing Beszel Hub.
 3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
-4. **Turn on alerts** — macOS asks for notification permission on first launch; on Windows and Linux use **Enable alerts** in the header (or allow notifications when the browser asks).
+4. **Notifications** — macOS asks for notification permission on first launch; the Linux client uses browser notifications (**Enable alerts** in the header).
 
 macOS stores saved connections in a private file (`~/Library/Application Support/Vast Monitor/connections.json`, mode 0600) so the app never triggers Keychain prompts; Windows encrypts them with DPAPI for your Windows account; Linux saves them owner-only in `~/.local/share/Vast Monitor`. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
 
@@ -98,7 +99,8 @@ agent/                    Rust telemetry agent (protocol, metrics, installer UI)
 desktop/
   mac/                    macOS app (SwiftUI): Overview, Machines, Vitals, Earnings, Alerts, menus, keychain
   widgets/                macOS WidgetKit extension: Overview, GPU fleet, Earnings, Host vitals
-  windows/                Windows/Linux desktop app (Python backend + HTML/CSS/JS client)
+  native/                 Native Windows desktop app (C# .NET 8 + Avalonia) — also builds for Linux/macOS
+  windows/                Linux desktop client (Python backend + HTML/CSS/JS) and the Windows build/installer scripts
   linux/                  Linux desktop packaging (launcher, install.sh, .desktop, build-linux.sh)
   Native.plist            shared macOS bundle metadata and version
   build-native             compiles and signs the macOS app + widget
@@ -116,7 +118,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components, data flow, API 
 | Target | Requirements | Command |
 | --- | --- | --- |
 | macOS app + widgets | Xcode or current Apple Command Line Tools | `sh desktop/release-mac.sh` |
-| Windows app + installer | x64 CPython 3.12, .NET Framework 4.x, [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `python desktop/windows/build.py` |
+| Windows native app + installer | .NET 8 SDK, Python 3.12 (for the build script), [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `dotnet publish desktop/native/VastMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/Vast-Monitor-Windows-x64` then `python desktop/windows/build.py` |
 | Linux desktop app | `python3` (packaging only) | `sh desktop/linux/build-linux.sh` |
 | Linux agent | stable Rust and a C toolchain | `cargo build --release --manifest-path agent/Cargo.toml` |
 
@@ -150,7 +152,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 ## Troubleshooting
 
 - **macOS asks for Keychain access after upgrading** — builds up to 0.2.1 kept the saved connection in Keychain. Approve the prompt once; 0.2.2 copies it into the app's private file and never touches Keychain again.
-- **Linux/Windows window does not open** — install a Chromium-based browser (Chromium, Chrome, Edge or Brave). The app opens in a dedicated app window powered by it.
+- **Linux window does not open** — install a Chromium-based browser (Chromium, Chrome or Brave); the Linux client opens in a dedicated app window powered by it.
 - **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC.
 - **Payout history missing** — the Vast.ai key needs `billing_read`.
 - **A machine shows `—` for specs** — the Vast.ai API omits fields for machines that never reported them; the app shows what is available.

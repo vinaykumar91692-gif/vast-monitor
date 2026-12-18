@@ -36,6 +36,9 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -44,7 +47,7 @@ jobs:
         run: Get-Content -Raw desktop/windows/motion.js,desktop/windows/app.js,desktop/windows/vitals.js | node --check
       - name: Test the backend and Vitals data
         run: python -B -m unittest discover -s desktop/windows -v
-      - name: Build the app folder and installer
+      - name: Build the native app and installer
         run: python desktop/windows/build.py
       - name: Write checksum
         shell: pwsh

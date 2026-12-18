@@ -28,7 +28,8 @@ Vast Monitor has four parts: the macOS native app, the shared Windows/Linux desk
 | --- | --- | --- | --- |
 | macOS app | `desktop/mac/` | SwiftUI (macOS 14+, universal) | Native window, menus, `UserNotifications`, Keychain, widgets |
 | macOS widgets | `desktop/widgets/` | WidgetKit extension | Reads JSON snapshots written by the app |
-| Windows / Linux desktop app | `desktop/windows/` + `desktop/linux/` | Python 3 standard library + HTML/CSS/JS | Local HTTP server + Chromium app window; no third-party packages |
+| Native Windows desktop app | `desktop/native/` | C# / .NET 8 + Avalonia 11 | Native window, self-contained single exe, same design as macOS |
+| Linux desktop app | `desktop/windows/` + `desktop/linux/` | Python 3 standard library + HTML/CSS/JS | Local HTTP server + Chromium app window; no third-party packages |
 | Linux agent | `agent/` | Rust | HTTPS server, systemd user service, tiny installer UI |
 | CI / releases | `.github/workflows/build.yml` | GitHub Actions + Inno Setup | Tests, packages and publishes every `v*` tag |
 
@@ -48,7 +49,19 @@ The macOS bundle version lives in `desktop/Native.plist`; `desktop/build-native`
 
 The app is normally ad-hoc signed. For local development a stable signing identity can be supplied with `VAST_SIGN_IDENTITY` (and optionally `VAST_SIGN_KEYCHAIN`). Saved connections live in the app's container file, so neither signing nor Keychain approvals affect them.
 
-## Windows and Linux desktop app
+## Native Windows app
+
+`desktop/native/` is a C# .NET 8 application (Avalonia UI) that renders natively on Windows — no browser, WebView or Python on the user's machine. `dotnet publish -r win-x64 --self-contained` produces a single self-contained `VastMonitor.exe`, wrapped by the same Inno Setup installer script (`desktop/windows/installer.iss`).
+
+- `Services.cs` — Vast.ai client and snapshot: account, machines, daily + per-machine earnings, payout history, next payout, contracts.
+- `Host.cs` — host telemetry: direct Linux agent (HTTPS, certificate fingerprint, PBKDF2 token, latest/history) and Beszel Hub (PocketBase auth + system_stats).
+- `Store.cs` — saved API key and hosts (DPAPI on Windows, owner-only file on other systems).
+- `MainWindow.cs` — window chrome + Overview, Machines, Vitals, Earnings, Alerts pages and the connect dialogs.
+- `Ui.cs` — palette, typography, cards and the bar-chart control.
+
+The same project also builds for Linux and macOS (`dotnet publish -r linux-x64`), which is useful for previewing the Windows UI without a Windows machine.
+
+## Linux desktop app
 
 - `window.py` starts a small local server on `127.0.0.1` (random port, desktop launch-token cookie) and opens a Chromium app window (`--app=...`) using Edge, Chrome, Brave or Chromium. Without a Chromium browser the app explains what to install.
 - `monitor.py` implements the local `/api/*` endpoints and the Vast.ai client. The API key is saved through `credentials.py`: DPAPI on Windows, owner-only files under `$XDG_DATA_HOME/Vast Monitor` on Linux; both are wiped by **Disconnect**.
@@ -97,7 +110,7 @@ The key is sent as `Authorization: Bearer <key>`. A read-only key is enough for 
 
 | Data | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| Vast.ai API key | `~/Library/Application Support/Vast Monitor/connections.json`, mode `0600` | DPAPI-encrypted file in `%LOCALAPPDATA%\Vast Monitor\Connections` | Owner-only file (`0600`) in `$XDG_DATA_HOME/Vast Monitor/Connections` |
+| Vast.ai API key | `~/Library/Application Support/Vast Monitor/connections.json`, mode `0600` | DPAPI-encrypted `%LOCALAPPDATA%\Vast Monitor\native.json` | Owner-only file (`0600`) in `$XDG_DATA_HOME/Vast Monitor/Connections` |
 | Host credentials | Same container file (account `vitals`) | Same DPAPI store | Same owner-only files |
 | Widget snapshots | `~/Library/Application Support/Vast Monitor Widgets/*.json` (0600) | n/a | n/a |
 
@@ -108,7 +121,7 @@ Secrets never appear in logs or the repository. The desktop apps talk only to `c
 `.github/workflows/build.yml` runs on every pull request and push:
 
 1. `macos` — builds the universal app + widgets, verifies signatures and writes `SHA256-macOS.txt`.
-2. `windows` — runs the unittest suite, checks the browser scripts, builds the app and Inno Setup installer, writes `SHA256-Windows.txt`.
+2. `windows` — runs the unittest suite, publishes the native app (`dotnet publish`), smoke-tests it (`--smoke`), builds the Inno Setup installer and writes `SHA256-Windows.txt`.
 3. `linux-desktop` — runs the tests and builds `Vast-Monitor-Linux-x64.tar.gz` with `SHA256-Linux.txt`.
 4. `agent` — builds x86_64 and aarch64 agent tarballs with checksums.
 5. On `vX.Y.Z` tags only, `publish` downloads all artifacts and creates a GitHub release with notes and checksums.

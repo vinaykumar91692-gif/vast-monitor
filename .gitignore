@@ -4,3 +4,6 @@
 __pycache__/
 *.py[cod]
 /agent/target/
+
+desktop/native/bin/
+desktop/native/obj/
