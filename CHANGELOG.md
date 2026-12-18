@@ -4,6 +4,19 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-18
+
+### Added
+- Native Windows app: **Active contracts** — each machine card has an expandable panel that loads contracts from Vast.ai (contract ID, type and state, GPU count, disk, end date, price per GPU-hour, daily earnings) and notes when Vast.ai returns partial details.
+- Native Windows app: **anomaly alerts** — the Alerts page lists live anomalies and new ones raise a desktop notification (Windows tray balloon; `osascript` / `notify-send` on macOS and Linux), one per condition with a 6-hour cooldown. **Alerts on / Alerts off** in the header toggles notifications and is remembered.
+- Native Windows app: Beszel Hub connections verified end-to-end — container stats and per-GPU readings come through the same vitals panel as the direct agent.
+
+### Fixed
+- Native Windows app: Beszel Hub requests now send the PocketBase token as-is (no `Bearer` prefix), which the Hub rejected.
+- Native Windows app: GPU temperatures reported by name (e.g. `"GPU": 72` without a per-index key) are matched to the GPU when the name is unique.
+- Native Windows app: footer version is read from the assembly instead of a hardcoded string.
+
+
 ## [0.2.3] - 2026-12-18
 
 ### Added

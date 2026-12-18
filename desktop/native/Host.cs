@@ -129,8 +129,9 @@ public sealed class HostClient
         if (!string.IsNullOrEmpty(query)) url += "?" + query;
         using var req = new HttpRequestMessage(credentials != null ? HttpMethod.Post : HttpMethod.Get, url);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (token != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        else if (!string.IsNullOrEmpty(_token)) req.Headers.Authorization = new AuthenticationHeaderValue(_token);
+        // Beszel (PocketBase) expects the raw token, not a "Bearer" prefix.
+        if (!string.IsNullOrEmpty(token)) req.Headers.TryAddWithoutValidation("Authorization", token);
+        else if (!string.IsNullOrEmpty(_token)) req.Headers.TryAddWithoutValidation("Authorization", _token);
         if (credentials != null) req.Content = new StringContent(credentials.ToJsonString(), Encoding.UTF8, "application/json");
         using var resp = await http.SendAsync(req);
         if (resp.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
@@ -149,7 +150,7 @@ public sealed class HostClient
             var auth = await BeszelAsync("users/auth-with-password", credentials: new JsonObject { ["identity"] = Info.Email, ["password"] = password });
             token = Json.Text(Json.Field(auth, "token"));
         }
-        if (token.Length < 8) throw new HostException("Beszel requires a valid user token.");
+        if (token.Length is < 8 or > 4096 || token.Any(c => c < '!' || c > '~')) throw new HostException("Beszel requires a valid user token.");
         _token = token;
         var filter = Uri.EscapeDataString("name=" + System.Text.Json.JsonSerializer.Serialize(Info.Name));
         var systems = await BeszelAsync("systems/records", _token, query: $"filter={filter}&perPage=2&fields=id,name,status,updated,info");
@@ -192,7 +193,28 @@ public sealed class HostClient
         var reading = ParseReading(record.Value.stats, Info.Name);
         if (reading == null) throw new HostException("Beszel returned an unexpected sample.");
         reading.Name = Info.Name;
+        try
+        {
+            reading.Containers = await BeszelContainersAsync();
+        }
+        catch (HostException) { /* container stats are optional */ }
         return reading;
+    }
+
+    async Task<List<ContainerInfo>> BeszelContainersAsync()
+    {
+        var list = new List<ContainerInfo>();
+        var filter = Uri.EscapeDataString($"system=\"{_beszelSystem}\" && type=\"1m\"");
+        var data = await BeszelAsync("container_stats/records", _token, query: $"filter={filter}&sort=-created&perPage=1&fields=stats,created");
+        if (Json.Field(data, "items") is not JsonArray items || items.Count == 0) return list;
+        if (items[0] is not JsonObject first || first["stats"] is not JsonArray rows) return list;
+        foreach (var row in rows)
+        {
+            if (row is not JsonObject c) continue;
+            var name = Json.Text(Json.Field(c, "n"));
+            if (name.Length > 0) list.Add(new ContainerInfo { Name = name, Cpu = Json.Num(Json.Field(c, "c")), Memory = Json.Num(Json.Field(c, "m")) });
+        }
+        return list;
     }
 
     async Task<(JsonObject stats, DateTime time)?> BeszelStatsAsync(int perPage)
@@ -237,6 +259,9 @@ public sealed class HostClient
         var temps = Json.Field(stats, "t") as JsonObject;
         if (Json.Field(stats, "g") is JsonObject gpus)
         {
+            var nameCounts = new Dictionary<string, int>();
+            foreach (var kv in gpus)
+                if (kv.Value is JsonObject item) { var n = Json.Text(Json.Field(item, "n")); nameCounts[n] = nameCounts.GetValueOrDefault(n) + 1; }
             foreach (var kv in gpus.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
                 if (kv.Value is not JsonObject g) continue;
@@ -246,7 +271,12 @@ public sealed class HostClient
                     U = Json.Num(Json.Field(g, "u")), Mu = Json.Num(Json.Field(g, "mu")), Mt = Json.Num(Json.Field(g, "mt")),
                     P = Json.Num(Json.Field(g, "p")), Temp = Json.Num(Json.Field(g, "temp"))
                 };
-                if (gpu.Temp == null && temps != null) gpu.Temp = Json.Num(Json.Field(temps, "GPU " + kv.Key));
+                if (gpu.Temp == null && temps != null)
+                {
+                    gpu.Temp = Json.Num(Json.Field(temps, "GPU " + kv.Key));
+                    // Some agents report one sensor per model name (e.g. "GPU": 72) instead of per index.
+                    if (gpu.Temp == null && nameCounts.GetValueOrDefault(gpu.Name) == 1) gpu.Temp = Json.Num(Json.Field(temps, gpu.Name));
+                }
                 r.Gpus.Add(gpu);
             }
         }

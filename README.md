@@ -62,7 +62,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 1. **Connect Vast.ai** — open the app and choose **Connect Vast.ai**. Paste a Vast.ai API key. Read access covers the fleet, earnings and alerts; `billing_read` is needed for payout history and `machine_write` for confirmed host changes (start/stop, price edits and listing changes).
 2. **Install the agent on each host** — follow [Linux-Agent-Setup.md](Linux-Agent-Setup.md), or point the app at an existing Beszel Hub.
 3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
-4. **Notifications** — macOS asks for notification permission on first launch; the Linux client uses browser notifications (**Enable alerts** in the header).
+4. **Notifications** — macOS asks for notification permission on first launch; the native Windows app raises desktop notifications (a tray notification from Vast Monitor) — switch them with **Alerts on / Alerts off** in the header; the Linux client uses browser notifications (**Enable alerts** in the header).
 
 macOS stores saved connections in a private file (`~/Library/Application Support/Vast Monitor/connections.json`, mode 0600) so the app never triggers Keychain prompts; Windows encrypts them with DPAPI for your Windows account; Linux saves them owner-only in `~/.local/share/Vast Monitor`. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
 

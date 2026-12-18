@@ -56,7 +56,8 @@ The app is normally ad-hoc signed. For local development a stable signing identi
 - `Services.cs` — Vast.ai client and snapshot: account, machines, daily + per-machine earnings, payout history, next payout, contracts.
 - `Host.cs` — host telemetry: direct Linux agent (HTTPS, certificate fingerprint, PBKDF2 token, latest/history) and Beszel Hub (PocketBase auth + system_stats).
 - `Store.cs` — saved API key and hosts (DPAPI on Windows, owner-only file on other systems).
-- `MainWindow.cs` — window chrome + Overview, Machines, Vitals, Earnings, Alerts pages and the connect dialogs.
+- `MainWindow.cs` — window chrome + Overview, Machines, Vitals, Earnings, Alerts pages (machine cards include an expandable **Active contracts** panel), the connect dialogs and the 2 s vitals poll.
+- `Alerts.cs` — anomaly rules shared by the Alerts page and desktop notifications (offline machine, GPU ≥ 85 °C, reliability < 98 %, host reports, CPU / RAM / disk ≥ 95 %), the notifier (silent first pass, 6-hour cooldown per condition) and `SystemToast` — a Windows tray balloon (`Shell_NotifyIcon`) with `osascript` / `notify-send` fallbacks for previewing on macOS and Linux.
 - `Ui.cs` — palette, typography, cards and the bar-chart control.
 
 The same project also builds for Linux and macOS (`dotnet publish -r linux-x64`), which is useful for previewing the Windows UI without a Windows machine.

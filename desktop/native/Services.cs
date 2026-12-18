@@ -26,6 +26,18 @@ public sealed class Payout
     public double Amount;
 }
 
+public sealed class ContractRow
+{
+    public string Id = "", Type = "", State = "";
+    public double? Gpus, End, Price, Disk, Day;
+}
+
+public sealed class ContractList
+{
+    public List<ContractRow> Items = new();
+    public bool Partial;
+}
+
 public sealed class Snapshot
 {
     public string Account = "";
@@ -203,13 +215,36 @@ public sealed class VastApi
         return snapshot;
     }
 
-    public async Task<List<JsonObject>> ContractsAsync(string machineId)
+    public async Task<ContractList> ContractsAsync(string machineId)
     {
         var result = await GetAsync($"machines/{machineId}/contracts");
-        var list = new List<JsonObject>();
-        if (Json.Field(result, "contracts") is JsonArray arr)
-            foreach (var c in arr) if (c is JsonObject o) list.Add(o);
+        var list = new ContractList();
+        if (Json.Field(result, "contracts") is not JsonArray arr) throw new Exception("Contract list unavailable.");
+        foreach (var c in arr)
+        {
+            if (c is not JsonObject row) continue;
+            var rental = Json.Text(Json.Field(row, "rental_type")).Trim();
+            list.Items.Add(new ContractRow
+            {
+                Id = Json.Text(Json.Field(row, "contract_id")),
+                Type = rental == "ondemand" ? "On-demand" : rental.Length == 0 ? "" : char.ToUpperInvariant(rental.Replace('_', ' ')[0]) + rental.Replace('_', ' ')[1..],
+                State = Title(Json.Text(Json.Field(row, "state"))),
+                Gpus = Json.Num(Json.Field(row, "num_gpus")),
+                End = Date(Json.Field(row, "end_date")),
+                Price = Json.Num(Json.Field(row, "gpu_price_dph")),
+                Disk = Json.Num(Json.Field(row, "disk_size_gb")),
+                Day = Json.Num(Json.Field(row, "earn_day"))
+            });
+        }
+        list.Partial = Json.Flag(Json.Field(result, "truncated")) == true || Json.Flag(Json.Field(result, "billing_degraded")) == true
+            || Json.Flag(Json.Field(result, "aggregation_degraded")) == true || (Json.Num(Json.Field(result, "omitted_count")) ?? 0) > 0;
         return list;
+    }
+
+    static string Title(string value)
+    {
+        var text = value.Trim().Replace('_', ' ');
+        return text.Length == 0 ? "" : char.ToUpperInvariant(text[0]) + text[1..];
     }
 
     async Task<(Payout? next, List<Payout> records)> PayoutsAsync(int span, long now)

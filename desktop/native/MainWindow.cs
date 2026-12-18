@@ -21,6 +21,9 @@ public sealed class MainWindow : Window
     HostInfo? hostInfo;
     Reading? reading;
     string? hostError;
+    readonly AlertNotifier notifier = new();
+    Button notifyBtn = null!;
+    static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     DispatcherTimer? pollTimer;
 
     TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
@@ -75,6 +78,8 @@ public sealed class MainWindow : Window
         header.Children.Add(nav);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        notifyBtn = Ui.Btn(store.AlertsEnabled ? "Alerts on" : "Alerts off", ToggleAlerts, false, 12);
+        right.Children.Add(notifyBtn);
         accountBtn = Ui.Btn("Connect Vast.ai", ShowConnectDialog, false, 12);
         right.Children.Add(accountBtn);
         Grid.SetColumn(right, 2);
@@ -144,16 +149,36 @@ public sealed class MainWindow : Window
         root.Children.Add(footer);
 
         Content = root;
-        Closed += (_, _) => pollTimer?.Stop();
+        Closed += (_, _) => { pollTimer?.Stop(); SystemToast.Shutdown(); };
 
         _ = InitAsync();
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        try { SystemToast.Initialize(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero); } catch { }
+    }
+
+    void ToggleAlerts()
+    {
+        store.AlertsEnabled = !store.AlertsEnabled;
+        Store.Save(store);
+        notifyBtn.Content = store.AlertsEnabled ? "Alerts on" : "Alerts off";
+    }
+
+    void EvaluateAlerts()
+    {
+        var fresh = notifier.Evaluate(AlertEngine.Evaluate(snap, reading));
+        foreach (var item in fresh)
+            if (store.AlertsEnabled) SystemToast.Show(item.Title, item.Detail);
     }
 
     // ------------------------------------------------------------------ startup
 
     async Task InitAsync()
     {
-        buildText.Text = "v0.2.3 · native";
+        buildText.Text = "v" + AppVersion + " · native";
         await LoadRateAsync();
         Render();
         if (!string.IsNullOrEmpty(store.VastKey))
@@ -200,6 +225,7 @@ public sealed class MainWindow : Window
         }
         catch (Exception ex) { error = ex.Message; }
         finally { busy = false; }
+        EvaluateAlerts();
         Render();
     }
 
@@ -236,7 +262,7 @@ public sealed class MainWindow : Window
             noticeText.Text = string.Join("   ·   ", notes);
             noticeText.IsVisible = notes.Count > 0;
             footerText.Text = Money.RateLabel();
-            buildText.Text = "v0.2.3";
+            buildText.Text = "v" + AppVersion;
 
             pageHost.Children.Clear();
             switch (page)
@@ -588,7 +614,68 @@ public sealed class MainWindow : Window
         if (m.Expiry != null) chips.Children.Add(Ui.T("Offer ends " + Ui.Stamp(m.Expiry.Value), 12, fg: Ui.MutedBrush));
         if (m.AvgDay != null) chips.Children.Add(Ui.T($"Avg. {(m.AvgHour != null ? Money.Fmt(m.AvgHour) + "/hr · " : "")}{Money.Fmt(m.AvgDay)}/day", 12, fg: Ui.MutedBrush));
         sp.Children.Add(chips);
+        sp.Children.Add(ContractsDisclosure(m));
         return Ui.Box(sp);
+    }
+
+    Control ContractsDisclosure(Machine m)
+    {
+        var panel = new StackPanel { Spacing = 4, IsVisible = false };
+        var loaded = false;
+        var button = Ui.Btn("Active contracts", () => { }, false, 11.5);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Padding = new Thickness(10, 4);
+        var wrap = new StackPanel { Spacing = 6 };
+        button.Click += async (_, _) =>
+        {
+            if (panel.IsVisible) { panel.IsVisible = false; button.Content = "Active contracts"; return; }
+            panel.IsVisible = true;
+            button.Content = "Hide contracts";
+            if (loaded) return;
+            loaded = true;
+            panel.Children.Add(Ui.T("Loading active contracts…", 12, fg: Ui.MutedBrush));
+            try
+            {
+                var list = await api!.ContractsAsync(m.Id);
+                panel.Children.Clear();
+                if (list.Partial) panel.Children.Add(Ui.T("Vast.ai returned partial contract details.", 11.5, fg: Ui.MutedBrush));
+                if (list.Items.Count == 0) panel.Children.Add(Ui.T("No active contracts.", 12, fg: Ui.MutedBrush));
+                foreach (var c in list.Items) panel.Children.Add(ContractRow(c));
+            }
+            catch (Exception ex)
+            {
+                loaded = false;
+                panel.Children.Clear();
+                panel.Children.Add(Ui.T(ex.Message, 12, fg: Ui.BadBrush));
+            }
+        };
+        wrap.Children.Add(button);
+        wrap.Children.Add(panel);
+        return wrap;
+    }
+
+    static Control ContractRow(ContractRow c)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto,Auto,Auto") };
+        g.Children.Add(Ui.T("Contract #" + c.Id, 12.5, FontWeight.SemiBold));
+        var kind = Ui.T(string.Join(" · ", new[] { c.Type, c.State }.Where(x => x.Length > 0)), 12, fg: Ui.MutedBrush);
+        kind.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(kind, 1);
+        g.Children.Add(kind);
+        void Cell(int col, string text, bool bold = false)
+        {
+            var t = Ui.T(text, 12.5, bold ? FontWeight.SemiBold : null);
+            t.TextAlignment = TextAlignment.Right;
+            t.Margin = new Thickness(10, 0, 0, 0);
+            Grid.SetColumn(t, col);
+            g.Children.Add(t);
+        }
+        Cell(2, c.Gpus != null ? $"{c.Gpus:0} GPUs" : "");
+        Cell(3, c.Disk != null ? $"{c.Disk:0} GB" : "");
+        Cell(4, c.End != null ? "Ends " + Ui.Stamp(c.End.Value) : "");
+        Cell(5, c.Price != null ? Money.Hourly(c.Price) + "/GPU/hr" : "");
+        Cell(6, c.Day != null ? Money.Fmt(c.Day) + "/day" : "", true);
+        return g;
     }
 
     // ------------------------------------------------------------------ earnings
@@ -708,25 +795,21 @@ public sealed class MainWindow : Window
 
     void BuildAlerts()
     {
-        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
-        var issues = new List<(Machine m, string title, string detail)>();
-        foreach (var m in snap.Machines)
-        {
-            if (m.Online == false) issues.Add((m, "Machine offline", "Check power, network connectivity and the Vast.ai host service."));
-            if (m.Temp >= 85) issues.Add((m, "GPU temperature at or above 85°C", $"{m.Temp:0.0}°C reported. Check cooling and airflow."));
-            if (m.Reports > 0) issues.Add((m, $"{m.Reports} host report{(m.Reports == 1 ? "" : "s")}", "Review the machine reports in the Vast.ai host console."));
-            if (m.Reliability != null && m.Reliability < 98) issues.Add((m, "Reliability below 98%", $"{m.Reliability:0.00}% reported reliability. Review recent downtime."));
-        }
+        if (snap == null && reading == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
+        var items = AlertEngine.Evaluate(snap, reading);
         var sp = new StackPanel { Spacing = 10 };
-        if (issues.Count == 0) sp.Children.Add(Ui.T("No alerts in the available readings.", 12.5, fg: Ui.MutedBrush));
-        foreach (var (m, title, detail) in issues)
+        sp.Children.Add(Ui.T("Active anomalies", 15, FontWeight.SemiBold));
+        if (items.Count == 0) sp.Children.Add(Ui.T("No alerts in the available readings.", 12.5, fg: Ui.MutedBrush));
+        foreach (var item in items)
         {
             var row = new StackPanel { Spacing = 2 };
-            row.Children.Add(Ui.T($"{m.Name} · {title}", 13, FontWeight.SemiBold));
-            row.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush));
+            row.Children.Add(Ui.T(item.Title, 13, FontWeight.SemiBold));
+            row.Children.Add(Ui.T(item.Detail, 12, fg: Ui.MutedBrush));
             sp.Children.Add(row);
-            if (issues.Count > 1) sp.Children.Add(Ui.Divider());
+            if (items.Count > 1) sp.Children.Add(Ui.Divider());
         }
+        sp.Children.Add(Ui.Divider());
+        sp.Children.Add(Ui.T(store.AlertsEnabled ? "Desktop alerts are on — new anomalies also raise a notification." : "Desktop alerts are off. Turn them on with the Alerts button in the header.", 12, fg: Ui.MutedBrush, wrap: true));
         pageHost.Children.Add(Ui.Box(sp));
     }
 
@@ -847,7 +930,8 @@ public sealed class MainWindow : Window
             reading = r;
         }
         catch (Exception ex) { hostError = ex.Message; }
-        if (page == "overview" || page == "vitals") Render();
+        EvaluateAlerts();
+        if (page == "overview" || page == "vitals" || page == "alerts") Render();
     }
 
     // ------------------------------------------------------------------ export
