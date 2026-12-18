@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-18
+
+### Fixed
+- **macOS widgets stuck on the placeholder after an update.** Replacing `Vast Monitor.app` leaves the previous widget extension process running; WidgetKit's timeline reloads for it then fail (`CHSErrorDomain 1050 timelineReloadFailed`) and the widget shows the skeleton placeholder until that process exits. The app now restarts the widget extension once per build on launch and refreshes all timelines.
+
+
 ## [0.2.7] - 2026-12-18
 
 ### Added

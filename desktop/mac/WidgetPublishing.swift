@@ -8,7 +8,23 @@ import os
     private static let logger = Logger(subsystem: "local.vastmonitor.desktop", category: "widgets")
 
     static func refreshCatalog() {
+        restartStaleExtension()
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// After an app update the widget extension process can still be the previous build. WidgetKit's
+    /// timeline reloads then fail and the widget falls back to its placeholder until that process exits.
+    /// Ask it to restart once per build so the newly installed appex takes over immediately.
+    private static func restartStaleExtension() {
+        let key = "widget.extension.build"
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+        guard UserDefaults.standard.string(forKey: key) != build else { return }
+        UserDefaults.standard.set(build, forKey: key)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        process.arguments = ["-q", "VastMonitorWidgets"]
+        try? process.run()
+        process.waitUntilExit()
     }
 
     static func account(_ snapshot: Snapshot, currency: String, rate: Double, force: Bool = false) {
