@@ -56,9 +56,10 @@ The app is normally ad-hoc signed. For local development a stable signing identi
 - `Services.cs` — Vast.ai client and snapshot: account, machines, daily + per-machine earnings, payout history, next payout, contracts.
 - `Host.cs` — host telemetry: direct Linux agent (HTTPS, certificate fingerprint, PBKDF2 token, latest/history) and Beszel Hub (PocketBase auth + system_stats).
 - `Store.cs` — saved API key and hosts (DPAPI on Windows, owner-only file on other systems).
-- `MainWindow.cs` — window chrome + Overview, Machines, Vitals, Earnings, Alerts pages (machine cards include an expandable **Active contracts** panel), the connect dialogs and the 2 s vitals poll.
-- `Alerts.cs` — anomaly rules shared by the Alerts page and desktop notifications (offline machine, GPU ≥ 85 °C, reliability < 98 %, host reports, CPU / RAM / disk ≥ 95 %), the notifier (silent first pass, 6-hour cooldown per condition) and `SystemToast` — a Windows tray balloon (`Shell_NotifyIcon`) with `osascript` / `notify-send` fallbacks for previewing on macOS and Linux.
-- `Ui.cs` — palette, typography, cards and the bar-chart control.
+- `MainWindow.cs` — window chrome + Overview, Machines, Vitals (7 tiles, per-GPU table, containers and history charts from the host's samples plus live readings), Earnings, Alerts pages (machine cards include an expandable **Active contracts** panel), the connect dialogs, the light / dark switch and the 2 s vitals poll.
+- `Alerts.cs` — anomaly rules shared by the Alerts page and desktop notifications (offline machine, GPU ≥ 85 °C, reliability < 98 %, host reports, CPU / RAM / disk ≥ 95 %) and the notifier (silent first pass, 6-hour cooldown per condition).
+- `Tray.cs` — the Windows notification-area icon (its own hidden window and window procedure: left-click restores the window, right-click shows Open / Quit), the tray balloon used for notifications (`Shell_NotifyIcon`), and `osascript` / `notify-send` fallbacks when previewing on macOS and Linux.
+- `Ui.cs` — dark / light palette (`ApplyTheme`), typography, cards, and the bar-chart + line-chart (`LineChart`) controls.
 
 The same project also builds for Linux and macOS (`dotnet publish -r linux-x64`), which is useful for previewing the Windows UI without a Windows machine.
 

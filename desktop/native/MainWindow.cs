@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using System.Globalization;
 
@@ -22,7 +24,9 @@ public sealed class MainWindow : Window
     Reading? reading;
     string? hostError;
     readonly AlertNotifier notifier = new();
-    Button notifyBtn = null!;
+    readonly List<Reading> vitalsHistory = new();
+    Button notifyBtn = null!, themeBtn = null!;
+    ScrollViewer? scrollHost;
     static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     DispatcherTimer? pollTimer;
 
@@ -44,6 +48,27 @@ public sealed class MainWindow : Window
         Background = Ui.BgBrush;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
+        Ui.ApplyTheme(store.Theme == "light");
+        BuildChrome();
+        Closed += (_, _) => { pollTimer?.Stop(); Tray.Shutdown(); };
+        _ = InitAsync();
+    }
+
+    void ToggleTheme()
+    {
+        store.Theme = Ui.Light ? "dark" : "light";
+        Store.Save(store);
+        Ui.ApplyTheme(store.Theme == "light");
+        BuildChrome();
+        Render();
+    }
+
+    void BuildChrome()
+    {
+        Background = Ui.BgBrush;
+        if (Application.Current != null) Application.Current.RequestedThemeVariant = Ui.Light ? ThemeVariant.Light : ThemeVariant.Dark;
+        navButtons.Clear();
+        if (scrollHost != null) scrollHost.Content = null; // pageHost must be detached before it moves to the new tree
 
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = new Thickness(34, 0, 34, 0) };
 
@@ -78,6 +103,8 @@ public sealed class MainWindow : Window
         header.Children.Add(nav);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        themeBtn = Ui.Btn(Ui.Light ? "Dark" : "Light", ToggleTheme, false, 12);
+        right.Children.Add(themeBtn);
         notifyBtn = Ui.Btn(store.AlertsEnabled ? "Alerts on" : "Alerts off", ToggleAlerts, false, 12);
         right.Children.Add(notifyBtn);
         accountBtn = Ui.Btn("Connect Vast.ai", ShowConnectDialog, false, 12);
@@ -135,6 +162,7 @@ public sealed class MainWindow : Window
         root.Children.Add(noticeText);
 
         var scroll = new ScrollViewer { Content = pageHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        scrollHost = scroll;
         Grid.SetRow(scroll, 3);
         root.Children.Add(scroll);
 
@@ -149,15 +177,31 @@ public sealed class MainWindow : Window
         root.Children.Add(footer);
 
         Content = root;
-        Closed += (_, _) => { pollTimer?.Stop(); SystemToast.Shutdown(); };
-
-        _ = InitAsync();
     }
 
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        try { SystemToast.Initialize(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero); } catch { }
+        try
+        {
+            Tray.OnOpen = RestoreFromTray;
+            Tray.OnExit = ExitFromTray;
+            Tray.Initialize(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    void RestoreFromTray()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+    }
+
+    void ExitFromTray()
+    {
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown();
+        else Close();
     }
 
     void ToggleAlerts()
@@ -171,7 +215,7 @@ public sealed class MainWindow : Window
     {
         var fresh = notifier.Evaluate(AlertEngine.Evaluate(snap, reading));
         foreach (var item in fresh)
-            if (store.AlertsEnabled) SystemToast.Show(item.Title, item.Detail);
+            if (store.AlertsEnabled) Tray.Show(item.Title, item.Detail);
     }
 
     // ------------------------------------------------------------------ startup
@@ -509,8 +553,47 @@ public sealed class MainWindow : Window
     void BuildVitals()
     {
         pageHost.Children.Add(VitalsPanel());
-        if (host == null)
+        if (reading != null && vitalsHistory.Count >= 2) pageHost.Children.Add(VitalsChartsPanel());
+        else if (host == null)
             pageHost.Children.Add(Ui.Box(Ui.T("Direct agent or Beszel Hub: enter the host address, port and password from the host’s setup.", 12, fg: Ui.MutedBrush, wrap: true)));
+    }
+
+    Control VitalsChartsPanel()
+    {
+        var sp = new StackPanel { Spacing = 10 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(Ui.T("History", 15, FontWeight.SemiBold));
+        var minutes = Math.Max(1, (int)Math.Round((vitalsHistory[^1].Time - vitalsHistory[0].Time).TotalMinutes));
+        var spanText = minutes >= 60 ? $"{minutes / 60} h {minutes % 60} min" : $"{minutes} min";
+        head.Children.Add(Ui.T($"{vitalsHistory.Count} readings · last {spanText}", 12.5, fg: Ui.MutedBrush));
+        sp.Children.Add(head);
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+        void Add(int col, string title, string value, double?[] data, double? fixedMin, double? fixedMax, Func<double, string> format)
+        {
+            var cell = new StackPanel { Spacing = 6 };
+            var topRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            topRow.Children.Add(Ui.T(title, 12, FontWeight.Medium, Ui.MutedBrush));
+            var current = Ui.T(value, 15.5, FontWeight.SemiBold);
+            Grid.SetColumn(current, 1);
+            topRow.Children.Add(current);
+            cell.Children.Add(topRow);
+            cell.Children.Add(new LineChart { Height = 118, Values = data, FixedMin = fixedMin, FixedMax = fixedMax, Format = format });
+            var card = new Border
+            {
+                Background = Ui.ControlBrush, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 10, 10, 6),
+                Child = cell, Margin = new Thickness(0, 0, col == 3 ? 0 : 10, 0)
+            };
+            Grid.SetColumn(card, col);
+            grid.Children.Add(card);
+        }
+        var r = reading!;
+        Add(0, "CPU", Ui.Pct(r.Cpu), vitalsHistory.Select(x => x.Cpu).ToArray(), 0, 100, v => v.ToString("0", CultureInfo.InvariantCulture) + "%");
+        Add(1, "GPU", Ui.Pct(r.GpuPeak), vitalsHistory.Select(x => x.GpuPeak).ToArray(), 0, 100, v => v.ToString("0", CultureInfo.InvariantCulture) + "%");
+        Add(2, "GPU temperature", Ui.Temp(r.GpuTemp), vitalsHistory.Select(x => x.GpuTemp).ToArray(), null, null, v => v.ToString("0", CultureInfo.InvariantCulture) + "°");
+        Add(3, "GPU power", Ui.Watts(r.Power), vitalsHistory.Select(x => x.Power).ToArray(), 0, null, v => v.ToString("0", CultureInfo.InvariantCulture) + " W");
+        sp.Children.Add(grid);
+        return Ui.Box(sp);
     }
 
     // ------------------------------------------------------------------ machines
@@ -911,6 +994,8 @@ public sealed class MainWindow : Window
         else store.Hosts.Add(info);
         store.SelectedHost = HostKey(info);
         Store.Save(store);
+        vitalsHistory.Clear();
+        try { foreach (var point in (await client.HistoryAsync()).OrderBy(h => h.Time)) RecordReading(point); } catch { /* history is optional */ }
         await PollAsync();
         pollTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         pollTimer.Tick -= OnPollTick;
@@ -928,10 +1013,18 @@ public sealed class MainWindow : Window
             var r = await host.LatestAsync();
             hostError = null;
             reading = r;
+            RecordReading(r);
         }
         catch (Exception ex) { hostError = ex.Message; }
         EvaluateAlerts();
         if (page == "overview" || page == "vitals" || page == "alerts") Render();
+    }
+
+    void RecordReading(Reading r)
+    {
+        if (vitalsHistory.Count > 0 && vitalsHistory[^1].Time == r.Time) { vitalsHistory[^1] = r; return; }
+        vitalsHistory.Add(r);
+        if (vitalsHistory.Count > 900) vitalsHistory.RemoveRange(0, vitalsHistory.Count - 900);
     }
 
     // ------------------------------------------------------------------ export

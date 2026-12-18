@@ -4,6 +4,18 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-18
+
+### Added
+- Native Windows app: **light theme** — the header switches between the graphite dark theme and the light house style; the choice is saved (`theme` in `native.json`).
+- Native Windows app: **vitals history charts** — the Vitals page shows four live-updating charts (CPU, GPU, GPU temperature, GPU power) built from the host's history plus live readings (direct agent `/v1/history`, Beszel one-minute samples, up to 30 minutes of live readings).
+- Native Windows app: **tray icon interaction** — left-click the notification-area icon (or a notification) to bring the window back; right-click for **Open Vast Monitor** / **Quit Vast Monitor**.
+
+### Changed
+- Native Windows app: Beszel history samples use the Hub's `created` timestamps.
+- README/architecture: native app notes for the theme switch, history charts and tray icon; refreshed Windows Vitals screenshot.
+
+
 ## [0.2.4] - 2026-12-18
 
 ### Added

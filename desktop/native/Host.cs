@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -175,7 +176,7 @@ public sealed class HostClient
     public async Task<List<Reading>> HistoryAsync()
     {
         var list = new List<Reading>();
-        if (Info.Source == "beszel") return list;
+        if (Info.Source == "beszel") return await BeszelHistoryAsync();
         var data = await AgentGetAsync("history");
         if (Json.Field(data, "samples") is JsonArray samples)
             foreach (var s in samples)
@@ -186,13 +187,28 @@ public sealed class HostClient
         return list;
     }
 
+    async Task<List<Reading>> BeszelHistoryAsync()
+    {
+        var list = new List<Reading>();
+        foreach (var rec in (await BeszelStatsAsync(61)).OrderBy(r => r.time))
+        {
+            var r = ParseReading(rec.stats, Info.Name);
+            if (r == null) continue;
+            r.Name = Info.Name;
+            r.Time = rec.time;
+            list.Add(r);
+        }
+        return list;
+    }
+
     async Task<Reading> BeszelLatestAsync()
     {
-        var record = await BeszelStatsAsync(1);
-        if (record == null) throw new HostException("No one-minute samples returned.");
-        var reading = ParseReading(record.Value.stats, Info.Name);
+        var records = await BeszelStatsAsync(1);
+        if (records.Count == 0) throw new HostException("No one-minute samples returned.");
+        var reading = ParseReading(records[0].stats, Info.Name);
         if (reading == null) throw new HostException("Beszel returned an unexpected sample.");
         reading.Name = Info.Name;
+        reading.Time = records[0].time;
         try
         {
             reading.Containers = await BeszelContainersAsync();
@@ -217,14 +233,20 @@ public sealed class HostClient
         return list;
     }
 
-    async Task<(JsonObject stats, DateTime time)?> BeszelStatsAsync(int perPage)
+    async Task<List<(JsonObject stats, DateTime time)>> BeszelStatsAsync(int perPage)
     {
+        var result = new List<(JsonObject stats, DateTime time)>();
         var filter = Uri.EscapeDataString($"system=\"{_beszelSystem}\" && type=\"1m\"");
         var data = await BeszelAsync("system_stats/records", _token, query: $"filter={filter}&sort=-created&perPage={perPage}&fields=stats,created");
-        if (Json.Field(data, "items") is not JsonArray items || items.Count == 0) return null;
-        var first = items[0] as JsonObject;
-        if (first == null || first["stats"] is not JsonObject stats) return null;
-        return (stats, DateTime.UtcNow);
+        if (Json.Field(data, "items") is not JsonArray items) return result;
+        foreach (var item in items)
+        {
+            if (item is not JsonObject row || row["stats"] is not JsonObject stats) continue;
+            var created = Json.Text(Json.Field(row, "created"));
+            var time = DateTime.TryParse(created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : DateTime.UtcNow;
+            result.Add((stats, time));
+        }
+        return result;
     }
 
     static Reading? ParseReading(JsonNode? sample, string name)

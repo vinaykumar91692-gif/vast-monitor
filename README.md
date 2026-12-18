@@ -30,6 +30,10 @@
 | --- | --- |
 | ![Windows overview](docs/screenshots/windows-overview.png) | ![Windows earnings](docs/screenshots/windows-earnings.png) |
 
+| Windows Vitals | Windows Light |
+| --- | --- |
+| ![Windows vitals](docs/screenshots/windows-vitals.png) | ![Windows light theme](docs/screenshots/windows-light.png) |
+
 The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop app (Avalonia) — both share the same design. The Linux desktop app uses the shared Python + HTML client and matches the same layout.
 
 ## Download
@@ -54,7 +58,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
-- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows.
+- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications and a tray icon.
 - **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 
 ## Quick start

@@ -8,25 +8,52 @@ namespace VastMonitor;
 
 public static class Ui
 {
-    public static readonly Color BgColor = Color.Parse("#000000");
-    public static readonly Color PanelColor = Color.Parse("#161714");
-    public static readonly Color ControlColor = Color.Parse("#1F201C");
-    public static readonly Color InkColor = Color.Parse("#DFE0DD");
-    public static readonly Color MutedColor = Color.Parse("#969891");
-    public static readonly Color LineColor = Color.Parse("#2A2B27");
-    public static readonly Color GoodColor = Color.Parse("#7CC79E");
-    public static readonly Color BadColor = Color.Parse("#EF9F6C");
+    public static bool Light { get; private set; }
+    public static Color BgColor { get; private set; }
+    public static Color PanelColor { get; private set; }
+    public static Color ControlColor { get; private set; }
+    public static Color InkColor { get; private set; }
+    public static Color MutedColor { get; private set; }
+    public static Color LineColor { get; private set; }
+    public static Color GoodColor { get; private set; }
+    public static Color BadColor { get; private set; }
+    public static Color GoodTint { get; private set; }
 
-    public static readonly IBrush BgBrush = new SolidColorBrush(BgColor);
-    public static readonly IBrush PanelBrush = new SolidColorBrush(PanelColor);
-    public static readonly IBrush ControlBrush = new SolidColorBrush(ControlColor);
-    public static readonly IBrush InkBrush = new SolidColorBrush(InkColor);
-    public static readonly IBrush MutedBrush = new SolidColorBrush(MutedColor);
-    public static readonly IBrush LineBrush = new SolidColorBrush(LineColor);
-    public static readonly IBrush GoodBrush = new SolidColorBrush(GoodColor);
-    public static readonly IBrush BadBrush = new SolidColorBrush(BadColor);
+    public static IBrush BgBrush { get; private set; } = Brushes.Black;
+    public static IBrush PanelBrush { get; private set; } = Brushes.Black;
+    public static IBrush ControlBrush { get; private set; } = Brushes.Black;
+    public static IBrush InkBrush { get; private set; } = Brushes.White;
+    public static IBrush MutedBrush { get; private set; } = Brushes.Gray;
+    public static IBrush LineBrush { get; private set; } = Brushes.DimGray;
+    public static IBrush GoodBrush { get; private set; } = Brushes.ForestGreen;
+    public static IBrush BadBrush { get; private set; } = Brushes.OrangeRed;
 
     public static readonly FontFamily Font = new("Segoe UI, SF Pro Text, Helvetica Neue, Arial");
+
+    static Ui() { ApplyTheme(false); }
+
+    /// <summary>Graphite dark (default) or the light house style — call before building UI, then rebuild it.</summary>
+    public static void ApplyTheme(bool light)
+    {
+        Light = light;
+        BgColor = Color.Parse(light ? "#E6E6E4" : "#000000");
+        PanelColor = Color.Parse(light ? "#F3F4F2" : "#161714");
+        ControlColor = Color.Parse(light ? "#E5E6E1" : "#1F201C");
+        InkColor = Color.Parse(light ? "#161714" : "#DFE0DD");
+        MutedColor = Color.Parse(light ? "#6C6E67" : "#969891");
+        LineColor = Color.Parse(light ? "#D5D6D0" : "#2A2B27");
+        GoodColor = Color.Parse(light ? "#2F8A5C" : "#7CC79E");
+        BadColor = Color.Parse(light ? "#B4532A" : "#EF9F6C");
+        GoodTint = light ? Color.FromArgb(0x30, 0x2F, 0x8A, 0x5C) : Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E);
+        BgBrush = new SolidColorBrush(BgColor);
+        PanelBrush = new SolidColorBrush(PanelColor);
+        ControlBrush = new SolidColorBrush(ControlColor);
+        InkBrush = new SolidColorBrush(InkColor);
+        MutedBrush = new SolidColorBrush(MutedColor);
+        LineBrush = new SolidColorBrush(LineColor);
+        GoodBrush = new SolidColorBrush(GoodColor);
+        BadBrush = new SolidColorBrush(BadColor);
+    }
 
     public static TextBlock T(string text, double size = 14, FontWeight? weight = null, IBrush? fg = null, bool wrap = false)
         => new()
@@ -66,7 +93,7 @@ public static class Ui
 
     public static Control Chip(string text, bool good = false)
     {
-        var bg = good ? new SolidColorBrush(Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E)) : ControlBrush;
+        var bg = good ? new SolidColorBrush(GoodTint) : ControlBrush;
         return new Border
         {
             CornerRadius = new CornerRadius(99), Padding = new Thickness(8, 2), Background = bg,
@@ -149,5 +176,86 @@ public sealed class BarChart : Control
     public void Set(double[] values, string[] labels, int labelStep = 1)
     {
         Values = values; Labels = labels; LabelStep = labelStep; InvalidateVisual();
+    }
+}
+
+/// <summary>Sparkline-style history plot with gridline labels, soft fill and a marker on the latest point.</summary>
+public sealed class LineChart : Control
+{
+    public double?[] Values { get; set; } = Array.Empty<double?>();
+    public double? FixedMin { get; set; }
+    public double? FixedMax { get; set; }
+    public Func<double, string> Format { get; set; } = v => v.ToString("0", CultureInfo.InvariantCulture);
+
+    public override void Render(DrawingContext context)
+    {
+        var w = Bounds.Width; var h = Bounds.Height;
+        if (w < 70 || h < 50) return;
+        double left = 44, top = 6, bottom = 6, right = 6;
+        var pw = w - left - right; var ph = h - top - bottom;
+        if (pw <= 10 || ph <= 10) return;
+        var tf = new Typeface(Ui.Font, FontStyle.Normal, FontWeight.Normal);
+
+        double? lo = null, hi = null;
+        foreach (var v in Values) if (v is { } x) { if (lo == null || x < lo) lo = x; if (hi == null || x > hi) hi = x; }
+        double min, max;
+        if (lo == null) { min = 0; max = 1; }
+        else
+        {
+            min = FixedMin ?? lo.Value;
+            max = FixedMax ?? hi!.Value;
+            if (FixedMin == null && FixedMax == null)
+            {
+                var pad = (max - min) * 0.18 + 0.5;
+                min -= pad; max += pad;
+            }
+            else if (FixedMax == null) max = hi!.Value + (max - min) * 0.15 + 0.5;
+            if (max - min < 1e-6) max = min + 1;
+        }
+        if (max < min) max = min + 1;
+
+        var gridPen = new Pen(Ui.LineBrush, 1);
+        for (var i = 0; i <= 3; i++)
+        {
+            var y = top + ph * (1 - i / 3.0);
+            context.DrawLine(gridPen, new Point(left, y), new Point(w - right, y));
+            var label = Format(min + (max - min) * i / 3.0);
+            var ft = new FormattedText(label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 10, Ui.MutedBrush);
+            context.DrawText(ft, new Point(left - 6 - ft.Width, y - ft.Height / 2));
+        }
+
+        var n = Values.Length;
+        if (n < 2) return;
+        var segments = new List<List<Point>>();
+        List<Point>? current = null;
+        for (var i = 0; i < n; i++)
+        {
+            var v = Values[i];
+            if (v == null) { current = null; continue; }
+            if (current == null) { current = new List<Point>(); segments.Add(current); }
+            var x = left + pw * i / (n - 1);
+            var y = top + ph * (1 - (Math.Clamp(v.Value, min, max) - min) / (max - min));
+            current.Add(new Point(x, y));
+        }
+        if (segments.Count == 0) return;
+
+        if (segments.Count == 1 && segments[0].Count >= 2)
+        {
+            var pts = segments[0];
+            var geo = new StreamGeometry();
+            using (var g = geo.Open())
+            {
+                g.BeginFigure(new Point(pts[0].X, top + ph), true);
+                foreach (var p in pts) g.LineTo(p);
+                g.LineTo(new Point(pts[^1].X, top + ph));
+                g.EndFigure(true);
+            }
+            context.DrawGeometry(new SolidColorBrush(Ui.InkColor, Ui.Light ? 0.10 : 0.14), null, geo);
+        }
+        var pen = new Pen(Ui.InkBrush, 1.8);
+        foreach (var pts in segments)
+            for (var i = 1; i < pts.Count; i++) context.DrawLine(pen, pts[i - 1], pts[i]);
+        var last = segments[^1][^1];
+        context.DrawEllipse(Ui.InkBrush, null, last, 3, 3);
     }
 }

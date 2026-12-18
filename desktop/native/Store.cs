@@ -39,6 +39,7 @@ public static class Store
         public string? SelectedHost;
         public string Currency = "INR";
         public bool AlertsEnabled = true;
+        public string Theme = "dark";
     }
 
     public static Data Load()
@@ -54,7 +55,8 @@ public static class Store
                 VastKey = o["vastKey"]?.GetValue<string>(),
                 SelectedHost = o["selectedHost"]?.GetValue<string>(),
                 Currency = o["currency"]?.GetValue<string>() ?? "INR",
-                AlertsEnabled = o["alertsEnabled"]?.GetValue<bool>() ?? true
+                AlertsEnabled = o["alertsEnabled"]?.GetValue<bool>() ?? true,
+                Theme = o["theme"]?.GetValue<string>() ?? "dark"
             };
             if (o["hosts"] is JsonArray arr)
                 foreach (var h in arr.OfType<JsonObject>())
@@ -86,6 +88,7 @@ public static class Store
                 ["selectedHost"] = d.SelectedHost,
                 ["currency"] = d.Currency,
                 ["alertsEnabled"] = d.AlertsEnabled,
+                ["theme"] = d.Theme,
                 ["hosts"] = new JsonArray(d.Hosts.Select(h => (JsonNode)new JsonObject
                 {
                     ["source"] = h.Source, ["ip"] = h.Ip, ["port"] = h.Port, ["name"] = h.Name,
