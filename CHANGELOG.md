@@ -16,7 +16,7 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 ## [0.2.1] - 2026-12-18
 
 ### Fixed
-- **macOS Keychain prompt** on every launch. Saved connections move to a Keychain item created by the stably signed app; after one approval the prompt no longer returns across rebuilds.
+- **macOS Keychain prompt** on every launch. Saved connections now live in a private container file (`~/Library/Application Support/Vast Monitor/connections.json`, 0600); the Keychain items from older builds are imported once and never read again.
 - CI publish job tried to upload the unpacked Windows app folder as a release asset. The publisher now uploads files only and the Windows artifact contains only the installer and checksum.
 
 ## [0.2.0] - 2026-12-18

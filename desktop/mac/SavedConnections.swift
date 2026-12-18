@@ -40,13 +40,13 @@ enum KeychainAccess: LocalizedError {
     }
 }
 
+/// Saves desktop connections in the app's own container:
+/// `~/Library/Application Support/Vast Monitor/connections.json`, owned by the user (0600).
+/// Builds up to 0.2.1 stored these in the Keychain; those items are read once (with the
+/// usual approval) and copied here so later launches never prompt again.
 enum SavedConnections {
-    private static let queue = DispatchQueue(label: "vast-monitor.keychain", qos: .userInitiated)
-    /// Items created by the app after 0.2.0 use this service so their Keychain ACL
-    /// belongs to the stable "Vast Monitor Local Signing" identity.
+    private static let queue = DispatchQueue(label: "vast-monitor.connections", qos: .userInitiated)
     private static let service = "local.vastmonitor.desktop.connections.v2"
-    /// Pre-0.2.0 builds (ad hoc signed) stored items under this service. They are
-    /// read once, then copied to `service` so macOS never asks for approval again.
     private static let legacyService = "local.vastmonitor.desktop.connections"
 
     private static func perform<Value: Sendable>(
@@ -57,77 +57,92 @@ enum SavedConnections {
         }
     }
 
-    private static func query(_ account: String, service: String = service) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
+    private static var fileURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Vast Monitor", isDirectory: true)
+            .appendingPathComponent("connections.json")
     }
 
-    private static func fetch(_ account: String, service: String) -> (OSStatus, Data?) {
-        var lookup = query(account, service: service)
-        lookup[kSecReturnData as String] = true
-        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(lookup as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
-            return (status == errSecSuccess ? errSecDecode : status, nil)
-        }
-        // Copy the legacy item into our own service so future reads need no approval.
-        if service == legacyService {
-            var add = query(account)
-            add[kSecValueData as String] = data
-            _ = SecItemAdd(add as CFDictionary, nil)
-        }
-        return (status, data)
+    private static func load() throws -> [String: Data] {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: Data].self, from: data)) ?? [:]
+    }
+
+    private static func save(_ items: [String: Data]) throws {
+        guard let url = fileURL else { throw Problem("The saved connection could not be saved.") }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let data = try JSONEncoder().encode(items)
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     static func read<Value: Decodable & Sendable>(
         _ account: String, as type: Value.Type, interactive: Bool = false
     ) async throws -> Value? {
         try await perform {
-            // Existing installations use the macOS file-based Keychain.
-            var previous = DarwinBoolean(true)
-            if !interactive {
-                try check(SecKeychainGetUserInteractionAllowed(&previous))
-                try check(SecKeychainSetUserInteractionAllowed(false))
+            if let data = try load()[account] {
+                return try JSONDecoder().decode(type, from: data)
             }
-            defer {
-                if !interactive { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
-            }
-            var (status, data) = fetch(account, service: service)
-            if status == errSecItemNotFound {
-                (status, data) = fetch(account, service: legacyService)
-            }
-            if status == errSecItemNotFound { return nil }
-            try check(status)
-            guard let data else { throw Problem("The saved connection could not be read.") }
+            guard let data = try keychainRead(account, interactive: interactive) else { return nil }
+            var items = try load()
+            items[account] = data
+            try? save(items)
             return try JSONDecoder().decode(type, from: data)
         }
     }
 
+    /// Reads the Keychain items written by older builds. Used only until the value
+    /// has been copied into the container file.
+    private static func keychainRead(_ account: String, interactive: Bool) throws -> Data? {
+        var previous = DarwinBoolean(true)
+        if !interactive {
+            try check(SecKeychainGetUserInteractionAllowed(&previous))
+            try check(SecKeychainSetUserInteractionAllowed(false))
+        }
+        defer { if !interactive { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) } }
+        for name in [service, legacyService] {
+            var lookup: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: name,
+                kSecAttrAccount as String: account,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(lookup as CFDictionary, &item)
+            if status == errSecItemNotFound { continue }
+            try check(status)
+            if let data = item as? Data { return data }
+        }
+        return nil
+    }
+
     static func write<Value: Encodable & Sendable>(_ value: Value, to account: String) async throws {
         try await perform {
-            let data = try JSONEncoder().encode(value)
-            let lookup = query(account)
-            let update = [kSecValueData as String: data]
-            let status = SecItemUpdate(lookup as CFDictionary, update as CFDictionary)
-            if status == errSecItemNotFound {
-                try check(SecItemAdd(lookup.merging(update) { _, new in new } as CFDictionary, nil))
-            } else {
-                try check(status)
-            }
-            // Drop the legacy copy once the new item exists.
-            _ = SecItemDelete(query(account, service: legacyService) as CFDictionary)
+            var items = try load()
+            items[account] = try JSONEncoder().encode(value)
+            try save(items)
         }
     }
 
     static func remove(_ account: String) async throws {
         try await perform {
-            for service in [service, legacyService] {
-                let status = SecItemDelete(query(account, service: service) as CFDictionary)
-                if status != errSecItemNotFound { try check(status) }
+            var items = try load()
+            items.removeValue(forKey: account)
+            try save(items)
+            // Best-effort cleanup of the legacy Keychain copies (never prompts).
+            var previous = DarwinBoolean(true)
+            let allowed = SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess
+            if allowed { _ = SecKeychainSetUserInteractionAllowed(false) }
+            defer { if allowed { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) } }
+            for name in [service, legacyService] {
+                _ = SecItemDelete([
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: name,
+                    kSecAttrAccount as String: account
+                ] as CFDictionary)
             }
         }
     }
@@ -138,7 +153,7 @@ enum SavedConnections {
         }
         guard status == errSecSuccess else {
             let reason = SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
-            throw Problem("Couldn’t access the saved connection in Keychain. " + reason)
+            throw Problem("Couldn’t access the saved connection. " + reason)
         }
     }
 }

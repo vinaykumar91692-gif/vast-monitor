@@ -40,13 +40,13 @@ Vast Monitor has four parts: the macOS native app, the shared Windows/Linux desk
 - `MachineData.swift` + `MachinesPage.swift` — machine parsing and the filterable card grid.
 - `Vitals.swift` / `VitalsCharts.swift` / `Telemetry.swift` — live telemetry, charts, per-GPU / per-container views and the Overview income plot.
 - `Beszel.swift`, `DirectAgent.swift` — two host sources: direct agent (HTTPS + token) and Beszel (HTTP + token).
-- `SavedConnections.swift` — Keychain persistence for the Vast key and host credentials.
+- `SavedConnections.swift` — persistence for the Vast key and host credentials: a 0600 container file, migrating once from the Keychain items that builds ≤ 0.2.1 used.
 - `Notifications.swift` — local anomaly notifications (deduplicated per condition, 6 h cooldown).
 - `WidgetPublishing.swift` — writes the widget JSON snapshots used by the WidgetKit extension.
 
 The macOS bundle version lives in `desktop/Native.plist`; `desktop/build-native` compiles and signs the app and widget, and `desktop/release-mac.sh` wraps them in `dist/Vast-Monitor-macOS.dmg` / `.zip`.
 
-The app is normally ad-hoc signed. For local development a stable signing identity can be supplied with `VAST_SIGN_IDENTITY` (and optionally `VAST_SIGN_KEYCHAIN`) so Keychain approvals survive rebuilds.
+The app is normally ad-hoc signed. For local development a stable signing identity can be supplied with `VAST_SIGN_IDENTITY` (and optionally `VAST_SIGN_KEYCHAIN`). Saved connections live in the app's container file, so neither signing nor Keychain approvals affect them.
 
 ## Windows and Linux desktop app
 
@@ -97,8 +97,8 @@ The key is sent as `Authorization: Bearer <key>`. A read-only key is enough for 
 
 | Data | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| Vast.ai API key | Keychain item (`local.vastmonitor.desktop.connections.v2`, account `vast`) | DPAPI-encrypted file in `%LOCALAPPDATA%\Vast Monitor\Connections` | Owner-only file (`0600`) in `$XDG_DATA_HOME/Vast Monitor/Connections` |
-| Host credentials | Same Keychain item (account `hosts`) | Same DPAPI store | Same owner-only files |
+| Vast.ai API key | `~/Library/Application Support/Vast Monitor/connections.json`, mode `0600` | DPAPI-encrypted file in `%LOCALAPPDATA%\Vast Monitor\Connections` | Owner-only file (`0600`) in `$XDG_DATA_HOME/Vast Monitor/Connections` |
+| Host credentials | Same container file (account `vitals`) | Same DPAPI store | Same owner-only files |
 | Widget snapshots | `~/Library/Application Support/Vast Monitor Widgets/*.json` (0600) | n/a | n/a |
 
 Secrets never appear in logs or the repository. The desktop apps talk only to `console.vast.ai`, the configured host/agent address and the local loopback server. macOS notifications are local `UNUserNotificationCenter` notifications; Windows/Linux notifications use the browser `Notification` API from the local page.

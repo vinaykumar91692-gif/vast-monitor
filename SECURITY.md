@@ -24,7 +24,7 @@ Only the latest release receives security fixes.
 
 - **Local only.** The desktop apps talk to `console.vast.ai` (API key as Bearer token), to the host addresses you configure, and to a loopback-only local server (Windows/Linux) bound to `127.0.0.1` with a per-launch cookie. No data is sent to the project's own servers — there are none.
 - **Credential storage.**
-  - macOS: Keychain (service `local.vastmonitor.desktop.connections.v2`). Builds before 0.2.0 are migrated on first approved read.
+  - macOS: user-only file (`0600`) at `~/Library/Application Support/Vast Monitor/connections.json`. Builds ≤ 0.2.1 used the Keychain; those items are read once (with the system prompt) and copied into the container file.
   - Windows: DPAPI-encrypted files under `%LOCALAPPDATA%\Vast Monitor\Connections`.
   - Linux: owner-only (`0600`) files under `$XDG_DATA_HOME/Vast Monitor/Connections`.
   - The API key is removed by **Disconnect**; host credentials by **Forget this host**.

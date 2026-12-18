@@ -63,7 +63,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
 4. **Turn on alerts** — macOS asks for notification permission on first launch; on Windows and Linux use **Enable alerts** in the header (or allow notifications when the browser asks).
 
-macOS keeps credentials in Keychain and Windows uses DPAPI for your Windows account. On Linux saved credentials live in `~/.local/share/Vast Monitor` with owner-only permissions. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
+macOS stores saved connections in a private file (`~/Library/Application Support/Vast Monitor/connections.json`, mode 0600) so the app never triggers Keychain prompts; Windows encrypts them with DPAPI for your Windows account; Linux saves them owner-only in `~/.local/share/Vast Monitor`. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
 
 ## Pages
 
@@ -149,7 +149,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Troubleshooting
 
-- **keychain prompt on macOS** — since 0.2.1 the app stores its saved connections in a Keychain item owned by the signed app; approve access once after upgrading from an older build and it will not ask again.
+- **macOS asks for Keychain access after upgrading** — builds up to 0.2.1 kept the saved connection in Keychain. Approve the prompt once; 0.2.2 copies it into the app's private file and never touches Keychain again.
 - **Linux/Windows window does not open** — install a Chromium-based browser (Chromium, Chrome, Edge or Brave). The app opens in a dedicated app window powered by it.
 - **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC.
 - **Payout history missing** — the Vast.ai key needs `billing_read`.
