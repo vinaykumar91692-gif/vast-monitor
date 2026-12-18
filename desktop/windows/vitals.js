@@ -7,7 +7,7 @@ const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits)
 const percent = v => fmt(v, '%');
 const watts = v => fmt(v, ' W', 0);
 const degrees = v => fmt(v, ' °C');
-const capacity = v => fmt(v, ' GiB');
+const vitalsCapacity = v => fmt(v, ' GiB');
 const bandwidth = v => !Number.isFinite(v) ? '—' : v >= 1 ? fmt(v, ' MB/s', 2) : fmt(v * 1000, ' KB/s', 1);
 const timeText = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : 'No readings yet';
 const clock = () => Date.now() / 1000;
@@ -146,7 +146,7 @@ function gpuTable(reading) {
  return `<div class="tablebox vital-devices"><div class="row"><h3>Latest GPU readings <small>${timeText(reading.updated)}</small></h3>${total}</div>
   <div class="scroll"><table><thead><tr><th scope="col">Device</th><th scope="col">Utilization</th><th scope="col">VRAM</th><th scope="col">Temperature</th><th scope="col">Power</th></tr></thead>
   <tbody>${devices.map(g => `<tr><th scope="row">${esc(gpuName(g))}</th><td>${percent(g.u)}</td>
-   <td>${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + capacity(g.mt / 1024) : '—'}</td>
+   <td>${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</td>
    <td>${degrees(g.temp)}</td><td>${watts(g.p)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
@@ -172,11 +172,11 @@ function vitalBody(reading) {
  const gpuSelect = ordered.length > 1 ? `<select id="gpuFilter" aria-label="Graphics charts device"><option value="">All GPUs</option>${
   ordered.map(g => `<option value="${esc(g.id)}">${esc(gpuName(g))}</option>`).join('')}</select>` : '';
  const s = reading.stats || {};
- const ramFormat = Number.isFinite(s.m) ? capacity : percent;
+ const ramFormat = Number.isFinite(s.m) ? vitalsCapacity : percent;
  const ramCapacity = s.m || 0;
  const ram = plot('RAM usage', [line('Used', ramCapacity ? 'mu' : 'mp', ramFormat, palette[2])],
   {minimum: ramCapacity || 100, marker: ramCapacity || null});
- const diskFormat = Number.isFinite(s.d) ? capacity : percent;
+ const diskFormat = Number.isFinite(s.d) ? vitalsCapacity : percent;
  const disk = plot('Root disk usage', [line('Used', s.d ? 'du' : 'dp', diskFormat)],
   {minimum: s.d || 100, marker: s.d || null});
  const containerPoints = live ? points : reading.containerHistory?.length ? reading.containerHistory : points;
@@ -199,10 +199,10 @@ function vitalBody(reading) {
   plot('Root disk I/O', [line('Read', 'read', bandwidth, palette[1]), line('Write', 'write', bandwidth, palette[3])]) +
   plot('Host network', [line('Received', 'nr', bandwidth, palette[1]), line('Sent', 'ns', bandwidth, palette[2])]) +
   plot('Load average', [1, 5, 15].map((minutes, i) => series(minutes + ' min', x => fmt(x, '', 2), p => p.load?.[i], palette[i]))) +
-  (s.s > 0 ? plot('Swap usage', [line('Used', 'su', capacity, palette[2])], {minimum: s.s, marker: s.s}) : '');
+  (s.s > 0 ? plot('Swap usage', [line('Used', 'su', vitalsCapacity, palette[2])], {minimum: s.s, marker: s.s}) : '');
  const sensorBlock = sensorTable(reading.temps, degrees) + sensorTable(reading.fans, x => fmt(x, ' RPM', 0));
  const docker = containerChart('Docker CPU', 'CPU', 'cpu', percent) +
-  containerChart('Docker memory', 'Used', 'memory', capacity, 1024) +
+  containerChart('Docker memory', 'Used', 'memory', vitalsCapacity, 1024) +
   containerChart('Docker receive', 'Receive', 'received', bandwidth, 1e6) +
   containerChart('Docker send', 'Send', 'sent', bandwidth, 1e6);
  const section = (title, content, action = '', fallback = 'No readings in this range.') => `<section class="vital-section">

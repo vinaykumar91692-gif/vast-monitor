@@ -69,7 +69,7 @@ $('#theme').onclick=()=>{
 const access=$('#access'),detail=$('#detail'),period=$('#period'),tip=$('#tip');
 let data,page,rows,days,parts,issues,counts,busy=false,err='',query='',filter='All';
 let serverVersion='';
-const restartMessage='Restart Vast Monitor and reopen the v2.2 window.';
+const restartMessage='Restart Vast Monitor and reopen the v2.2.1 window.';
 $('#calendar').innerHTML=icon('calendar');
 $('#refresh').innerHTML=icon('refresh');
 $('#export').innerHTML=icon('export')+'Export';
@@ -201,7 +201,7 @@ function render(animate=false){
  navigation(Boolean(previous&&page!==previous));
  $('#mode').innerHTML=`<span class="tag ${data.demo?'':err||data.errors.length?'bad':'good'}">${data.demo?'Sample data':err?'Stale':data.errors.length?'Partial':'Live'}</span>`;
  $('#connect').innerHTML=icon('key')+(data.demo?'Connect Vast.ai':'Account #'+esc(data.uid));
- $('#notice').innerHTML=[!(serverVersion==='2.2')?restartMessage:'',err,...data.errors].filter(Boolean).map(e=>'<div>'+esc(e)+'</div>').join('');
+ $('#notice').innerHTML=[!(serverVersion==='2.2.1')?restartMessage:'',err,...data.errors].filter(Boolean).map(e=>'<div>'+esc(e)+'</div>').join('');
  $('#time').textContent=(data.demo?'Preview ':'Updated ')+new Date(data.timestamp*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  document.body.classList.toggle('vitals',page==='vitals');
  $('#page').innerHTML=page==='vitals'?'<section id="vitals"></section>':page==='overview'?overview():
@@ -230,7 +230,7 @@ async function request(action='view',animate=false){
  try{
   const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(50000)});
   serverVersion=res.headers.get('X-Vast-Monitor-Version')||'';
-  $('#build').textContent=(serverVersion==='2.2')?'v'+serverVersion:'Restart needed';
+  $('#build').textContent=(serverVersion==='2.2.1')?'v'+serverVersion:'Restart needed';
   const result=await res.json();
   if(!res.ok)throw new Error(result.error||'Connection failed. Reopen the dashboard.');
   data=result;err=result.connectionError||'';prepare();
@@ -251,8 +251,8 @@ async function request(action='view',animate=false){
  }
 }
 $('#connect').onclick=()=>{
- $('#problem').textContent=(serverVersion==='2.2')?'':restartMessage;
- $('form button').disabled=!(serverVersion==='2.2');
+ $('#problem').textContent=(serverVersion==='2.2.1')?'':restartMessage;
+ $('form button').disabled=!(serverVersion==='2.2.1');
  const account=data&&!data.demo?'Account #'+esc(data.uid):'Saved Vast.ai account';
  $('#current').innerHTML=data&&(!data.demo||data.saved)?`<div class="row">${account}<button type="button" id="disconnect">${data.demo?'Forget connection':'Disconnect'}</button></div>`:'';
 
@@ -322,7 +322,7 @@ async function loadPayouts(){
   return;
  }
  if(serverVersion!=='2.0'){
-  payoutData={error:'Open Vast Monitor.cmd and connect in the v2.2 tab to load payouts.'};
+  payoutData={error:'Open Vast Monitor.cmd and connect in the v2.2.1 tab to load payouts.'};
   return;
  }
  try{

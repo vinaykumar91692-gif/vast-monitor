@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Vast Monitor")]
 [assembly: AssemblyProduct("Vast Monitor")]
-[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
 
 internal static class Launcher {
     [STAThread]

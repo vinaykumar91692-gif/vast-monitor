@@ -36,6 +36,9 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Check the browser scripts in their shared global scope
+        shell: pwsh
+        run: Get-Content -Raw desktop/windows/motion.js,desktop/windows/app.js,desktop/windows/vitals.js | node --check
       - name: Test the backend and Vitals data
         run: python -B -m unittest discover -s desktop/windows -v
       - name: Build and smoke-test the portable app
