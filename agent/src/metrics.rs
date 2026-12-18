@@ -154,7 +154,7 @@ fn gpu(metrics: &mut Map<String, Value>) {
         let name = format!("{} {}", cols[1], cols[0]);
         cards.insert(cols[0].into(), json!({
             "n": name, "u": decimal(cols[2]), "mu": decimal(cols[3]),
-            "mt": decimal(cols[4]), "p": decimal(cols[5])
+            "mt": decimal(cols[4]), "p": decimal(cols[5]), "temp": decimal(cols[6])
         }));
         if let Some(value) = decimal(cols[6]) { temperatures.insert(name, json!(value)); }
     }

@@ -72,8 +72,19 @@ struct Reading {
     func load(_ index: Int) -> Double? { element(values["la"], index) }
 
     func vram(_ id: String) -> Double? {
-        guard let card = gpus[id], let total = number(card["mt"]), total > 0 else { return nil }
-        return 100 * (number(card["mu"]) ?? 0) / total
+        guard let card = gpus[id], let total = number(card["mt"]), total > 0,
+              let used = number(card["mu"]) else { return nil }
+        return 100 * used / total
+    }
+
+    func gpuTemperature(_ id: String) -> Double? {
+        guard let card = gpus[id] else { return nil }
+        if let temperature = number(card["temp"]) { return temperature }
+        let name = text(card["n"])
+        // Older agents report temperatures by GPU name. A shared model name is ambiguous.
+        if let indexed = temperatures["GPU " + id] { return indexed }
+        guard !name.isEmpty, gpus.values.filter({ text($0["n"]) == name }).count == 1 else { return nil }
+        return temperatures[name]
     }
 
     func network(_ index: Int) -> Double? {

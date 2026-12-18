@@ -36,15 +36,11 @@ struct AgentIdentity: Sendable {
     @MainActor var hasChanged: Bool { UserDefaults.standard.string(forKey: storageKey).map { $0 != fingerprint } ?? false }
     @MainActor func remember() { UserDefaults.standard.set(fingerprint, forKey: storageKey) }
 
-    var displayedFingerprint: String {
-        var chunks = [String]()
-        var start = fingerprint.startIndex
-        while start < fingerprint.endIndex {
-            let end = fingerprint.index(start, offsetBy: 2, limitedBy: fingerprint.endIndex) ?? fingerprint.endIndex
-            chunks.append(String(fingerprint[start..<end]).uppercased())
-            start = end
-        }
-        return chunks.joined(separator: ":")
+    var identificationCode: String {
+        let digits = Array(fingerprint.prefix(20).uppercased())
+        return stride(from: 0, to: digits.count, by: 4)
+            .map { String(digits[$0..<min($0 + 4, digits.count)]) }
+            .joined(separator: "-")
     }
 
     static func isHexDigest(_ value: String) -> Bool {
@@ -157,11 +153,13 @@ final class DirectAgent: @unchecked Sendable {
     private let token: String
     private let session: URLSession
 
-    init(identity: AgentIdentity, password: String) throws {
-        guard AgentIdentity.isHexDigest(identity.fingerprint) else { throw Problem("Invalid agent identity.") }
-        endpoint = identity.endpoint
-        token = try identity.deriveToken(password: password)
-        session = makeAgentSession(AgentTrust(host: identity.endpoint.ip, expectedFingerprint: identity.fingerprint))
+    init(endpoint: AgentEndpoint, fingerprint: String, token: String) throws {
+        guard AgentIdentity.isHexDigest(fingerprint), AgentIdentity.isHexDigest(token) else {
+            throw Problem("Invalid agent credentials or certificate.")
+        }
+        self.endpoint = endpoint
+        self.token = token
+        session = makeAgentSession(AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint))
     }
 
     deinit { session.invalidateAndCancel() }

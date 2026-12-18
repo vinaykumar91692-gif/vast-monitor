@@ -31,8 +31,8 @@ if case "$arch" in x86_64|aarch64) true ;; *) false ;; esac &&
     tar -xzf "$asset"
 else
     echo "Using the source installer. This path needs stable Rust, Cargo and a C toolchain." >&2
-    download "https://raw.githubusercontent.com/$repo/main/Vast-Monitor-Agent-source.tar.gz" source.tar.gz
-    tar -xzf source.tar.gz
+    download "https://github.com/$repo/archive/refs/heads/main.tar.gz" source.tar.gz
+    tar -xzf source.tar.gz --strip-components=1 vast-monitor-main/agent
 fi
 cd agent
 if [ ! -r /dev/tty ]; then

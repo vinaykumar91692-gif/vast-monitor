@@ -21,6 +21,14 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var snapshot = Snapshot()
     @Published var busy = false
     @Published var connecting = false
+    @Published private(set) var restoringVast = false
+    @Published private(set) var savedVast = false
+    @Published private var hostProfiles = SavedHosts()
+    var savedVitals: Bool { hostProfiles.active != nil || !restoreWarning.isEmpty }
+    var savedHosts: [SavedHost] { hostProfiles.hosts }
+    var selectedHost: String? { hostProfiles.selected }
+    @Published private(set) var restoreWarning = ""
+    @Published private(set) var streamError = ""
     @Published var warning = ""
     @Published var vitalsWarning = ""
     @Published var containerWarning = ""
@@ -73,7 +81,51 @@ enum Page: String, CaseIterable, Identifiable {
             rateDate = text(r["date"])
         }
     }
-    func signIn(_ key: String) async throws {
+    func restoreConnections() async {
+        async let account: Void = restoreVast()
+        async let host: Void = restoreVitals()
+        _ = await (account, host)
+    }
+
+    func restoreVast() async {
+        guard !busy, !connected, !restoringVast else { return }
+        restoringVast = true
+        defer { restoringVast = false }
+        do {
+            guard let key = try SavedConnections.read("vast", as: String.self) else { return }
+            savedVast = true
+            try await signIn(key, remember: false)
+        } catch {
+            savedVast = true
+            warning = "Couldn’t reconnect to Vast.ai. " + error.localizedDescription
+        }
+    }
+
+    func restoreVitals() async {
+        guard !connecting, vitalsSource == nil else { return }
+        connecting = true
+        defer { connecting = false }
+        do {
+            hostProfiles = try SavedConnections.read("vitals", as: SavedHosts.self) ?? SavedHosts()
+            guard let profile = hostProfiles.active else { return }
+            restoreWarning = ""
+            switch profile.source {
+            case .agent:
+                let endpoint = try AgentEndpoint(ip: profile.ip, port: profile.port)
+                let agent = try DirectAgent(endpoint: endpoint, fingerprint: profile.fingerprint, token: profile.secret)
+                try await connectAgent(agent, profile: nil)
+            case .beszel:
+                let hub = try await Hub.connect(ip: profile.ip, port: profile.port, name: profile.name,
+                                                email: profile.email, password: profile.email.isEmpty ? "" : profile.secret,
+                                                token: profile.email.isEmpty ? profile.secret : "")
+                try await connectHub(hub, profile: nil)
+            }
+        } catch {
+            restoreWarning = "Couldn’t reconnect to the saved host. " + error.localizedDescription
+        }
+    }
+
+    func signIn(_ key: String, remember: Bool = true) async throws {
         let clean = key.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !busy, (8...1024).contains(clean.utf8.count), clean.utf8.allSatisfy({ (33...126).contains($0) })
             else { throw Problem("Enter a valid Vast.ai API key.") }
@@ -81,6 +133,9 @@ enum Page: String, CaseIterable, Identifiable {
         defer { busy = false }
         let client = Vast(key:clean)
         let result = try await client.snapshot(span:span)
+        try Task.checkCancellation()
+        if remember { try SavedConnections.write(clean, to: "vast") }
+        savedVast = true
         api = client
         snapshot = result
         warning = ""
@@ -88,13 +143,25 @@ enum Page: String, CaseIterable, Identifiable {
         query = ""
         statusFilter = "All"
     }
-    func signOut() {
+    func signOut() throws {
         guard !busy else { return }
+        try SavedConnections.remove("vast")
+        savedVast = false
         api = nil
         snapshot = Snapshot(span:span)
         receipt = ""
         warning = ""
     }
+    func refreshCurrentPage() async {
+        if page == .vitals {
+            if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
+        } else if connected {
+            await refresh()
+        } else {
+            await restoreVast()
+        }
+    }
+
     func refresh() async {
         guard !busy, let client = api else { return }
         busy = true
@@ -108,6 +175,50 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func disconnectVitals() {
+        guard !connecting else { return }
+        do {
+            var profiles = hostProfiles
+            profiles.hosts.removeAll { $0.id == profiles.selected }
+            profiles.selected = profiles.hosts.first?.id
+            if profiles.hosts.isEmpty {
+                try SavedConnections.remove("vitals")
+                hostProfiles = profiles
+            } else {
+                try saveHosts(profiles)
+            }
+            restoreWarning = ""
+            stopVitals()
+            if profiles.selected != nil { Task { await restoreVitals() } }
+        } catch {
+            restoreWarning = error.localizedDescription
+        }
+    }
+
+    func selectHost(_ id: String) async {
+        guard !connecting, hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
+        var profiles = hostProfiles
+        profiles.selected = id
+        do {
+            try saveHosts(profiles)
+            stopVitals()
+            await restoreVitals()
+        } catch {
+            restoreWarning = error.localizedDescription
+        }
+    }
+
+    private func saveHosts(_ profiles: SavedHosts) throws {
+        try SavedConnections.write(profiles, to: "vitals")
+        hostProfiles = profiles
+    }
+
+    private func saveHost(_ profile: SavedHost) throws {
+        var updated = hostProfiles
+        updated.save(profile)
+        try saveHosts(updated)
+    }
+
+    private func stopVitals() {
         generation = UUID()
         feed?.cancel()
         feed = nil
@@ -117,41 +228,70 @@ enum Page: String, CaseIterable, Identifiable {
         history = []
         containerHistory = []
         streamPaused = false
+        streamError = ""
         vitalsWarning = ""
         containerWarning = ""
     }
     func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {
+        guard !connecting else { throw Problem("A host connection is already in progress.") }
         connecting = true
         defer { connecting = false }
-        let target = try await Hub.connect(ip: ip, port: port, name: name, email: email, password: password, token: token)
+        let address = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = token.isEmpty ? email.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let target = try await Hub.connect(ip: address, port: port, name: name, email: user, password: password, token: token)
+        let profile = SavedHost(source: .beszel, ip: target.ip, port: String(target.port), name: target.name,
+                                email: user, secret: token.isEmpty ? password : token)
+        try await connectHub(target, profile: profile)
+        let defaults = UserDefaults.standard
+        defaults.set(target.ip, forKey: "hubIP")
+        defaults.set(profile.port, forKey: "hubPort")
+        defaults.set(target.name, forKey: "hubName")
+        defaults.set(false, forKey: "useDirectAgent")
+    }
+
+    private func connectHub(_ target: Hub, profile: SavedHost?) async throws {
         let initial = try await target.history()
-        UserDefaults.standard.set(ip,forKey:"hubIP")
-        UserDefaults.standard.set(port,forKey:"hubPort")
-        UserDefaults.standard.set(target.name, forKey: "hubName")
-        UserDefaults.standard.set(false, forKey: "useDirectAgent")
+        try Task.checkCancellation()
+        if let profile { try saveHost(profile) }
         startVitals(.beszel(target), history: initial)
         let session = generation
         Task { [weak self] in await self?.updateContainers(target, session: session) }
     }
 
     func signInAgent(identity: AgentIdentity, password: String) async throws {
+        guard !connecting else { throw Problem("A host connection is already in progress.") }
         connecting = true
         defer { connecting = false }
-        let target = try await Task.detached(priority: .userInitiated) {
-            try DirectAgent(identity: identity, password: password)
+        let token = try await Task.detached(priority: .userInitiated) {
+            try identity.deriveToken(password: password)
         }.value
-        let latest = try await target.latest()
-        let initial = try await target.history()
+        let target = try DirectAgent(endpoint: identity.endpoint, fingerprint: identity.fingerprint, token: token)
+        let profile = SavedHost(source: .agent, ip: target.ip, port: String(target.port),
+                                secret: token, fingerprint: identity.fingerprint)
+        try await connectAgent(target, profile: profile)
         identity.remember()
-        UserDefaults.standard.set(target.ip, forKey: "agentIP")
-        UserDefaults.standard.set(String(target.port), forKey: "agentPort")
-        UserDefaults.standard.set(true, forKey: "useDirectAgent")
-        startVitals(.direct(target, name: latest.name), history: initial, latest: latest.reading)
-        containerHistory = initial.compactMap(\.containers)
+        let defaults = UserDefaults.standard
+        defaults.set(target.ip, forKey: "agentIP")
+        defaults.set(profile.port, forKey: "agentPort")
+        defaults.set(true, forKey: "useDirectAgent")
+    }
+
+    private func connectAgent(_ target: DirectAgent, profile: SavedHost?) async throws {
+        async let latest = target.latest()
+        async let initial = target.history()
+        let (sample, points) = try await (latest, initial)
+        try Task.checkCancellation()
+        if var profile {
+            profile.name = sample.name
+            try saveHost(profile)
+        }
+        startVitals(.direct(target, name: sample.name), history: points, latest: sample.reading)
+        containerHistory = points.compactMap(\.containers)
     }
 
     private func startVitals(_ target: VitalsSource, history initial: [Reading], latest: Reading? = nil) {
-        disconnectVitals()
+        stopVitals()
+        restoreWarning = ""
         vitalsSource = target
         history = initial
         if let latest { ticks = [latest] }
@@ -161,13 +301,17 @@ enum Page: String, CaseIterable, Identifiable {
                 do {
                     try await target.listen { [weak self] point in
                         guard let self = self, self.generation == session else { return }
-                        if self.streamPaused { self.streamPaused = false }
+                        if self.streamPaused {
+                            self.streamPaused = false
+                            self.streamError = ""
+                        }
                         if let last = self.ticks.last, point.date <= last.date { return }
                         let cutoff = point.date.addingTimeInterval(-60)
                         self.ticks = Array((self.ticks + [point]).filter { $0.date >= cutoff }.suffix(240))
                     }
                 } catch {
-                    if Task.isCancelled { return }
+                    guard !Task.isCancelled, let self, self.generation == session else { return }
+                    self.streamError = error.localizedDescription
                 }
                 guard !Task.isCancelled, let self, self.generation == session else { return }
                 self.streamPaused = true

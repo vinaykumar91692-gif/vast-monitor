@@ -6,7 +6,7 @@ private let gpuColor = Color(red: 0.66, green: 0.57, blue: 0.96)
 private let diskColor = Color(red: 0.35, green: 0.68, blue: 0.77)
 private let dockerColor = Color(red: 0.95, green: 0.60, blue: 0.37)
 private let fanColor = Color(red: 0.54, green: 0.68, blue: 0.79)
-private let gpuColors = [gpuColor, cpuColor, memoryColor, dockerColor]
+private let gpuColors = [gpuColor, cpuColor, memoryColor, dockerColor, .pink, .teal, .yellow, .indigo]
 
 private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -23,6 +23,7 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
     private var live: Bool { !hour && !store.ticks.isEmpty }
     private var points: [Reading] { live ? store.ticks : store.history }
     private var sample: Reading? { points.last }
+    private var latest: Reading? { store.reading }
     private var dockerPoints: [ContainerReading] {
         live ? store.ticks.compactMap(\.containers) : store.containerHistory
     }
@@ -34,7 +35,8 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
         Set(dockerPoints.flatMap { $0.items.map(\.name) }).sorted()
     }
     private var gpuIDs: [String] {
-        Set(points.flatMap { $0.gpus.keys }).sorted()
+        Set(points.flatMap { $0.gpus.keys } + (latest.map { Array($0.gpus.keys) } ?? []))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
     private var temperatureNames: [String] { Set(points.flatMap { $0.temperatures.keys }).sorted() }
     private var fanNames: [String] { Set(points.flatMap { $0.fans.keys }).sorted() }
@@ -42,7 +44,17 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
     var body: some View {
         VStack(alignment: .leading, spacing: 19) {
             hostHeader
+            if !store.restoreWarning.isEmpty {
+                Text(store.restoreWarning).font(.callout).foregroundStyle(.orange)
+            }
             if store.vitalsSource != nil {
+                if !hour && !live && !store.history.isEmpty {
+                    Text("Showing 1-minute history while waiting for live readings.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !store.streamError.isEmpty && !hour {
+                    Text(store.streamError).font(.callout).foregroundStyle(.orange)
+                }
                 if !store.vitalsWarning.isEmpty {
                     Text(store.vitalsWarning).font(.callout).foregroundStyle(.orange)
                 }
@@ -54,16 +66,10 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                     memoryChart
                 }
                 gpuSection
-                dockerSection
                 storageSection
                 sensorsSection
+                dockerSection
             }
-        }
-        .onChange(of: hour) { _, _ in
-            container = nil
-            gpu = nil
-            temperature = nil
-            fan = nil
         }
         .onChange(of: store.vitalsSource.map { $0.label + $0.address }) { _, _ in
             container = nil
@@ -79,11 +85,11 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 .font(.title3.weight(.medium)).frame(width: 42, height: 42)
                 .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 4) {
-                Text(store.vitalsSource?.name ?? "System telemetry").font(.title3.weight(.semibold))
+                Text(store.vitalsSource?.name ?? store.savedHosts.first { $0.id == store.selectedHost }?.name ?? "System telemetry").font(.title3.weight(.semibold))
                 if let source = store.vitalsSource {
                     HStack(spacing: 7) {
                         Text("\(source.label) · \(source.address)")
-                        if let sample {
+                        if let sample = latest {
                             Text("·").accessibilityHidden(true)
                             Text(sample.date, format: .dateTime.hour().minute().second())
                                 .monospacedDigit()
@@ -91,11 +97,27 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                         }
                     }.font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("Connect a host to see system and container metrics.")
+                    Text(store.savedVitals ? "Last selected host" : "Connect a host to see system and container metrics.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 12)
+            if store.savedHosts.count > 1 {
+                Menu("Switch host") {
+                    ForEach(store.savedHosts) { host in
+                        Button {
+                            Task { await store.selectHost(host.id) }
+                        } label: {
+                            if host.id == store.selectedHost {
+                                Label(host.label, systemImage: "checkmark")
+                            } else {
+                                Text(host.label)
+                            }
+                        }
+                    }
+                }
+                .disabled(store.connecting)
+            }
             if let source = store.vitalsSource {
                 let status = status(for: store, live: live, hour: hour)
                 VitalsStatus(label: status.label, color: status.color)
@@ -108,8 +130,8 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                     if let url = source.beszelPage {
                         Link("Open in Beszel", destination: url)
                     }
-                    Button("Edit connection", action: connect)
-                    Button("Disconnect", role: .destructive) { store.disconnectVitals() }
+                    Button("Add or update host", action: connect)
+                    Button("Forget this host", role: .destructive) { store.disconnectVitals() }
                 } label: {
                     Label("Vitals connection", systemImage: "ellipsis.circle")
                         .labelStyle(.iconOnly)
@@ -117,6 +139,14 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 .menuIndicator(.hidden)
                 .help("Vitals connection")
                 .disabled(store.connecting)
+            } else if store.connecting {
+                Text("Reconnecting…").foregroundStyle(.secondary)
+            } else if store.savedVitals {
+                Button("Retry") { Task { await store.restoreVitals() } }
+                Menu("Connection") {
+                    Button("Add or update host", action: connect)
+                    Button("Forget connection", role: .destructive) { store.disconnectVitals() }
+                }
             } else {
                 Button("Connect host", action: connect)
             }
@@ -147,20 +177,61 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 Text("No GPU metrics reported in this range.")
                     .font(.callout).foregroundStyle(.secondary).panel()
             } else {
+                if let latest, !latest.gpus.isEmpty { gpuReadings(latest) }
                 LazyVGrid(columns: vitalsColumns, spacing: 14) {
                     chart("GPU utilization", "gauge.with.dots.needle.67percent", .percent,
                           gpuSeries { number($0.gpus[$1]?["u"]) })
                     chart("VRAM usage", "memorychip", .percent, gpuSeries { $0.vram($1) })
                     chart("GPU power", "bolt", .watts, gpuSeries { number($0.gpus[$1]?["p"]) })
                     chart("GPU temperature", "thermometer.medium", .temperature,
-                          gpuSeries { reading, id in
-                        let name = text(reading.gpus[id]?["n"])
-                        guard !name.isEmpty else { return nil }
-                        return reading.temperatures[name]
-                    })
+                          gpuSeries { $0.gpuTemperature($1) })
                 }
             }
         }
+    }
+
+    private func gpuReadings(_ reading: Reading) -> some View {
+        let ids = gpuIDs.filter { reading.gpus[$0] != nil }
+        let powers = ids.compactMap { number(reading.gpus[$0]?["p"]) }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Latest GPU readings").font(.headline)
+                Text(reading.date, format: .dateTime.hour().minute().second())
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                if !powers.isEmpty {
+                    let label = powers.count == ids.count ? "Combined draw" : "Reported draw (\(powers.count)/\(ids.count))"
+                    Text(label).foregroundStyle(.secondary)
+                    Text(VitalsUnit.watts.format(powers.reduce(0, +))).fontWeight(.semibold).monospacedDigit()
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+                GridRow {
+                    Text("Device").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Utilization")
+                    Text("VRAM")
+                    Text("Temperature")
+                    Text("Power")
+                }.font(.caption).foregroundStyle(.secondary)
+                ForEach(ids, id: \.self) { id in
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        Text(gpuName(id)).lineLimit(1).help(gpuName(id))
+                        Text(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])))
+                        Text(vramDetail(reading, id: id))
+                        Text(VitalsUnit.temperature.format(reading.gpuTemperature(id)))
+                        Text(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])))
+                    }.font(.callout).monospacedDigit()
+                }
+            }
+        }
+        .panel()
+    }
+
+    private func vramDetail(_ reading: Reading, id: String) -> String {
+        guard let used = number(reading.gpus[id]?["mu"]), let total = number(reading.gpus[id]?["mt"]),
+              total > 0 else { return "—" }
+        return measure(used / 1024, "") + " / " + VitalsUnit.capacity.format(total / 1024)
     }
 
     private var dockerSection: some View {
@@ -259,7 +330,7 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 ])
                 if let swap {
                     chart("Swap usage", "arrow.left.arrow.right", .capacity, [
-                        hostSeries("Used swap", memoryColor) { ($0.swapTotal ?? 0) > 0 ? $0.swapUsed ?? 0 : nil }
+                        hostSeries("Used swap", memoryColor) { ($0.swapTotal ?? 0) > 0 ? $0.swapUsed : nil }
                     ], capacity: swap)
                 }
             }
@@ -312,13 +383,19 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
     }
 
     private func gpuName(_ id: String) -> String {
-        points.reversed().map { text($0.gpus[id]?["n"]) }.first { !$0.isEmpty } ?? "GPU \(id)"
+        let label = ([latest].compactMap { $0 } + points.reversed())
+            .lazy.map { text($0.gpus[id]?["n"]) }.first { !$0.isEmpty }
+        guard let label else { return "GPU \(id)" }
+        let suffix = " " + id
+        let model = label.hasSuffix(suffix) ? String(label.dropLast(suffix.count)) : label
+        return "GPU \(id) · \(model)"
     }
 
     private func gpuSeries(_ value: (Reading, String) -> Double?) -> [VitalsSeries] {
         gpuIDs.enumerated().compactMap { index, id in
             if let gpu, gpuIDs.contains(gpu), gpu != id { return nil }
             return VitalsSeries(gpuName(id), id: id, color: gpuColors[index % gpuColors.count],
+                                dash: [[], [5, 3], [2, 3]][(index / gpuColors.count) % 3],
                                 records: points, date: \.date) { value($0, id) }
         }
     }
@@ -334,7 +411,10 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
 
     private func chart(_ title: String, _ icon: String, _ unit: VitalsUnit, _ series: [VitalsSeries],
                        capacity: Double? = nil) -> VitalsChart {
-        VitalsChart(title: title, icon: icon, unit: unit, series: series, window: window, capacity: capacity)
+        VitalsChart(title: title, icon: icon, unit: unit, series: series, window: window, capacity: capacity,
+                    reference: series.flatMap(\.samples).map(\.date).max().map { date in
+                        title.hasPrefix("Docker") ? dockerPoints.last?.date ?? date : sample?.date ?? date
+                    })
     }
 }
 
@@ -349,8 +429,9 @@ private struct SectionLabel: View {
 }
 
 @MainActor private func status(for store: Dashboard, live: Bool, hour: Bool) -> (label: String, color: Color) {
-    if live && store.streamPaused { return ("Reconnecting", .orange) }
-    if live { return ("Live", .moss) }
+    if !hour && store.streamPaused { return ("Reconnecting", .orange) }
+    if live, let last = store.ticks.last, last.date.timeIntervalSinceNow >= -15 { return ("Live", .moss) }
+    if live { return ("Stale", .orange) }
     if let last = store.history.last, last.date.timeIntervalSinceNow >= -180 {
         return (hour ? "1 min samples" : "History · connecting", .secondary)
     }
@@ -413,7 +494,7 @@ private struct VitalsStatus: View {
             tile("CPU", "cpu", cpuColor, .percent, reading.cpu)
             tile("RAM", "memorychip", memoryColor, .percent, reading.ramPercent,
                  detail: VitalsUnit.capacity.format(reading.ramUsed))
-            tile("Peak GPU", "gpu", gpuColor, .percent, reading.peakGPU,
+            tile("Busiest GPU", "gpu", gpuColor, .percent, reading.peakGPU,
                  detail: reading.gpus.isEmpty ? nil : "\(reading.gpus.count) GPUs")
             tile("Root disk", "internaldrive", diskColor, .percent, reading.diskPercent)
             tile("Network", "network", cpuColor, .rate, network.isEmpty ? nil : network.reduce(0, +),

@@ -54,7 +54,7 @@ for program in python3 openssl timeout; do
     command -v "$program" >/dev/null || { echo "Required on the host: $program" >&2; exit 1; }
 done
 if [ "$service" = 1 ] && ! systemctl --user show-environment >/dev/null 2>&1; then
-    echo "No systemd user session detected. The installer will provide a manual startup command." >&2
+    echo "No systemd user session detected. Starting the agent as a background process." >&2
     service=0
 fi
 if [ "$docker" = auto ]; then
@@ -110,9 +110,20 @@ UNIT
 
     systemctl --user daemon-reload
     systemctl --user enable --now vast-monitor-agent.service
-    echo "Agent endpoint: https://$ip:$port"
 else
-    printf 'Start the agent with:\n  VAST_AGENT_BIND=%s:%s VAST_AGENT_DOCKER=%s "$HOME/.local/bin/vast-monitor-agent"\n' "$ip" "$port" "$docker"
+    VAST_AGENT_BIND="$ip:$port" VAST_AGENT_DOCKER="$docker" \
+        nohup "$HOME/.local/bin/vast-monitor-agent" </dev/null >"$config/agent.log" 2>&1 &
+    pid=$!
+    sleep 1
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "The agent could not start. See $config/agent.log." >&2
+        exit 1
+    fi
+    printf '%s\n' "$pid" > "$config/agent.pid"
 fi
-echo "Verify this certificate fingerprint when the app connects for the first time:"
-openssl x509 -in "$config/cert.pem" -noout -sha256 -fingerprint
+
+fingerprint=$(openssl x509 -in "$config/cert.pem" -noout -sha256 -fingerprint)
+code=$(printf '%s\n' "${fingerprint#*=}" | tr -d ':' | cut -c1-20 | sed 's/..../&-/g; s/-$//')
+[ "${#code}" -eq 24 ] || { echo "Could not read the host verification code." >&2; exit 1; }
+printf '\nAgent address  %s:%s\nHost ID  %s\n\n' "$ip" "$port" "$code"
+printf 'In Vast Monitor, open Vitals → Connect host → Direct agent. Compare the Host ID displayed in the app with the one above.\n'

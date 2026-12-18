@@ -1,0 +1,54 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Vast Monitor · Host overview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script defer src="/motion.js"></script><script defer src="/app.js"></script><script defer src="/vitals.js"></script></head>
+<body><header><div class="wrap top">
+<a class="brand" href="#overview"><img src="/icon.svg" width="35" height="35" alt=""><span>Vast Monitor<small>Host console</small></span></a>
+<nav aria-label="Host pages"></nav><div class="actions"><button id="theme" aria-label="Toggle dark mode"></button><button id="connect" class="primary">Connect Vast.ai</button></div>
+</div></header>
+<main class="wrap">
+<div class="title"><div class="heading"><div class="clip"><h1>Host overview</h1></div><div class="status"><span id="mode"></span><small id="time" aria-live="polite"></small></div></div><div class="actions">
+<button id="refresh" title="Refresh data" aria-label="Refresh data"></button>
+<select id="currency" aria-label="Display currency"><option value="INR">₹ INR</option><option value="USD">$ USD</option></select><label class="range"><span id="calendar"></span><select aria-label="Earnings period" id="period">
+<option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></label>
+<button id="export" title="Export current view as CSV">Export</button>
+</div></div>
+<div id="result" role="status"></div><div id="notice" role="status"></div><div id="page">Loading dashboard…</div>
+<footer><span id="build"></span><span id="foot"></span><a href="https://cloud.vast.ai/" target="_blank" rel="noreferrer">Vast.ai console ↗</a></footer></main>
+<dialog id="access" aria-labelledby="keytitle">
+<div class="title"><h2 id="keytitle">Connect Vast.ai</h2><button class="close" aria-label="Close">×</button></div>
+<div id="current"></div>
+<form autocomplete="off">
+<p>Use a key with read access to your account, host machines and earnings. Confirmed host changes also need machine_write. <a target="_blank" rel="noreferrer" href="https://cloud.vast.ai/manage-keys/">Manage Vast.ai keys ↗</a></p>
+<label for="secret">API key</label><input required type="password" id="secret" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="Paste your Vast.ai API key">
+<p class="hint">The Windows app encrypts the API key for your Windows account. Disconnect to remove it.</p>
+<div id="problem" role="alert"></div>
+<button type="submit" class="primary">Connect account</button></form></dialog>
+<dialog id="hubLogin" aria-labelledby="hubTitle">
+<div class="title"><h2 id="hubTitle">Connect host</h2><button class="close" aria-label="Close">×</button></div>
+<form id="beszelForm" autocomplete="off">
+<label for="hostSource">Source</label>
+<select id="hostSource"><option value="agent">Direct agent</option><option value="beszel">Beszel</option></select>
+<div class="pair endpoint"><label>Private IPv4 address<input id="hubIP" type="text" inputmode="decimal" required maxlength="15" spellcheck="false"></label>
+<label>Port<input id="hubPort" type="number" inputmode="numeric" min="1" max="65535" required></label></div>
+<div id="agentGroup">
+<label for="agentPass">Agent password</label><input type="password" id="agentPass" autocomplete="off">
+</div>
+<div id="beszelGroup" hidden>
+<label for="hubName">Beszel system name</label><input id="hubName" maxlength="100">
+<p class="warning">Beszel sends credentials over HTTP. Use a trusted network.</p>
+<label for="authType">Sign in with</label>
+<select id="authType"><option value="password">Email and password</option><option value="token">Beszel user token</option></select>
+<div id="passGroup"><label for="hubEmail">Beszel email</label><input type="email" id="hubEmail" autocomplete="off">
+<label for="hubPass">Beszel password</label><input type="password" id="hubPass" autocomplete="off"></div>
+<div id="tokenGroup" hidden><label for="hubToken">Beszel user token</label><input type="password" id="hubToken" autocomplete="off"></div>
+</div>
+<div id="hostConfirm" class="host-confirm" hidden>
+<p>Compare this Host ID with the one displayed on the host.</p>
+<strong id="hostID"></strong>
+</div>
+<p class="hint">The Windows app encrypts saved host credentials for your Windows account.</p>
+<div id="hubProblem" role="alert"></div>
+<button type="submit" class="primary" id="hubSubmit">Connect host</button></form></dialog>
+<dialog id="detail" aria-labelledby="detailTitle"></dialog>
+<dialog id="manage" aria-labelledby="manageTitle"></dialog><div id="tip" hidden></div>
+</body></html>

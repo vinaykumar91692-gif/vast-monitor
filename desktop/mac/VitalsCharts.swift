@@ -62,13 +62,15 @@ struct VitalsSeries: Identifiable {
     let id: String
     let name: String
     let color: Color
+    let dash: [CGFloat]
     let samples: [Sample]
 
-    init<Record>(_ name: String, id: String? = nil, color: Color, records: [Record],
+    init<Record>(_ name: String, id: String? = nil, color: Color, dash: [CGFloat] = [], records: [Record],
                  date: KeyPath<Record, Date>, value: (Record) -> Double?) {
         self.id = id ?? name
         self.name = name
         self.color = color
+        self.dash = dash
         samples = records.compactMap { record in
             guard let value = value(record), value.isFinite else { return nil }
             return Sample(date: record[keyPath: date], value: value)
@@ -95,13 +97,17 @@ struct VitalsSeries: Identifiable {
     let series: [VitalsSeries]
     let window: VitalsWindow
     var capacity: Double? = nil
+    var reference: Date? = nil
     var empty = "No readings in this range."
     @State private var selected: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visible: [VitalsSeries] {
         series.filter { curve in curve.samples.contains { window.domain.contains($0.date) } }
     }
-    private var values: [Double] { visible.flatMap { $0.samples.map(\.value) } }
+    private var values: [Double] { visible.flatMap { curve in
+        curve.samples.filter { window.domain.contains($0.date) }.map(\.value)
+    } }
     private var lower: Double {
         guard let low = values.min(), low < 0 else { return 0 }
         return floor(low / 10) * 10
@@ -129,15 +135,17 @@ struct VitalsSeries: Identifiable {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            HStack(spacing: 5) {
-                Text(unit.format(headline?.value))
-                    .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
-                if let capacity, activeDate == nil {
-                    Text("/ " + unit.format(capacity)).font(.caption).foregroundStyle(.secondary)
-                } else if visible.count > 1, let headline {
-                    Text(headline.name).font(.caption).foregroundStyle(.secondary)
-                }
-            }.lineLimit(1).minimumScaleFactor(0.7)
+            if series.count == 1, let curve = series.first {
+                HStack(spacing: 5) {
+                    Text(unit.format(reading(curve)))
+                        .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: reading(curve))
+                    if let capacity {
+                        Text("/ " + unit.format(capacity)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.lineLimit(1).minimumScaleFactor(0.7)
+            }
             if !visible.isEmpty {
                 chart
             } else {
@@ -151,15 +159,14 @@ struct VitalsSeries: Identifiable {
     }
 
     private func reading(_ series: VitalsSeries) -> Double? {
-        guard let activeDate else { return series.samples.last { window.domain.contains($0.date) }?.value }
-        let nearest = series.samples.min { abs($0.date.timeIntervalSince(activeDate)) < abs($1.date.timeIntervalSince(activeDate)) }
-        guard let nearest, abs(nearest.date.timeIntervalSince(activeDate)) <= window.maxGap / 2 else { return nil }
-        return nearest.value
-    }
-
-    private var headline: (name: String, value: Double)? {
-        visible.compactMap { curve in reading(curve).map { (name: curve.name, value: $0) } }
-            .max { $0.value < $1.value }
+        if let activeDate {
+            let times = self.series.flatMap(\.samples).map(\.date).filter { window.domain.contains($0) }
+            guard let nearest = times.min(by: { abs($0.timeIntervalSince(activeDate)) < abs($1.timeIntervalSince(activeDate)) }),
+                  abs(nearest.timeIntervalSince(activeDate)) <= window.maxGap / 2 else { return nil }
+            return series.samples.first { $0.date == nearest }?.value
+        }
+        guard let reference, window.domain.contains(reference) else { return nil }
+        return series.samples.last { $0.date == reference }?.value
     }
 
     private var chart: some View {
@@ -187,7 +194,7 @@ struct VitalsSeries: Identifiable {
                             LineMark(x: .value("Time", sample.date), y: .value(title, sample.value),
                                      series: .value("Segment", identity))
                                 .foregroundStyle(curve.color)
-                                .lineStyle(StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                                .lineStyle(StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round, dash: curve.dash))
                         }
                     }
                 }
@@ -225,31 +232,28 @@ struct VitalsSeries: Identifiable {
         }
         .chartPlotStyle { $0.clipped() }
         .frame(height: 138)
-        .transaction {
-            $0.animation = nil
-            $0.disablesAnimations = true
-        }
+        .animation(reduceMotion || !window.live || activeDate != nil ? nil : .easeOut(duration: 0.32), value: window.end)
         .accessibilityLabel(title)
     }
 
-    private var legend: some View {
-        HStack(spacing: 12) {
-            ForEach(visible.prefix(4)) { curve in
-                HStack(spacing: 5) {
-                    Circle().fill(curve.color).frame(width: 6, height: 6)
-                    Text(curve.name)
-                    if visible.count > 1 {
-                        Text(unit.format(reading(curve))).monospacedDigit()
+    @ViewBuilder private var legend: some View {
+        if series.count > 1 && !visible.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], alignment: .leading, spacing: 6) {
+                ForEach(series) { curve in
+                    HStack(spacing: 5) {
+                        Circle().fill(curve.color).frame(width: 6, height: 6)
+                        Text(curve.name).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(unit.format(reading(curve))).monospacedDigit().fixedSize()
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: reading(curve))
                     }
+                    .help(curve.name + " · " + unit.format(reading(curve)))
+                    .accessibilityElement(children: .combine)
                 }
-                .lineLimit(1)
-                .help(curve.name + " · " + unit.format(reading(curve)))
             }
-            if visible.count > 4 { Text("+\(visible.count - 4)") }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .frame(height: 13, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

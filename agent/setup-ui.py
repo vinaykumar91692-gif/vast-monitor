@@ -73,7 +73,7 @@ def endpoint():
             value = prompt("Host private IPv4 address: ")
         if valid_ip(value):
             break
-        print("Enter a private IPv4 address your Mac can reach.", file=sys.stderr)
+        print("Enter a private IPv4 address your desktop can reach.", file=sys.stderr)
     while True:
         port = prompt("Listen port [9455]: ") or "9455"
         if port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535:

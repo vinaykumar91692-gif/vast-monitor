@@ -15,11 +15,11 @@ app="$work/image/Vast Monitor.app"
 
 /usr/bin/hdiutil makehybrid -hfs -hfs-volume-name 'Vast Monitor' \
     -o "$work/staging.dmg" "$work/image"
-dmg="$work/Vast Monitor.dmg"
+dmg="$work/Vast-Monitor-macOS.dmg"
 /usr/bin/hdiutil convert "$work/staging.dmg" -format UDZO -o "$dmg"
 /usr/bin/hdiutil verify "$dmg"
 
-zip="$work/Vast Monitor-macOS.zip"
+zip="$work/Vast-Monitor-macOS.zip"
 /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$zip"
 /usr/bin/ditto -x -k "$zip" "$work/unpacked"
 /usr/bin/codesign --verify --strict "$work/unpacked/Vast Monitor.app"

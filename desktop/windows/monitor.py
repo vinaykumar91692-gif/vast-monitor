@@ -1,0 +1,648 @@
+"""Local Vast.ai host monitor. Python 3.10+, standard library only."""
+import beszel
+import direct_agent
+from credentials import CredentialError
+from dataclasses import dataclass
+import host_actions
+import datetime as dt
+import http.client
+import http.server
+import json
+import math
+import random
+import re
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+BASE = "https://console.vast.ai/api/v0/"
+VERSION = "2.2"
+PENDING = {}
+RATE = {}
+RATE_LOCK = threading.Lock()
+DAY = 86400
+SESSIONS = {}
+HUB_SESSIONS = {}
+LOCK = threading.Lock()
+
+
+class Issue(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class HostConnection:
+    source: str
+    target: tuple
+    name: str
+    token: str
+    fingerprint: str = ""
+
+    def readings(self):
+        if self.source == "agent":
+            return direct_agent.history(self.target, self.fingerprint, self.token)
+        with beszel.at(self.target, self.name):
+            return beszel.get_stats(self.token)
+
+    def samples(self):
+        if self.source == "agent":
+            yield from direct_agent.live_samples(self.target, self.fingerprint, self.token)
+        else:
+            with beszel.at(self.target, self.name):
+                yield from beszel.live_samples(self.token)
+
+    @classmethod
+    def connect(cls, body):
+        source = body.get("source", "beszel")
+        if source not in ("agent", "beszel"):
+            raise beszel.HubError("Choose Direct agent or Beszel.")
+        target = beszel.endpoint(body)
+        name = body.get("name", "").strip()
+        if source == "agent":
+            fingerprint = body.get("fingerprint", "")
+            token = direct_agent.token_for_host(target, body.get("password", ""), fingerprint)
+            record = dict(source=source, ip=target[0], port=target[1], name=name, fingerprint=fingerprint, token=token)
+            return cls(source, target, name, token, fingerprint), record
+        token = body.get("token", "").strip()
+        if not 1 <= len(name) <= 100:
+            raise beszel.HubError("Enter the system name shown in Beszel.")
+        email = body.get("email", "").strip() if not token else ""
+        record = dict(source=source, ip=target[0], port=target[1], name=name,
+                      **(dict(email=email, password=body.get("password", "")) if email else dict(token=token)))
+        return cls(source, target, name, beszel.authenticate(record)), record
+
+    @classmethod
+    def restore(cls, record):
+        target = beszel.endpoint(record)
+        if record["source"] == "agent":
+            return cls("agent", target, "", record["token"], record["fingerprint"])
+        return cls("beszel", target, record["name"], beszel.authenticate(record))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def read_api(key, path, **params):
+    # Vast.ai v0 redirects slashless paths. Request the canonical URL directly
+    # so the bearer token is never forwarded through a redirect.
+    url = ("https://console.vast.ai/api/v1/invoices/" if path=="invoices"
+           else BASE + path.rstrip("/") + "/")
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key,
+                                               "Accept": "application/json"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=12) as res:
+            data = json.loads(res.read(12_000_000))
+        if not isinstance(data, dict) or data.get("success") is False:
+            raise Issue("Vast.ai did not return the requested data. Check key permissions.")
+        return data
+    except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            raise Issue(f"Unexpected Vast.ai redirect (HTTP {e.code}) for {path}. "
+                        "The dashboard did not follow it. Check the API address or network.") from None
+        raise Issue({401: "Vast.ai rejected the key. Check or replace it.",
+                     403: "Access denied. Check the key’s read permissions.",
+                     429: "Rate limit reached. Wait a minute before refreshing."
+                     }.get(e.code, f"Vast.ai returned HTTP {e.code}. Try again later.")) from None
+    except (OSError, ValueError, http.client.HTTPException):
+        raise Issue("Could not read Vast.ai. Check your internet connection and retry.") from None
+
+
+def number(value):
+    try:
+        x = float(value)
+        return x if math.isfinite(x) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def first(row, *keys):
+    return next((row[k] for k in keys if row.get(k) is not None), None)
+
+
+def flag(value):
+    v = str(value).lower()
+    if v in ("true", "1", "online", "connected", "active"):
+        return True
+    if v in ("false", "0", "offline", "disconnected", "inactive"):
+        return False
+    return None
+
+
+def machine(row):
+    gid = str(first(row, "id", "machine_id") or "?")
+    n = number(row.get("num_gpus"))
+    n = int(n) if n is not None and 0 <= n <= 1024 else None
+    used = number(first(row, "num_gpus_rented", "rented_gpus", "gpu_rented_count"))
+    occ = str(row.get("gpu_occupancy") or "").strip()
+    slots = re.sub(r"[\s,|]", "", occ.upper())
+    if n and used is None:
+        if len(slots) == n and re.fullmatch(r"[DIR_.-]+", slots):
+            used = sum(s in "DIR" for s in slots)
+        elif re.fullmatch(r"\d+/" + str(n), slots):
+            used = int(slots.split("/")[0])
+        elif number(row.get("num_gpus_available")) is not None:
+            used = n - number(row["num_gpus_available"])
+    if n is None or used is None or not 0 <= used <= n or not float(used).is_integer():
+        used = None
+    rel = number(first(row, "reliability2", "reliability"))
+    if rel is not None and 0 <= rel <= 1:
+        rel *= 100
+    online = flag(first(row, "online", "is_online", "connected", "status"))
+    if online is None and flag(row.get("offline")) is not None:
+        online = not flag(row.get("offline"))
+    temps = first(row, "gpu_temp", "gpu_temps", "gpu_temperature", "gpu_temp_max")
+    if not isinstance(temps, list):
+        temps = str(temps).replace(",", " ").split()
+    temp = max((t for x in temps if (t := number(x)) is not None and 0 < t < 160), default=None)
+    location = str(row.get("geolocation") or "")
+    return dict(id=gid, name=str(first(row, "hostname", "name", "label") or "Machine " + gid),
+                model=str(row.get("gpu_name") or "Unknown GPU"), n=n, used=used, occ=occ,
+                online=online, temp=temp, reliability=rel, location=location,
+                rate=number(row.get("listed_gpu_cost")), bid=number(row.get("min_bid_price")),
+                reports=number(row.get("num_reports")), verify=str(row.get("verification") or ""),
+                disk=number(row.get("disk_space")), driver=str(row.get("driver_version") or ""),
+                up=number(row.get("inet_up")), down=number(row.get("inet_down")))
+
+
+def epoch_day(value):
+    day = number(value)
+    if day is None:
+        try:
+            return (dt.date.fromisoformat(str(value)[:10]) - dt.date(1970, 1, 1)).days
+        except ValueError:
+            return None
+    if day > 1e11:
+        day /= 1000
+    return int(day / DAY if day > 1e8 else day)
+
+
+def components(row):
+    values = [number(row.get(k)) for k in ("gpu_earn", "sto_earn", "bwu_earn", "bwd_earn")]
+    if all(v is None for v in values):
+        return None
+    g, s, u, d = (v or 0 for v in values)
+    return [g, s, u + d]
+
+
+def earnings(raw, start, end):
+    result = {"days": {}, "machines": {}}
+    for field, target in [("per_day", "days"), ("per_machine", "machines")]:
+        rows = raw.get(field)
+        if not isinstance(rows, list):
+            result[target] = None
+            continue
+        for r in rows:
+            key = epoch_day(r.get("day")) if field == "per_day" else r.get("machine_id")
+            values = components(r)
+            if key is None or values is None:
+                raise Issue("Unexpected earnings format. Check the Vast.ai host console.")
+            if field == "per_day" and not start <= key <= end:
+                continue
+            old = result[target].get(str(key), [0, 0, 0])
+            result[target][str(key)] = [a + b for a, b in zip(old, values)]
+    summary = raw.get("summary") or {}
+    result["summary"] = components(dict(gpu_earn=summary.get("total_gpu"),
+        sto_earn=summary.get("total_stor"), bwu_earn=summary.get("total_bwu"),
+        bwd_earn=summary.get("total_bwd")))
+    if all(x is None for x in result.values()):
+        raise Issue("No readable earnings data returned.")
+    return result
+
+
+def sample(start, end):
+    fleet, daily, totals = [], [], []
+    for i, (model, count, rented, rate, reliability) in enumerate([
+        ("RTX 4090", 8, 8, .39, .9998), ("RTX 5090", 4, 4, .64, .9987),
+        ("RTX 4090", 8, 6, .38, .9976), ("RTX 3090", 4, 2, .19, .9951),
+        ("RTX 4080", 2, 0, .26, .9932), ("RTX 3090", 2, 0, .18, .979)]):
+        mid = 37182 + i * 137
+        fleet.append(machine(dict(id=mid, hostname=f"rig-{i+1:02}", gpu_name=model,
+            num_gpus=count, gpu_occupancy="D"*rented + "_"*(count-rented), online=i != 5,
+            gpu_temp=[72,69,76,63,34,None][i], reliability2=reliability, listed_gpu_cost=rate, min_bid_price=round(rate*.68, 2),
+            num_reports=int(i == 5), verification="verified", driver_version="580.65.06",
+            disk_space=2048, geolocation="Mumbai, India", inet_up=865, inet_down=924)))
+        parts = [0, 0, 0]
+        for day in range(start, end+1):
+            rng = random.Random(day*100 + i)
+            load = .67 + .15*math.sin(day*1.3) + .28*(rng.random()-.5) + .1*math.sin(day*.35)
+            g = round(max(0, load) * count * rate * 24, 2)
+            if i == 5 and day > end-4:
+                g = 0
+            vals = [g, round(g*.095, 2), round(g*.053, 2)]
+            daily.append(dict(day=day, gpu_earn=g, sto_earn=vals[1], bwu_earn=vals[2]))
+            parts = [a+b for a,b in zip(parts,vals)]
+        totals.append(dict(machine_id=mid, gpu_earn=parts[0], sto_earn=parts[1], bwu_earn=parts[2]))
+    return dict(fleet=fleet, balance=824.63, report=earnings(dict(per_day=daily, per_machine=totals),start,end))
+
+
+def snapshot(key, span):
+    end = int(time.time() // DAY)
+    start = end - span + 1
+    out = dict(demo=not key, start=start, end=end, errors=[], timestamp=int(time.time()))
+    if not key:
+        return out | sample(start, end)
+    user = read_api(key, "users/current")
+    uid = str(user.get("id", ""))
+    if not uid.isdigit():
+        raise Issue("Account ID unavailable. Allow read access to the account.")
+    out.update(uid=uid, balance=number(user.get("balance")), fleet=None, report=None)
+    try:
+        rows = read_api(key, "machines", owner="me", user_id=uid).get("machines")
+        if not isinstance(rows, list):
+            raise Issue("Unexpected machine list format.")
+        out["fleet"] = [machine(row) for row in rows]
+    except Issue as e:
+        out["errors"].append("Machines — " + str(e))
+    try:
+        raw = read_api(key, f"users/{uid}/machine-earnings", owner="me", sday=start, eday=end)
+        out["report"] = earnings(raw, start, end)
+    except Issue as e:
+        out["errors"].append("Earnings — " + str(e))
+    if out["fleet"] is None and out["report"] is None:
+        raise Issue(" ".join(out["errors"]))
+    return out
+
+
+def get_payouts(key,span):
+    now=int(time.time())
+    start=(now//DAY-span+1)*DAY
+    params=dict(select_filters=json.dumps({"when":{"gte":start,"lte":now}},separators=(",",":")),
+                latest_first="true",limit=100)
+    records=[]
+    seen=set()
+    for _ in range(8):
+        invoices=read_api(key,"invoices",**params)
+        items=invoices.get("results")
+        if not isinstance(items,list):
+            raise Issue("Unexpected invoice response. Check the Vast.ai earnings page.")
+        for row in items:
+            if str(row.get("type")).lower()!="payout":
+                continue
+            amount=number(row.get("amount"))
+            created=number(row.get("start"))
+            paid=number(row.get("end"))
+            if amount is None or created is None or not start<=created<=now:
+                raise Issue("Unexpected payout amount or date. Check Vast.ai earnings.")
+            if row.get("end") is not None and (not paid or paid<0):
+                raise Issue("Unrecognized payment date. Check Vast.ai earnings.")
+            meta=row.get("metadata") or {}
+            service=str(meta.get("service") or row.get("source") or "").lower()
+            method={"paypal_manual":"PayPal","wise_manual":"Wise","wise":"Wise","paypal":"PayPal",
+                    "stripe":"Stripe","stripe_payments":"Stripe"}.get(service,"Vast.ai")
+            invoice=str(meta.get("invoice_id") or "")
+            if invoice and invoice in seen:
+                continue
+            if invoice:
+                seen.add(invoice)
+            records.append(dict(created=int(created),paid=int(paid) if paid else None,
+                                method=method,amount=amount,invoice=invoice if invoice.isdigit() else ""))
+        cursor=invoices.get("next_token")
+        if not cursor:
+            break
+        if not isinstance(cursor,str) or params.get("after_token")==cursor:
+            raise Issue("Incomplete payout report. Try a shorter date range.")
+        params["after_token"]=cursor
+    else:
+        raise Issue("Too many invoices. Try a shorter date range.")
+    return dict(records=sorted(records,key=lambda r:r["created"],reverse=True))
+
+
+def exchange_rate():
+    # Public request with no account headers or identifiers.
+    with RATE_LOCK:
+        if time.monotonic() >= RATE.get("retry",0):
+            RATE["retry"]=time.monotonic()+300
+            try:
+                opener=urllib.request.build_opener(NoRedirect)
+                with opener.open("https://api.frankfurter.dev/v2/rate/usd/inr",timeout=5) as response:
+                    data=json.loads(response.read(8192))
+                value=number(data["rate"])
+                day=dt.date.fromisoformat(data["date"])
+                if data["base"]=="USD" and data["quote"]=="INR" and value and value>0:
+                    RATE.update(rate=value, date=day.isoformat(), retry=time.monotonic()+21600)
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                pass
+        return {k:RATE[k] for k in ("rate","date") if k in RATE}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def action(self,sid,key,body):
+        if not key:
+            return self.reply({"error":"Connect a Vast.ai account before managing machines."},401)
+        if self.path == "/api/review":
+            uid=str(read_api(key,"users/current").get("id",""))
+            if not uid.isdigit() or uid!=str(body.get("account")):
+                raise Issue("Your account changed. Refresh the dashboard.")
+            fleet=read_api(key,"machines",owner="me",user_id=uid).get("machines") or []
+            match=next((machine(r) for r in fleet if str(r.get("id"))==str(body.get("id"))),None)
+            if not match or not match["id"].isdigit():
+                raise Issue("This machine is unavailable on the connected account.")
+            change=host_actions.make_change(match,body)
+            token=secrets.token_urlsafe(32)
+            with LOCK:
+                if sid not in SESSIONS:
+                    raise Issue("Session expired. Reconnect.")
+                PENDING[sid]=(token,time.monotonic()+120,change)
+            return self.reply(dict(change["review"],token=token))
+        with LOCK:
+            pending=PENDING.get(sid)
+            if not pending or pending[1]<=time.monotonic() or not secrets.compare_digest(pending[0],str(body.get("token",""))) or body.get("confirmed") is not True:
+                raise Issue("Review expired or invalid. Review the change again.")
+            del PENDING[sid]
+        result=host_actions.send_change(key,pending[2],BASE,urllib.request.build_opener(NoRedirect))
+        return self.reply(result)
+
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, status=200, mime="application/json", cookie=None):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Vast-Monitor-Version", VERSION)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if cookie is not None:
+            self.send_header("Set-Cookie", f"{self.cookie_name()}{self.server.server_port}={cookie}; HttpOnly; SameSite=Strict; Path=/api/")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def cookie_name(self):
+        return 'vmHub' if self.path.startswith('/api/hub/') else 'vmSession'
+
+    def hub(self, body):
+        action = self.path.rsplit("/", 1)[-1]
+        if action == "discover":
+            fingerprint, _ = direct_agent.discover(beszel.endpoint(body))
+            return self.reply({"fingerprint": fingerprint, "hostID": direct_agent.identification_code(fingerprint)})
+
+        sid = self.session_cookie("vmHub")
+        vault = getattr(self.server, "vault", None)
+        with LOCK:
+            expire()
+            session = HUB_SESSIONS.get(sid, (None, 0))[0]
+
+        empty = dict(hosts={}, selected=None)
+        try:
+            profiles = (vault.read("vitals") or empty) if vault else empty
+        except CredentialError as error:
+            if action != "disconnect":
+                return self.reply(dict(connected=False, saved=True, warning=str(error)))
+            profiles = empty
+
+        hosts = profiles["hosts"]
+        selected = profiles["selected"]
+
+        def save():
+            if vault:
+                if hosts:
+                    vault.write("vitals", profiles)
+                else:
+                    vault.remove("vitals")
+
+        def status():
+            return dict(saved=bool(hosts), selected=profiles["selected"], hosts=[
+                dict(id=key, **{k: info[k] for k in ("source", "name", "ip", "port")})
+                for key, info in hosts.items()
+            ])
+
+        if action in ("disconnect", "select"):
+            if action == "disconnect":
+                hosts.pop(selected, None)
+                profiles["selected"] = next(iter(hosts), None)
+            else:
+                if body.get("id") not in hosts:
+                    raise beszel.HubError("Choose a saved host.")
+                profiles["selected"] = body["id"]
+            save()
+            with LOCK:
+                HUB_SESSIONS.pop(sid, None)
+            session = None
+
+        record = None
+        new = None
+        if action == "connect":
+            session, record = HostConnection.connect(body)
+            new = secrets.token_urlsafe(32)
+        elif not session:
+            saved = hosts.get(profiles["selected"])
+            if not saved:
+                return self.reply(dict(connected=False, expired=bool(sid) and not vault and action == "view",
+                                       **status()), cookie="" if sid else None)
+            try:
+                session = HostConnection.restore(saved)
+                new = secrets.token_urlsafe(32)
+            except (beszel.HubError, CredentialError) as error:
+                return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
+
+        try:
+            result = session.readings()
+        except beszel.AccessDenied:
+            if record or not vault:
+                raise
+            try:
+                saved = hosts.get(profiles["selected"])
+                if not saved:
+                    raise beszel.HubError("Reconnect the host.")
+                session = HostConnection.restore(saved)
+                result = session.readings()
+                new = secrets.token_urlsafe(32)
+            except (beszel.HubError, CredentialError) as error:
+                with LOCK:
+                    HUB_SESSIONS.pop(sid, None)
+                return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
+        except beszel.HubError as error:
+            if not record and new and vault:
+                return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
+            raise
+
+        if record and vault:
+            record["name"] = result["name"]
+            label = record["name"] if session.source == "beszel" else ""
+            key = f"{session.source}|{session.target[0]}:{session.target[1]}|{label}"
+            hosts[key] = record
+            profiles["selected"] = key
+            save()
+        with LOCK:
+            if new:
+                HUB_SESSIONS.pop(sid, None)
+                sid = new
+            HUB_SESSIONS[sid] = (session, time.monotonic())
+        self.reply(dict(connected=True, ip=session.target[0], port=session.target[1],
+                        source=session.source, **result, **status()), cookie=new)
+
+    def session_cookie(self, name):
+        match = re.search(rf"(?:^|; *){name}{self.server.server_port}=([\w-]+)", self.headers.get("Cookie", ""))
+        return match[1] if match else ""
+
+    def valid_host(self):
+        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+    def stream_vitals(self):
+        origin=self.headers.get("Origin")
+        if (origin and origin!="http://"+self.headers["Host"]) or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin":
+            return self.reply({},403)
+        sid = self.session_cookie("vmHub")
+        with LOCK:
+            expire()
+            session = HUB_SESSIONS.get(sid, (None, 0))[0]
+        if not session:
+            return self.reply({},401)
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Connection","close")
+        self.end_headers()
+        self.close_connection=True
+        self.send_samples(sid, session)
+
+    def send_samples(self, sid, session):
+        samples = session.samples()
+        try:
+            for sample in samples:
+                with LOCK:
+                    if HUB_SESSIONS.get(sid, (None, 0))[0] is not session:
+                        return
+                event=json.dumps(sample,separators=(",",":"),allow_nan=False)
+                self.wfile.write(("data: "+event+"\n\n").encode())
+                self.wfile.flush()
+        except (OSError,http.client.HTTPException,beszel.HubError,ValueError,AttributeError,TypeError,KeyError):
+            # EventSource reconnects. The client retains the one-minute fallback.
+            pass
+        finally:
+            samples.close()
+
+    def do_GET(self):
+        paths = {"/": ("index.html", "text/html"), "/?desktop=1": ("index.html","text/html"), "/app.js": ("app.js","text/javascript"),
+                 "/motion.js": ("motion.js","text/javascript"),
+                 "/vitals.js": ("vitals.js","text/javascript"),
+                 "/style.css": ("style.css","text/css"), "/icon.svg": ("icon.svg","image/svg+xml")}
+        if self.valid_host() and self.path == "/api/hub/live":
+            return self.stream_vitals()
+        if self.valid_host() and self.path == "/api/rate":
+            return self.reply(exchange_rate())
+        if not self.valid_host() or self.path not in paths:
+            return self.reply({}, 404)
+        file, mime = paths[self.path]
+        self.reply((ROOT/file).read_bytes(), mime=mime)
+
+    def do_POST(self):
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 8192:
+                return self.reply({}, 400)
+            self.connection.settimeout(8)
+            raw = self.rfile.read(size)
+            if not (self.valid_host() and self.headers.get("Origin") == "http://" + self.headers["Host"]
+                    and self.headers.get("Content-Type") == "application/json"
+                    and self.path in ("/api/connect", "/api/view", "/api/disconnect",
+                                          "/api/hub/connect", "/api/hub/view", "/api/hub/disconnect", "/api/hub/discover", "/api/hub/select",
+                                          "/api/review", "/api/confirm", "/api/payouts")):
+                return self.reply({}, 403)
+            body = json.loads(raw)
+            if self.path.startswith("/api/hub/"):
+                return self.hub(body)
+            span = body.get("span")
+            if type(span) is not int or span not in (7, 14, 30, 90):
+                return self.reply({}, 400)
+            sid = self.session_cookie("vmSession")
+            vault = getattr(self.server, "vault", None)
+            if self.path == "/api/disconnect" and vault:
+                vault.remove("vast")
+            with LOCK:
+                expire()
+                key = SESSIONS.get(sid, ("",0))[0]
+                if self.path == "/api/disconnect":
+                    SESSIONS.pop(sid, None)
+                    PENDING.pop(sid, None)
+                    return self.reply(snapshot("", span), cookie="")
+            if self.path == "/api/payouts":
+                if not key:
+                    return self.reply({"error":"Reconnect Vast.ai to load payouts."},401)
+                return self.reply(get_payouts(key,span))
+            if self.path in ("/api/review","/api/confirm"):
+                return self.action(sid,key,body)
+            saved = None
+            restored = False
+            if self.path == "/api/connect":
+                key = body.get("key", "").strip()
+                if not re.fullmatch(r"[!-~]{8,1024}", key):
+                    raise Issue("Enter the API key only, without spaces or a Bearer prefix.")
+            elif not key and vault:
+                try:
+                    saved = vault.read("vast")
+                    if saved:
+                        key = saved["key"]
+                        restored = True
+                except CredentialError as error:
+                    return self.reply(dict(snapshot("", span), saved=True, connectionError=str(error)))
+            elif sid and not key:
+                return self.reply({"error":"Session expired. Reconnect with your API key."},401)
+            try:
+                data = snapshot(key, span)
+            except Issue as error:
+                if restored:
+                    return self.reply(dict(snapshot("", span), saved=True,
+                                           connectionError="Couldn’t reconnect to Vast.ai. " + str(error)))
+                raise
+            if self.path == "/api/connect" and vault:
+                vault.write("vast", {"key": key})
+            token = None
+            with LOCK:
+                if self.path == "/api/connect" or restored:
+                    SESSIONS.pop(sid, None)
+                    PENDING.pop(sid, None)
+                    token = sid = secrets.token_urlsafe(32)
+                if key and (token or sid in SESSIONS):
+                    SESSIONS[sid] = (key, time.monotonic())
+            self.reply(data, cookie=token)
+        except (Issue, beszel.HubError, host_actions.ActionError, CredentialError) as e:
+            self.reply({"error": str(e)}, 502)
+        except (ValueError, AttributeError, KeyError, TypeError, OverflowError):
+            self.reply({"error": "Unexpected data format. Check the host console and retry."}, 400)
+
+
+def expire():
+    for sessions in (SESSIONS, HUB_SESSIONS):
+        for sid, (_, last) in list(sessions.items()):
+            if time.monotonic() - last > 1800:
+                del sessions[sid]
+
+
+    for sid,(_,deadline,_) in list(PENDING.items()):
+        if sid not in SESSIONS or time.monotonic()>=deadline:
+            del PENDING[sid]
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def service_actions(self):
+        with LOCK:
+            expire()
+
+
+if __name__ == "__main__":
+    with Server(("127.0.0.1", 0), Handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"Vast Monitor v{VERSION} is running at", url, "\nKeep this window open. Close it to stop.", flush=True)
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

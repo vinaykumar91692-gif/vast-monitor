@@ -16,16 +16,19 @@ import SwiftUI
     @State private var error = ""
     @State private var submitting = false
     @State private var identity: AgentIdentity?
-    @State private var showingCertificate = false
+    @State private var showingIdentity = false
     var body: some View {
         VStack(alignment:.leading,spacing:17) {
             Text(kind == .vast ? "Vast.ai account" : "Vitals connection").font(.title2.bold())
             if kind == .vast {
-                if store.connected {
+                if store.connected || store.savedVast {
                     HStack {
-                        Text("Account #"+store.snapshot.account)
+                        Text(store.connected ? "Account #"+store.snapshot.account : "Saved Vast.ai account")
                         Spacer()
-                        Button("Disconnect") { store.signOut(); dismiss() }.disabled(store.busy)
+                        Button(store.connected ? "Disconnect" : "Forget connection", role: .destructive) {
+                            do { try store.signOut(); dismiss() }
+                            catch { self.error = error.localizedDescription }
+                        }.disabled(store.busy || store.restoringVast)
                     }
                 }
                 Text("Use a key with account, machine and earnings read access. Payouts need billing_read. Confirmed changes require machine_write.")
@@ -65,34 +68,31 @@ import SwiftUI
                     SecureField(useToken ? "Beszel user token" : "Beszel password",text:$secret)
                 }
             }
-            Text("Credentials stay in memory. Disconnect or quit to clear the session.").foregroundStyle(.secondary)
+            Text("Connections are saved in Keychain. Forget a host to remove its saved credentials.")
+                .foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if submitting { ProgressView().controlSize(.small) }
                 Button("Connect") { connect() }.keyboardShortcut(.defaultAction)
-                    .disabled(secret.isEmpty || (kind == .vast && store.busy))
+                    .disabled(secret.isEmpty || (kind == .vast ? store.busy || store.restoringVast : store.connecting))
             }
         }.controlSize(.large).textFieldStyle(.roundedBorder).padding(25).frame(width:450)
         .disabled(submitting).interactiveDismissDisabled(submitting)
-        .alert(identity?.hasChanged == true ? "Agent certificate changed" : "Verify agent certificate",
-               isPresented: $showingCertificate, presenting: identity) { identity in
-            Button("Cancel", role: .cancel) { self.identity = nil }
-            Button("Trust certificate") {
-                self.identity = nil
-                connect(approved: identity)
-            }
-        } message: { identity in
-            Text("Compare this fingerprint with the one printed on the host. Trust it only if they match.\n\n" +
-                 identity.displayedFingerprint)
+        .alert(identity?.hasChanged == true ? "Confirm the changed host" : "Identify the host",
+               isPresented: $showingIdentity, presenting: identity) { host in
+            Button("Cancel", role: .cancel) { identity = nil }
+            Button("Code matches") { identity = nil; connect(confirmed: host) }
+        } message: { host in
+            Text("Host ID: " + host.identificationCode + "\nCompare this ID with the one displayed on the host.")
         }
     }
-    private func connect(approved: AgentIdentity? = nil) {
+
+    private func connect(confirmed: AgentIdentity? = nil) {
         guard !submitting else { return }
         submitting = true
         let value = secret
-        if kind == .vast || !direct { secret = "" }
         error = ""
         Task { @MainActor in
             defer { submitting = false }
@@ -101,13 +101,13 @@ import SwiftUI
                     try await store.signIn(value)
                 } else if direct {
                     let host: AgentIdentity
-                    if let approved {
-                        host = approved
+                    if let confirmed {
+                        host = confirmed
                     } else {
                         host = try await AgentEndpoint(ip: agentIP, port: agentPort).discover()
                         guard host.isTrusted else {
                             identity = host
-                            showingCertificate = true
+                            showingIdentity = true
                             return
                         }
                     }

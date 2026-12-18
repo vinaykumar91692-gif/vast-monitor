@@ -1,0 +1,106 @@
+name: Build and release Vast Monitor
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - run: sh desktop/release-mac.sh
+      - name: Check the native application bundle
+        run: |
+          ditto -x -k dist/Vast-Monitor-macOS.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/Vast Monitor.app"
+          lipo "$app/Contents/MacOS/VastMonitor" -verify_arch arm64 x86_64
+          codesign --verify --strict "$app"
+          shasum -a 256 dist/Vast-Monitor-macOS.{dmg,zip} | sed 's|  dist/|  |' > dist/SHA256-macOS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Test the backend and Vitals data
+        run: python -B -m unittest discover -s desktop/windows -v
+      - name: Build and smoke-test the portable app
+        run: python desktop/windows/build.py
+      - name: Write checksum
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist/Vast-Monitor-Windows-x64.exe
+          $sha = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          "$sha  $($exe.Name)" | Set-Content -Encoding ascii dist/SHA256-Windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          cargo test --manifest-path agent/Cargo.toml
+          cargo build --release --manifest-path agent/Cargo.toml
+      - name: Package the installer and binary
+        env:
+          AGENT_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p package/agent dist
+          install -m 755 agent/target/release/vast-monitor-agent package/agent/
+          install -m 755 agent/install-user.sh package/agent/
+          install -m 644 agent/setup-ui.py agent/README.md package/agent/
+          cd dist
+          asset="Vast-Monitor-Agent-linux-$AGENT_ARCH.tar.gz"
+          tar -C ../package -czf "$asset" agent
+          sha256sum "$asset" > "$asset.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, agent]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Publish the desktop apps and Linux agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --generate-notes

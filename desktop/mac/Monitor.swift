@@ -16,7 +16,7 @@ import QuartzCore
         .defaultSize(width:1280,height:890)
         .commands {
             CommandGroup(after:.toolbar) {
-                Button("Refresh") { Task { await store.refresh(); await store.updateHistory() } }
+                Button("Refresh") { Task { await store.refreshCurrentPage() } }
                     .keyboardShortcut("r",modifiers:.command)
                 Button("Export CSV…") { store.export() }.keyboardShortcut("e",modifiers:[.command,.shift])
                     .disabled(!store.connected || store.page == .vitals)
@@ -110,6 +110,7 @@ enum Login: String, Identifiable {
         .foregroundStyle(ink).tint(ink).background(background.ignoresSafeArea())
         .sheet(item:$login) { kind in SignInView(store:store,kind:kind) }
         .sheet(item:$manage) { machine in ManageView(store:store,host:machine) }
+        .task { await store.restoreConnections() }
         .task {
             await store.updateRate()
             while !Task.isCancelled {
@@ -121,8 +122,10 @@ enum Login: String, Identifiable {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 if phase == .active && login == nil && manage == nil {
-                    await store.updateHistory()
-                    await store.refresh()
+                    if store.vitalsSource != nil { await store.updateHistory() }
+                    else if store.savedVitals { await store.restoreVitals() }
+                    if store.connected { await store.refresh() }
+                    else if store.savedVast { await store.restoreVast() }
                 }
             }
         }
@@ -235,14 +238,14 @@ enum Login: String, Identifiable {
                     if store.connected {
                         Text("Updated "+s.date.formatted(date:.omitted,time:.standard)+"  ·  UTC earnings days")
                             .foregroundStyle(.secondary)
-                    } else { Text("Vast.ai disconnected").foregroundStyle(.secondary) }
+                    } else { Text(store.restoringVast ? "Reconnecting to Vast.ai…" : "Vast.ai disconnected").foregroundStyle(.secondary) }
                 }
             }
             Spacer()
-            if store.busy { ProgressView().controlSize(.small) }
+            if store.page == .vitals ? store.connecting : store.busy { ProgressView().controlSize(.small) }
             Button {
-                Task { await store.updateHistory(); await store.refresh() }
-            } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled(store.busy)
+                Task { await store.refreshCurrentPage() }
+            } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled(store.page == .vitals ? store.connecting : store.busy || store.restoringVast)
             if store.page != .vitals {
                 Picker("Currency",selection:$store.moneyUnit) {
                     Text("₹ INR").tag("INR")

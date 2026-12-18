@@ -1,0 +1,496 @@
+'use strict';
+const login = $('#hubLogin'), loginForm = $('#beszelForm'), hubSubmit = $('#hubSubmit');
+let hub = null, hubBusy = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
+let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
+let gpuFilter = '', containerFilter = '', preview = false, identifiedHost = null;
+const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits) + unit : '—';
+const percent = v => fmt(v, '%');
+const watts = v => fmt(v, ' W', 0);
+const degrees = v => fmt(v, ' °C');
+const capacity = v => fmt(v, ' GiB');
+const bandwidth = v => !Number.isFinite(v) ? '—' : v >= 1 ? fmt(v, ' MB/s', 2) : fmt(v * 1000, ' KB/s', 1);
+const timeText = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : 'No readings yet';
+const clock = () => Date.now() / 1000;
+const palette = ['#b198f0', '#669bea', '#5db994', '#ec986a', '#cc78a9', '#59bdc7', '#d6ae53', '#7791f3'];
+const hostLabel = source => source === 'agent' ? 'Direct agent' : 'Beszel';
+const liveFresh = () => latestTick && clock() - latestTick.updated < 15;
+const gpuOrder = (a, b) => String(a.id).localeCompare(String(b.id), undefined, {numeric: true});
+const gpuName = g => {
+ const suffix = ' ' + g.id;
+ const name = g.name.endsWith(suffix) ? g.name.slice(0, -suffix.length) : g.name;
+ return name === 'GPU' ? 'GPU ' + g.id : 'GPU ' + g.id + ' · ' + name;
+};
+
+function stopFeed() {
+ stream?.close();
+ stream = null;
+}
+function clearReadings() {
+ stopFeed();
+ latestTick = null;
+ ticks = [];
+ retryAt = 0;
+ gpuFilter = containerFilter = '';
+}
+function watchFeed() {
+ if (!hub || preview || document.hidden || !['overview', 'vitals'].includes(page)) {
+  stopFeed();
+  return;
+ }
+ if (stream || Date.now() < retryAt) return;
+ const client = new EventSource('/api/hub/live');
+ stream = client;
+ streamStarted = Date.now();
+ client.onmessage = event => {
+  if (stream !== client) return;
+  const sample = JSON.parse(event.data);
+  if (!sample.point || !Number.isFinite(sample.updated) || sample.updated <= (latestTick?.updated ?? 0)) return;
+  const prior = latestTick?.updated;
+  latestTick = sample;
+  ticks = [...ticks, sample.point].filter(x => x.time >= sample.updated - 60).slice(-120);
+  drawVitals(prior ? sample.updated - prior : 0);
+ };
+ client.onerror = () => {
+  if (stream !== client) return;
+  stopFeed();
+  retryAt = Date.now() + 15000;
+  drawVitals();
+ };
+}
+document.addEventListener('visibilitychange', () => {
+ if (document.hidden) stopFeed();
+ else {
+  if (!hubBusy) hubRequest();
+  watchFeed();
+ }
+});
+window.addEventListener('pagehide', stopFeed);
+setInterval(() => {
+ if (document.hidden || !['overview', 'vitals'].includes(page)) return;
+ if (stream && Date.now() - Math.max(streamStarted, (latestTick?.updated ?? 0) * 1000) > 17000) {
+  stopFeed();
+  retryAt = Date.now() + 15000;
+  drawVitals();
+ }
+ watchFeed();
+}, 1000);
+
+function example() {
+ const now = Math.floor(clock());
+ const points = Array.from({length: 61}, (_, i) => {
+  const gpus = [0, 1, 2].map(id => ({
+   id: String(id), name: 'RTX 3090', u: 64 + Math.sin(i / (3 + id)) * 20 - 11 * id,
+   mu: 12000 + (id * 1800) + (Math.sin(i / 7) * 3000), mt: 24576,
+   p: 220 + Math.sin(i / (3 + id)) * 64 - 17 * id, temp: 66 + Math.sin(i / (4 + id)) * 8 - id,
+  }));
+  return {time: now - (60 - i) * 60, cpu: 40 + Math.sin(i / 5) * 22, mp: 54, m: 64, mu: 34.56,
+   d: 500, du: 175, dp: 35, nr: 2.6 + Math.sin(i / 3) * 2, ns: 0.4, read: 0.8, write: 0.3,
+   load: [1.8, 1.2, 1.4], s: 8, su: 0.4, gpus, temps: {'CPU package': 55, 'System': 44},
+   fans: {'CPU fan': 1100, 'Case fan': 880}, containers: [{name: 'inference', cpu: 42, memory: 2400}]};
+ });
+ const last = points.at(-1);
+ return {...last, stats: last, updated: now, name: 'Sample host', history: points, status: 'up', warning: ''};
+}
+
+function series(name, format, value, color = palette[0], dash = '') {
+ return {name, format, value, color, dash};
+}
+function chart(title, points, lines, span, end, {minimum = 1, include = 0, marker = null} = {}) {
+ const curves = lines.map(line => ({...line, readings: points.map(p => [p.time, line.value(p)])}))
+  .filter(line => line.readings.some(([, value]) => Number.isFinite(value)));
+ if (!curves.length) return '';
+ const values = curves.flatMap(line => line.readings.map(([, value]) => value).filter(Number.isFinite));
+ const peak = Math.max(minimum, include, ...values);
+ const step = 10 ** Math.floor(Math.log10(peak)) / 2;
+ const top = Math.ceil(peak / step) * step;
+ const bottom = Math.min(0, Math.floor(Math.min(...values) / 10) * 10);
+ const traces = curves.map(line => {
+  let last = null, path = '', dots = '';
+  for (const [time, value] of line.readings) {
+   if (!Number.isFinite(value)) { last = null; continue; }
+   const x = ((span - (end - time)) / span * 100).toFixed(2);
+   const y = (100 * (top - value) / (top - bottom)).toFixed(2);
+   const segmentStart = last === null || time - last > (span === 60 ? 12 : 150);
+   path += (segmentStart ? 'M' : 'L') + x + ' ' + y;
+   if (segmentStart) dots += 'M' + x + ' ' + y + 'l0.001 0';
+   last = time;
+  }
+  return `<path d="${path}" stroke="${line.color}" stroke-dasharray="${line.dash}"/><path d="${dots}" stroke="${line.color}"/>`;
+ }).join('');
+ const axis = [0, 1, 2, 3, 4].map(i => {
+  const y = i * 25;
+  const value = top - (top - bottom) * i / 4;
+  return `<div class="vital-axis-label" style="top:${y}%">${curves[0].format(value)}</div>`;
+ }).join('');
+ const labels = [4, 3, 2, 1, 0].map(i => {
+  const t = new Date((end - span * i / 4) * 1000);
+  return `<small>${t.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', ...(span === 60 ? {second: '2-digit'} : {})})}</small>`;
+ }).join('');
+ const legend = lines.map(line => {
+  const value = points.length ? line.value(points.at(-1)) : null;
+  return `<span title="${esc(line.name)}"><i style="background:${line.color}"></i><span>${esc(line.name)}</span><b>${line.format(value)}</b></span>`;
+ }).join('');
+ const limit = marker === null ? '' : `<path class="vital-chart-limit" d="M0 ${100 * (top - marker) / (top - bottom)}H100"/>`;
+ return `<article class="vital-chart"><h3>${esc(title)}</h3><div class="vital-plot">
+  ${axis}<div class="vital-plot-body"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">
+  ${limit}<g class="vital-traces">${traces}</g></svg><div class="vital-x-labels">${labels}</div></div></div>
+  <div class="vital-legend">${legend}</div></article>`;
+}
+
+function gpuTable(reading) {
+ const devices = (reading.gpus || []).toSorted(gpuOrder);
+ if (!devices.length) return empty('No GPU metrics reported.');
+ const powers = devices.map(g => g.p).filter(Number.isFinite);
+ const label = powers.length === devices.length ? 'Combined draw' : `Reported draw (${powers.length}/${devices.length})`;
+ const total = powers.length ? `<span>${label} <strong>${watts(powers.reduce((a, b) => a + b, 0))}</strong></span>` : '';
+ return `<div class="tablebox vital-devices"><div class="row"><h3>Latest GPU readings <small>${timeText(reading.updated)}</small></h3>${total}</div>
+  <div class="scroll"><table><thead><tr><th scope="col">Device</th><th scope="col">Utilization</th><th scope="col">VRAM</th><th scope="col">Temperature</th><th scope="col">Power</th></tr></thead>
+  <tbody>${devices.map(g => `<tr><th scope="row">${esc(gpuName(g))}</th><td>${percent(g.u)}</td>
+   <td>${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + capacity(g.mt / 1024) : '—'}</td>
+   <td>${degrees(g.temp)}</td><td>${watts(g.p)}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+
+function sensorTable(source, format) {
+ return Object.entries(source || {}).map(([name, value]) =>
+  `<div class="fact"><span>${esc(name)}</span><b>${format(value)}</b></div>`).join('');
+}
+
+function vitalBody(reading) {
+ const live = !preview && chartRange === 60 && ticks.length > 0;
+ const points = live ? ticks : reading.history || [];
+ const end = points.at(-1)?.time ?? reading.updated ?? clock();
+ const span = live ? 60 : 3600;
+ const plot = (title, lines, options) => chart(title, points, lines, span, end, options);
+ const line = (name, key, format, color) => series(name, format, p => p[key], color);
+ const devices = new Map(points.flatMap(p => p.gpus || []).concat(reading.gpus || []).map(g => [g.id, g]));
+ const ordered = [...devices.values()].sort(gpuOrder);
+ const gpuLines = (format, value) => ordered.map((g, i) => series(gpuName(g), format, p => {
+  const card = p.gpus?.find(item => item.id === g.id);
+  return card && value(card);
+ }, palette[i % palette.length], ['', '5 3', '2 3'][Math.floor(i / palette.length) % 3])).filter((_, i) =>
+  !gpuFilter || !devices.has(gpuFilter) || ordered[i].id === gpuFilter);
+ const gpuSelect = ordered.length > 1 ? `<select id="gpuFilter" aria-label="Graphics charts device"><option value="">All GPUs</option>${
+  ordered.map(g => `<option value="${esc(g.id)}">${esc(gpuName(g))}</option>`).join('')}</select>` : '';
+ const s = reading.stats || {};
+ const ramFormat = Number.isFinite(s.m) ? capacity : percent;
+ const ramCapacity = s.m || 0;
+ const ram = plot('RAM usage', [line('Used', ramCapacity ? 'mu' : 'mp', ramFormat, palette[2])],
+  {minimum: ramCapacity || 100, marker: ramCapacity || null});
+ const diskFormat = Number.isFinite(s.d) ? capacity : percent;
+ const disk = plot('Root disk usage', [line('Used', s.d ? 'du' : 'dp', diskFormat)],
+  {minimum: s.d || 100, marker: s.d || null});
+ const containerPoints = live ? points : reading.containerHistory?.length ? reading.containerHistory : points;
+ const names = [...new Set(containerPoints.flatMap(p => (p.containers || []).map(c => c.name)))].sort();
+ const selected = names.includes(containerFilter) ? containerFilter : '';
+ const containerSelect = names.length ? `<select id="containerFilter" aria-label="Docker charts container"><option value="">All containers</option>${
+  names.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select>` : '';
+ const containerChart = (title, label, key, format, scale = 1) => chart(title, containerPoints, [
+  series(label, format, p => {
+   const values = p.containers?.filter(c => !selected || c.name === selected).map(c => c[key]).filter(Number.isFinite);
+   return values?.length ? values.reduce((a, b) => a + b, 0) / scale : null;
+  }, palette[3]),
+ ], span, end);
+ const system = plot('CPU usage', [line('Total CPU', 'cpu', percent, palette[1])], {minimum: 100}) + ram;
+ const graphics = plot('GPU utilization', gpuLines(percent, g => g.u), {minimum: 100}) +
+  plot('VRAM usage', gpuLines(percent, g => g.mt && Number.isFinite(g.mu) ? g.mu / g.mt * 100 : null), {minimum: 100}) +
+  plot('GPU power', gpuLines(watts, g => g.p), {minimum: 50}) +
+  plot('GPU temperature', gpuLines(degrees, g => g.temp), {minimum: 100});
+ const storage = disk +
+  plot('Root disk I/O', [line('Read', 'read', bandwidth, palette[1]), line('Write', 'write', bandwidth, palette[3])]) +
+  plot('Host network', [line('Received', 'nr', bandwidth, palette[1]), line('Sent', 'ns', bandwidth, palette[2])]) +
+  plot('Load average', [1, 5, 15].map((minutes, i) => series(minutes + ' min', x => fmt(x, '', 2), p => p.load?.[i], palette[i]))) +
+  (s.s > 0 ? plot('Swap usage', [line('Used', 'su', capacity, palette[2])], {minimum: s.s, marker: s.s}) : '');
+ const sensorBlock = sensorTable(reading.temps, degrees) + sensorTable(reading.fans, x => fmt(x, ' RPM', 0));
+ const docker = containerChart('Docker CPU', 'CPU', 'cpu', percent) +
+  containerChart('Docker memory', 'Used', 'memory', capacity, 1024) +
+  containerChart('Docker receive', 'Receive', 'received', bandwidth, 1e6) +
+  containerChart('Docker send', 'Send', 'sent', bandwidth, 1e6);
+ const section = (title, content, action = '', fallback = 'No readings in this range.') => `<section class="vital-section">
+  <div class="row"><h2>${title}</h2>${action}</div>${content || empty(fallback)}</section>`;
+ const grid = content => content ? `<div class="vital-charts">${content}</div>` : '';
+ return `<div class="row vital-period"><small>${live ? 'Live · last 60 seconds' : 'Last hour · 1-minute samples'}</small>
+  <div class="feedModes" role="group" aria-label="Chart time range"><button data-range="60" aria-pressed="${live}" ${!ticks.length || preview ? 'disabled' : ''}>Live</button>
+  <button data-range="3600" aria-pressed="${!live}">1 hour</button></div></div>` +
+  section('System', grid(system)) + section('Graphics', gpuTable(reading) + grid(graphics), gpuSelect) +
+  section('Storage and network', grid(storage)) +
+  section('Sensors', sensorBlock ? `<div class="probes vital-sensors">${sensorBlock}</div>` : '', '', 'No sensors reporting.') +
+  section('Docker', grid(docker), containerSelect, 'No container metrics in this range.');
+}
+
+function updateReadings(root,html){
+ const template=document.createElement('template');
+ template.innerHTML=html;
+ function sync(parent,source){
+  const next=[...source.childNodes];
+  while(parent.childNodes.length>next.length)parent.lastChild.remove();
+  next.forEach((fresh,i)=>{
+   const old=parent.childNodes[i];
+   if(!old){parent.append(fresh);return}
+   if(old.nodeName!==fresh.nodeName){old.replaceWith(fresh);return}
+   if(old.nodeType===3){if(old.data!==fresh.data)old.data=fresh.data;return}
+   for(const a of [...old.attributes])if(!fresh.hasAttribute(a.name))old.removeAttribute(a.name);
+   for(const a of fresh.attributes)if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
+   sync(old,fresh);
+  });
+ }
+ sync(root,template.content);
+}
+function drawVitals(advance = 0) {
+ watchFeed();
+ const box = $('#vitals'), mini = $('#miniVitals');
+ if (!box && !mini) return;
+ const selected = hosts.find(host => host.id === selectedHost);
+ const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
+ const status = preview ? 'Sample data' : liveFresh() ? 'Live' :
+  reading?.updated && clock() - reading.updated <= 180 && reading.status === 'up' ? 'History' :
+  reading ? 'Stale' : savedHost ? 'Reconnecting' : 'Disconnected';
+ const label = `<span class="tag ${status === 'Live' ? 'good' : status === 'Stale' ? 'bad' : ''}">${status}</span>`;
+ const host = reading?.name ?? selected?.name ?? 'Host vitals';
+ const warning = hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
+ const switcher = hosts.length > 1 ? `<select id="switchHost" aria-label="Switch host">${
+  hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
+ const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
+ if (mini) {
+  const values = reading?.stats ?? {};
+  const load = (reading?.gpus || []).map(g => g.u).filter(Number.isFinite);
+  updateReadings(mini, `<div class="row vitalsTitle"><div class="row"><h2>Host vitals</h2>${reading ? `<span>${esc(host)}</span>` : ''}</div>
+   <div class="actions">${label}${reading ? '<a href="#vitals">View vitals</a>' : action}</div></div>
+   ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
+   ${reading ? `<div class="readings">${[
+    ['CPU', percent(values.cpu)], ['RAM', percent(values.mp)], ['Root disk', percent(values.dp)],
+    ['Busiest GPU', load.length ? percent(Math.max(...load)) : '—'], ['Network receive', bandwidth(values.nr)],
+   ].map(([name, value]) => `<div><small>${name}</small><strong>${value}</strong></div>`).join('')}</div>` :
+    '<p class="hint">Connect a Linux host to see system and GPU readings.</p>'}`);
+  return;
+ }
+ $('#mode').innerHTML = label;
+ $('#time').textContent = reading ? timeText(reading.updated) : '';
+ $('#notice').innerHTML = warning ? '<div>' + esc(warning) + '</div>' : '';
+ $('#foot').textContent = hub ? hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port : '';
+ const retry = savedHost && !hub ? '<button data-hub="view">Retry</button>' : '';
+ const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
+ updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${
+  hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port)}</small>` : ''}</div>
+  <div class="actions">${switcher}${retry}${action}${forget}</div></div>` +
+  (reading ? vitalBody(reading) : '<div class="standby"><h2>Connect a host</h2><p>Choose the Linux agent or a Beszel system to see hardware telemetry.</p><button data-hub="preview">Preview sample readings</button></div>') +
+  (preview ? '<button data-hub="end">Close sample readings</button>' : ''));
+ for (const [selector, value] of [['#switchHost', selectedHost], ['#gpuFilter', gpuFilter], ['#containerFilter', containerFilter]]) {
+  const control = $(selector);
+  if (control) {
+   control.value = [...control.options].some(option => option.value === value) ? value : '';
+   if (selector === '#switchHost') control.disabled = hubBusy;
+  }
+ }
+ box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
+ $('#refresh').disabled = hubBusy;
+ if (advance > 0 && advance <= 12 && chartRange === 60 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  box.querySelectorAll('.vital-traces').forEach(trace => {
+   trace.getAnimations().forEach(animation => animation.cancel());
+   trace.animate([{transform: `translateX(${advance / 60 * 100}%)`}, {transform: 'translateX(0)'}],
+    {duration: 320, easing: 'ease-out'});
+  });
+ }
+}
+
+async function postHub(action, body) {
+ const response = await fetch('/api/hub/' + action, {
+  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal: AbortSignal.timeout(60000),
+ });
+ const result = await response.json();
+ if (!response.ok) throw new Error(result.error || 'Couldn’t connect to this host.');
+ return result;
+}
+async function hubRequest(action = 'view', id = null) {
+ if (hubBusy) return;
+ hubBusy = true;
+ hubSubmit.disabled = true;
+ $('#hubProblem').textContent = '';
+ try {
+  const body = {};
+  if (action === 'connect') {
+   const source = $('#hostSource').value;
+   Object.assign(body, {source, ip: $('#hubIP').value.trim(), port: $('#hubPort').valueAsNumber});
+   if (source === 'agent') {
+    if (!identifiedHost) {
+     identifiedHost = await postHub('discover', body);
+     $('#hostID').textContent = identifiedHost.hostID;
+     $('#hostConfirm').hidden = false;
+     $('#hubIP').readOnly = $('#hubPort').readOnly = true;
+     $('#hostSource').disabled = true;
+     hubSubmit.textContent = 'Code matches';
+     return;
+    }
+    body.fingerprint = identifiedHost.fingerprint;
+    body.password = $('#agentPass').value;
+   } else {
+    body.name = $('#hubName').value;
+    if ($('#authType').value === 'token') body.token = $('#hubToken').value;
+    else Object.assign(body, {email: $('#hubEmail').value, password: $('#hubPass').value});
+   }
+   hubSubmit.textContent = 'Connecting…';
+  } else if (action === 'select') {
+   body.id = id;
+  }
+  const result = await postHub(action, body);
+  if (action !== 'view' || !result.connected || selectedHost !== result.selected) clearReadings();
+  hub = result.connected ? result : null;
+  hosts = result.hosts || [];
+  selectedHost = result.selected || null;
+  savedHost = !!result.saved;
+  hubError = hub ? '' : result.warning || (result.expired ? 'Session expired. Connect again.' : '');
+  if (hub || action !== 'view') preview = false;
+  if (action === 'connect') { chartRange = 60; login.close(); }
+ } catch (error) {
+  const message = error instanceof TypeError ? 'Local server unreachable. Reopen Vast Monitor.' : error.message;
+  if (action === 'connect') {
+   resetIdentity();
+   $('#hubProblem').textContent = message;
+  } else {
+   hubError = message;
+  }
+ } finally {
+  hubBusy = false;
+  hubSubmit.disabled = false;
+  if (!identifiedHost) hubSubmit.textContent = 'Connect host';
+  drawVitals();
+ }
+}
+function resetIdentity() {
+ identifiedHost = null;
+ $('#hostConfirm').hidden = true;
+ $('#hostSource').disabled = false;
+ $('#hubIP').readOnly = $('#hubPort').readOnly = false;
+}
+function connectionFields(resetPort = false) {
+ const agent = $('#hostSource').value === 'agent';
+ const token = $('#authType').value === 'token';
+ $('#agentGroup').hidden = !agent;
+ $('#beszelGroup').hidden = agent;
+ $('#passGroup').hidden = token;
+ $('#tokenGroup').hidden = !token;
+ $('#agentPass').required = agent;
+ $('#hubName').required = !agent;
+ $('#hubEmail').required = $('#hubPass').required = !agent && !token;
+ $('#hubToken').required = !agent && token;
+ if (resetPort) $('#hubPort').value = agent ? 9455 : 30333;
+}
+$('#hostSource').onchange = () => connectionFields(true);
+$('#authType').onchange = () => connectionFields();
+login.onclose = () => { loginForm.reset(); resetIdentity(); connectionFields(); };
+login.oncancel = event => { if (hubBusy) event.preventDefault(); };
+loginForm.onsubmit = event => { event.preventDefault(); hubRequest('connect'); };
+$('#page').addEventListener('click', event => {
+ const range = event.target.closest('[data-range]')?.dataset.range;
+ if (range) { chartRange = Number(range); drawVitals(); return; }
+ const action = event.target.closest('[data-hub]')?.dataset.hub;
+ if (!action || hubBusy) return;
+ if (action === 'connect') {
+  $('#hubProblem').textContent = '';
+  const current = hosts.find(h => h.id === selectedHost) || hub;
+  $('#hostSource').value = current?.source || 'agent';
+  $('#hubIP').value = current?.ip || '';
+  $('#hubName').value = current?.source === 'beszel' ? current.name : '';
+  connectionFields(true);
+  if (current) $('#hubPort').value = current.port;
+  login.showModal();
+ }
+ if (['disconnect', 'view'].includes(action)) hubRequest(action);
+ if (['preview', 'end'].includes(action)) { preview = action === 'preview'; chartRange = 60; drawVitals(); }
+});
+$('#page').addEventListener('change', event => {
+ if (event.target.id === 'switchHost') hubRequest('select', event.target.value);
+ if (event.target.id === 'gpuFilter') { gpuFilter = event.target.value; drawVitals(); }
+ if (event.target.id === 'containerFilter') { containerFilter = event.target.value; drawVitals(); }
+});
+hubRequest();
+setInterval(() => { if (!document.hidden && !login.open && (hub || savedHost) && !hubBusy) hubRequest(); }, 60000);
+
+const manager=$('#manage');
+const operations={price:'Update on-demand price',bid:'Change minimum bid',listing:'Publish or update listing',unlist:'Unlist machine',schedule:'Schedule maintenance',cancel:'Cancel maintenance'};
+let sending=false;
+function openManager(id){
+ const m=rows.find(r=>r.id===id);
+ if(!m||manager.open)return;
+ manager.innerHTML=`<div class="title"><h2 id="manageTitle">Manage ${esc(m.name)}</h2><button class="close" aria-label="Close">×</button></div>
+ <p>#${esc(id)} · ${m.n??'—'} × ${esc(m.model)} · ${m.used??'—'} rented</p>
+ <form id="editHost"><label for="hostAction">Action</label><select id="hostAction">${Object.entries(operations).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+ <div id="options"></div><p class="hint" id="actionHint"></p><button type="submit" class="primary">Review change</button></form>
+ <div id="review" hidden></div><div role="alert" id="hostError"></div>`;
+ const form=$('#editHost'),select=$('#hostAction'),review=$('#review'),error=$('#hostError');
+ const demo=data.demo;
+ const localTime=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+ const amount=(name,label,value='',min=0)=>`<label>${label}<input name="${name}" type="number" min="${min}" step="0.00000001" value="${value??''}" required><small class="equiv"></small></label>`;
+ const calendar=(name,label)=>`<label>${label} · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}<input name="${name}" type="datetime-local" required></label>`;
+ const equivalents=()=>form.querySelectorAll('.equiv').forEach(x=>{
+  const v=x.previousElementSibling.valueAsNumber;
+  x.textContent=Number.isFinite(v)&&inr()?'≈ '+money(v,4):'';
+ });
+ function fields(){
+  const a=select.value;
+  let html='',hint='';
+  if(a==='price'||a==='listing'){
+   html=amount('price_gpu','GPU / hr (USD)',m.rate,0.00000001);
+   hint='The listing API may publish an unlisted machine. The review shows the USD amounts sent to Vast.ai.';
+  }
+  if(a==='bid'||a==='listing')html+=amount('price_min_bid','Minimum bid / GPU / hr (USD)',m.bid);
+  if(a==='listing'){
+   html+='<div class="pair">'+amount('price_inetu','Upload / GB (USD)')+amount('price_inetd','Download / GB (USD)')+'</div>'+
+    amount('price_disk','Disk / GB / month (USD)')+`<label>Minimum GPUs<select name="min_chunk">${Array.from({length:m.n??0},(_,i)=>i+1).filter(n=>m.n%n===0).map(n=>'<option>'+n+'</option>').join('')}</select></label>`+calendar('end_date','Available until');
+  }
+  if(a==='schedule'){
+   html=calendar('sdate','Start')+'<div class="pair"><label>Duration in hours<input name="duration" type="number" step="0.25" min="0.25" max="8760" required value="1"></label><label>Category<select name="category">'+['gpu','power','internet','disk','software','other'].map(c=>'<option value="'+c+'">'+(c==='gpu'?'GPU':c[0].toUpperCase()+c.slice(1))+'</option>').join('')+'</select></label></div>';
+   hint='Vast.ai will notify affected renters when you confirm.';
+  }
+  if(a==='unlist')hint='Removes every rental offer for this machine.';
+  if(a==='cancel')hint='Cancels all scheduled windows for this machine.';
+  $('#options').innerHTML=html;
+  $('#actionHint').textContent=(demo?'Sample machine. No live changes are possible. ':!(serverVersion==='2.0')?'Reopen Open Vast Monitor.cmd to enable changes in v2.0. ':'Requires machine_write permission. ')+hint;
+  form.querySelector('button').disabled=!demo&&!(serverVersion==='2.0');
+  error.textContent='';equivalents();
+ }
+ select.onchange=fields;form.oninput=equivalents;fields();
+ async function hostCall(route,payload){
+  const res=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(32000),body:JSON.stringify({span:+period.value,...payload})});
+  const response=await res.json();
+  if(!res.ok)throw new Error(response.error||'Could not verify this action.');
+  return response;
+ }
+ function lock(state){
+  sending=state;
+  manager.querySelectorAll('button, input, select').forEach(b=>b.disabled=state);
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault();if(sending)return;
+  const draft=Object.fromEntries(new FormData(form));draft.action=select.value;
+  for(const k of ['sdate','end_date'])if(draft[k])draft[k]=Math.floor(new Date(draft[k]).getTime()/1000);
+  for(const k of ['min_chunk','duration'])if(draft[k])draft[k]=Number(draft[k]);
+  error.textContent='';lock(true);
+  try{
+   const r=demo?{title:operations[draft.action],details:Object.entries(draft).filter(([k])=>k!=='action').map(([k,v])=>[k.replaceAll('_',' '),String(v)]),effect:'Preview only. Connect Vast.ai to submit host changes.'}:await hostCall('review',{...draft,account:data.uid,id});
+   form.hidden=true;review.hidden=false;
+   const local=draft.sdate??draft.end_date;
+   review.innerHTML=`<h3>${esc(r.title)}</h3>${local?'<p>Local time · '+esc(localTime.format(local*1000))+'</p>':''}${r.details.map(([a,v])=>{
+    const converted=inr()&&/^\$[0-9.]+ USD$/.test(v)?' ≈ '+money(parseFloat(v.slice(1)),4):'';
+    return '<div class="fact"><span>'+esc(a)+'</span><b>'+esc(v+converted)+'</b></div>';
+   }).join('')}<p class="warning">${esc(r.effect)}</p><div class="row"><button id="backEdit">Back</button>${demo?'':'<button id="commitHost" class="primary">Confirm '+esc(r.title.toLowerCase())+'</button>'}</div>`;
+   $('#backEdit').onclick=()=>{review.hidden=true;review.innerHTML='';form.hidden=false;error.textContent=''};
+   if(!demo)$('#commitHost').onclick=async()=>{
+    if(sending)return;
+    lock(true);$('#commitHost').textContent='Submitting…';
+    try{
+     const outcome=await hostCall('confirm',{token:r.token,confirmed:true});
+     if(!outcome.success)throw new Error('Change unconfirmed. Check your Host console.');
+     manager.close();
+     $('#result').textContent='Vast.ai confirmed “'+outcome.title+'” for #'+outcome.id+'.';
+     await request();
+    }catch(ex){
+     error.textContent=ex instanceof TypeError||ex.name==='TimeoutError'?'Outcome unknown. Check the host console before retrying.':ex.message;
+     $('#commitHost')?.remove();
+    }finally{lock(false)}
+   };
+  }catch(ex){error.textContent=ex.message}
+  finally{lock(false);manager.scrollTop=0}
+ };
+ manager.oncancel=e=>{if(sending)e.preventDefault()};
+ manager.showModal();
+}
