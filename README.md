@@ -62,7 +62,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %. Trigger levels, switches, repeat cooldown and refresh cadence live in the **Settings** page of every app.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
-- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon and a Settings page.
+- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon, a Settings page and the same motion as the macOS build (sliding tab pill, fading/sliding page blocks, growing bars, counting figures).
 - **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
 - **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 

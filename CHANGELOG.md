@@ -4,6 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-18
+
+### Added
+- **Motion in the native Windows app**, matching the macOS build:
+  - the selected tab pill now slides between tabs (matched-geometry style, 380 ms ease-out) instead of jumping; it re-aligns on window resize and follows the theme;
+  - page blocks fade and slide in with a short stagger when you change tabs or when the first data arrives;
+  - the daily-earnings bars grow from the baseline (550 ms ease-out) and figures count from their previous value to the new one (summary cards, earnings figures, vitals tiles).
+- `desktop/native/Anim.cs` — page-enter transitions and numeric text tweening; `BarChart.Grow()` in `Ui.cs` animates bar growth.
+
+
 ## [0.2.9] - 2026-12-18
 
 ### Added

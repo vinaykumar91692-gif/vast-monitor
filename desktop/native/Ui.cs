@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using System.Globalization;
 
 namespace VastMonitor;
@@ -132,6 +133,35 @@ public sealed class BarChart : Control
     public Func<double, string> Format { get; set; } = v => v.ToString("0", CultureInfo.InvariantCulture);
     public int LabelStep { get; set; } = 1;
 
+    // Bars grow from the baseline on first appearance (ease-out, like the macOS chart).
+    double progress = 1;
+    long growStart;
+    DispatcherTimer? growTimer;
+    const double GrowMs = 550;
+
+    public void Grow()
+    {
+        if (!Anim.Enabled) { progress = 1; InvalidateVisual(); return; }
+        progress = 0;
+        growStart = Environment.TickCount64;
+        growTimer ??= CreateGrowTimer();
+        growTimer.Start();
+        InvalidateVisual();
+    }
+
+    DispatcherTimer CreateGrowTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+        timer.Tick += (_, _) =>
+        {
+            var t = Math.Clamp((Environment.TickCount64 - growStart) / GrowMs, 0, 1);
+            progress = 1 - Math.Pow(1 - t, 3);
+            if (t >= 1) timer.Stop();
+            InvalidateVisual();
+        };
+        return timer;
+    }
+
     public override void Render(DrawingContext context)
     {
         var w = Bounds.Width; var h = Bounds.Height;
@@ -161,7 +191,7 @@ public sealed class BarChart : Control
         var barW = Math.Min(slot * 0.68, 50);
         for (var i = 0; i < n; i++)
         {
-            var bh = Math.Max(0, Values[i]) / topValue * ph;
+            var bh = Math.Max(0, Values[i]) / topValue * ph * progress;
             var x = left + slot * i + (slot - barW) / 2;
             var rect = new Rect(x, top + ph - bh, barW, bh);
             context.DrawRectangle(i == n - 1 ? Ui.InkBrush : new SolidColorBrush(Ui.InkColor, 0.62), null, rect, 4, 4);

@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
@@ -35,6 +37,11 @@ public sealed class MainWindow : Window
     TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
     readonly StackPanel pageHost = new() { Spacing = 15 };
     readonly Dictionary<string, Button> navButtons = new();
+    Border? navPill;
+    bool pendingPill;
+    double pillX, pillW;
+    string? lastPillPage, lastRenderedPage;
+    bool animatePage = true, chartAnimating, hadData;
     Button accountBtn = null!, exportBtn = null!;
     ComboBox currencyBox = null!, periodBox = null!;
     StackPanel? machineList;
@@ -87,7 +94,27 @@ public sealed class MainWindow : Window
         header.Children.Add(brand);
 
         var nav = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Center };
+        var navLayer = new Grid();
         var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        navPill = new Border
+        {
+            Background = Ui.InkBrush, CornerRadius = new CornerRadius(99), HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch, IsHitTestVisible = false, Opacity = 0, Width = 0, Margin = new Thickness(0)
+        };
+        navLayer.Children.Add(navPill);
+        navLayer.Children.Add(navStack);
+        pendingPill = true;
+        pillX = -1; pillW = -1;
+        navStack.LayoutUpdated += (_, _) =>
+        {
+            if (!navButtons.TryGetValue(page, out var tab) || tab.Bounds.Width <= 0) return;
+            var bx = tab.Bounds.X; var bw = tab.Bounds.Width;
+            if (pendingPill || Math.Abs(bx - pillX) > 0.5 || Math.Abs(bw - pillW) > 0.5)
+            {
+                pendingPill = false;
+                PlaceNavPill(false);
+            }
+        };
         foreach (var (key, label) in new[] { ("overview", "Overview"), ("machines", "Machines"), ("vitals", "Vitals"), ("earnings", "Earnings"), ("alerts", "Alerts"), ("settings", "Settings") })
         {
             var k = key;
@@ -101,7 +128,7 @@ public sealed class MainWindow : Window
             navButtons[key] = b;
             navStack.Children.Add(b);
         }
-        nav.Child = navStack;
+        nav.Child = navLayer;
         Grid.SetColumn(nav, 1);
         header.Children.Add(nav);
 
@@ -295,7 +322,29 @@ public sealed class MainWindow : Window
     void Navigate(string next)
     {
         page = next;
+        animatePage = true;
         Render();
+    }
+
+    static Transitions NavTransitions() => new()
+    {
+        new ThicknessTransition { Property = Layoutable.MarginProperty, Duration = TimeSpan.FromMilliseconds(380), Easing = new CubicEaseOut() },
+        new DoubleTransition { Property = Layoutable.WidthProperty, Duration = TimeSpan.FromMilliseconds(380), Easing = new CubicEaseOut() }
+    };
+
+    /// <summary>Slide the selected pill under the active tab (matched-geometry style).</summary>
+    void PlaceNavPill(bool animate)
+    {
+        if (navPill == null || !navButtons.TryGetValue(page, out var button)) return;
+        var width = button.Bounds.Width;
+        if (width <= 0) { pendingPill = true; return; }
+        if (!animate) navPill.Transitions = null;
+        pillX = button.Bounds.X;
+        pillW = width;
+        navPill.Margin = new Thickness(pillX, 0, 0, 0);
+        navPill.Width = width;
+        navPill.Opacity = 1;
+        if (!animate) Dispatcher.UIThread.Post(() => { if (navPill != null) navPill.Transitions = NavTransitions(); });
     }
 
     // ------------------------------------------------------------------ render
@@ -308,7 +357,7 @@ public sealed class MainWindow : Window
         {
             foreach (var (k, b) in navButtons)
             {
-                b.Background = k == page ? Ui.InkBrush : Brushes.Transparent;
+                b.Background = Brushes.Transparent;
                 b.Foreground = k == page ? Ui.BgBrush : Ui.InkBrush;
             }
             titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
@@ -327,6 +376,11 @@ public sealed class MainWindow : Window
             footerText.Text = Money.RateLabel();
             buildText.Text = "v" + AppVersion;
 
+            var hasData = snap != null || reading != null;
+            var enter = animatePage || page != lastRenderedPage || (!hadData && hasData);
+            animatePage = false;
+            hadData = hasData;
+            chartAnimating = enter;
             pageHost.Children.Clear();
             switch (page)
             {
@@ -337,6 +391,13 @@ public sealed class MainWindow : Window
                 case "vitals": BuildVitals(); break;
                 case "settings": BuildSettings(); break;
             }
+            if (enter)
+                for (var i = 0; i < pageHost.Children.Count; i++)
+                    Anim.Enter(pageHost.Children[i], 12, 300, Math.Min(i, 5) * 45);
+            var moved = page != lastPillPage;
+            lastPillPage = page;
+            lastRenderedPage = page;
+            PlaceNavPill(moved);
         }
         finally { building = false; }
     }
@@ -388,10 +449,12 @@ public sealed class MainWindow : Window
         var used = snap!.Machines.Where(m => m.Used != null).Sum(m => m.Used ?? 0);
         var totalGpus = snap.Machines.Where(m => m.N != null).Sum(m => m.N ?? 0);
         var known = snap.Machines.Count > 0 && snap.Machines.All(m => m.N != null && m.Used != null);
+        var todayValue = Today();
+        var periodValue = Total();
         var cells = new (string, string, string)[]
         {
-            ("Today", Money.Fmt(Today()), "Since 00:00 UTC"),
-            ("Period earnings", Money.Fmt(Total()), $"Last {snap.Span} days"),
+            ("Today", Money.Fmt(todayValue), "Since 00:00 UTC"),
+            ("Period earnings", Money.Fmt(periodValue), $"Last {snap.Span} days"),
             ("Account balance", Money.Fmt(snap.Balance), Money.Inr ? "Vast.ai · INR estimate" : "Reported by Vast.ai"),
             ("GPUs rented", known ? $"{used:0} / {totalGpus:0}" : "—", snap.Machines.Count > 0 ? $"{snap.Machines.Count} machine{(snap.Machines.Count == 1 ? "" : "s")}" : "Fleet unavailable")
         };
@@ -399,7 +462,11 @@ public sealed class MainWindow : Window
         {
             var cell = new StackPanel { Spacing = 2 };
             cell.Children.Add(Ui.T(cells[i].Item1, 13, FontWeight.Medium));
-            cell.Children.Add(Ui.T(cells[i].Item2, 26, FontWeight.SemiBold));
+            var figure = Ui.T(cells[i].Item2, 26, FontWeight.SemiBold);
+            if (i == 0) Anim.Number(figure, "summary.today", todayValue, v => Money.Fmt(v));
+            else if (i == 1) Anim.Number(figure, "summary.period", periodValue, v => Money.Fmt(v));
+            else if (i == 2) Anim.Number(figure, "summary.balance", snap.Balance, v => Money.Fmt(v));
+            cell.Children.Add(figure);
             cell.Children.Add(Ui.T(cells[i].Item3, 12, fg: Ui.MutedBrush));
             Control content = cell;
             if (i > 0)
@@ -427,6 +494,7 @@ public sealed class MainWindow : Window
         var culture = CultureInfo.GetCultureInfo(Money.Inr ? "en-IN" : "en-US");
         chart.Format = v => v.ToString(Money.Inr ? "C0" : "C0", culture);
         chart.Set(vals, labels, step);
+        if (chartAnimating) chart.Grow();
         sp.Children.Add(chart);
         return Ui.Box(sp);
     }
@@ -483,11 +551,13 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ vitals
 
-    Control Tile(string label, string value, string detail)
+    Control Tile(string label, string value, string detail, string? animKey = null, double? raw = null, Func<double, string>? format = null)
     {
         var sp = new StackPanel { Spacing = 1 };
         sp.Children.Add(Ui.T(label, 11, FontWeight.Medium, Ui.MutedBrush));
-        sp.Children.Add(Ui.T(value, 19, FontWeight.SemiBold));
+        var figure = Ui.T(value, 19, FontWeight.SemiBold);
+        if (animKey != null && format != null) Anim.Number(figure, animKey, raw, format);
+        sp.Children.Add(figure);
         sp.Children.Add(Ui.T(string.IsNullOrEmpty(detail) ? " " : detail, 11, fg: Ui.MutedBrush));
         return new Border { Background = Ui.ControlBrush, CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8), Child = sp };
     }
@@ -515,19 +585,19 @@ public sealed class MainWindow : Window
 
         var r = reading;
         var tiles = new UniformGrid { Columns = 7, Rows = 1 };
-        void AddTile(int col, string label, string value, string detail)
+        void AddTile(int col, string label, string value, string detail, string? key = null, double? raw = null, Func<double, string>? format = null)
         {
-            var t = Tile(label, value, detail);
+            var t = Tile(label, value, detail, key, raw, format);
             ((Border)t).Margin = new Thickness(col == 0 ? 0 : 4, 0, col == 6 ? 0 : 4, 0);
             tiles.Children.Add(t);
         }
-        AddTile(0, "CPU", Ui.Pct(r.Cpu), r.Load1 != null ? "Load " + r.Load1.Value.ToString("0.00", CultureInfo.InvariantCulture) : "");
-        AddTile(1, "RAM", Ui.Pct(r.RamPct), r.RamUsed != null && r.RamTotal != null ? $"{r.RamUsed:0.0} / {r.RamTotal:0.0} GiB" : "");
-        AddTile(2, "Busiest GPU", Ui.Pct(r.GpuPeak), r.Gpus.Count > 0 ? $"{r.Gpus.Count} GPU{(r.Gpus.Count == 1 ? "" : "s")}{(r.GpuTemp != null ? " · " + Ui.Temp(r.GpuTemp) : "")}" : "");
-        AddTile(3, "GPU power", Ui.Watts(r.Power), r.Power != null ? "Combined draw" : "");
-        AddTile(4, "Root disk", Ui.Pct(r.DiskPct), r.DiskUsed != null && r.DiskTotal != null ? $"{r.DiskUsed:0} / {r.DiskTotal:0} GiB" : "");
-        AddTile(5, "Network", Ui.Rate((r.NetRx ?? 0) + (r.NetTx ?? 0)), r.NetRx != null || r.NetTx != null ? $"↓ {Ui.Rate(r.NetRx)} · ↑ {Ui.Rate(r.NetTx)}" : "");
-        AddTile(6, "Docker", r.Containers.Count.ToString(CultureInfo.InvariantCulture), "reporting");
+        AddTile(0, "CPU", Ui.Pct(r.Cpu), r.Load1 != null ? "Load " + r.Load1.Value.ToString("0.00", CultureInfo.InvariantCulture) : "", "vital.cpu", r.Cpu, v => Ui.Pct(v));
+        AddTile(1, "RAM", Ui.Pct(r.RamPct), r.RamUsed != null && r.RamTotal != null ? $"{r.RamUsed:0.0} / {r.RamTotal:0.0} GiB" : "", "vital.ram", r.RamPct, v => Ui.Pct(v));
+        AddTile(2, "Busiest GPU", Ui.Pct(r.GpuPeak), r.Gpus.Count > 0 ? $"{r.Gpus.Count} GPU{(r.Gpus.Count == 1 ? "" : "s")}{(r.GpuTemp != null ? " · " + Ui.Temp(r.GpuTemp) : "")}" : "", "vital.gpu", r.GpuPeak, v => Ui.Pct(v));
+        AddTile(3, "GPU power", Ui.Watts(r.Power), r.Power != null ? "Combined draw" : "", "vital.power", r.Power, v => Ui.Watts(v));
+        AddTile(4, "Root disk", Ui.Pct(r.DiskPct), r.DiskUsed != null && r.DiskTotal != null ? $"{r.DiskUsed:0} / {r.DiskTotal:0} GiB" : "", "vital.disk", r.DiskPct, v => Ui.Pct(v));
+        AddTile(5, "Network", Ui.Rate((r.NetRx ?? 0) + (r.NetTx ?? 0)), r.NetRx != null || r.NetTx != null ? $"↓ {Ui.Rate(r.NetRx)} · ↑ {Ui.Rate(r.NetTx)}" : "", "vital.net", r.NetRx != null || r.NetTx != null ? (r.NetRx ?? 0) + (r.NetTx ?? 0) : null, v => Ui.Rate(v));
+        AddTile(6, "Docker", r.Containers.Count.ToString(CultureInfo.InvariantCulture), "reporting", "vital.docker", r.Containers.Count, v => ((int)Math.Round(v)).ToString(CultureInfo.InvariantCulture));
         sp.Children.Add(tiles);
 
         if (r.Gpus.Count > 0)
@@ -788,21 +858,23 @@ public sealed class MainWindow : Window
         if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
         var figs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
         var s = snap.Summary ?? new double[4];
-        void Fig(int col, string title, double? usd, string detail, bool lead)
+        void Fig(int col, string title, double? usd, string detail, bool lead, string key)
         {
             var fg = lead ? Ui.BgBrush : Ui.InkBrush;
             var sp = new StackPanel { Spacing = 5 };
             sp.Children.Add(Ui.T(title, 13, FontWeight.Medium, fg));
-            sp.Children.Add(Ui.T(Money.Fmt(usd), 26, FontWeight.SemiBold, fg));
+            var figure = Ui.T(Money.Fmt(usd), 26, FontWeight.SemiBold, fg);
+            Anim.Number(figure, "earn." + key, usd, v => Money.Fmt(v));
+            sp.Children.Add(figure);
             sp.Children.Add(Ui.T(detail, 12, fg: lead ? Ui.BgBrush : Ui.MutedBrush));
             var card = new Border { Background = lead ? Ui.InkBrush : Ui.PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(19), Child = sp, Margin = new Thickness(0, 0, col == 3 ? 0 : 14, 0) };
             Grid.SetColumn(card, col);
             figs.Children.Add(card);
         }
-        Fig(0, "Period earnings", Total(), $"Last {snap.Span} days", true);
-        Fig(1, "GPU rental", s[0], "Compute", false);
-        Fig(2, "Storage", s[1], "Disk", false);
-        Fig(3, "Bandwidth", s[2] + s[3], "Upload and download", false);
+        Fig(0, "Period earnings", Total(), $"Last {snap.Span} days", true, "period");
+        Fig(1, "GPU rental", s[0], "Compute", false, "gpu");
+        Fig(2, "Storage", s[1], "Disk", false, "storage");
+        Fig(3, "Bandwidth", s[2] + s[3], "Upload and download", false, "bandwidth");
         pageHost.Children.Add(figs);
         pageHost.Children.Add(ChartPanel(300));
         pageHost.Children.Add(LedgerPanel());
