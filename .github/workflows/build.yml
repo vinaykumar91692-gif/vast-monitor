@@ -55,7 +55,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/*
+          path: |
+            dist/Vast-Monitor-Setup-Windows-x64.exe
+            dist/SHA256-Windows.txt
           if-no-files-found: error
 
   linux-desktop:
@@ -129,5 +131,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+          mapfile -t files < <(find dist -maxdepth 1 -type f | sort)
+          printf '%s\n' "${files[@]}"
+          gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --generate-notes
