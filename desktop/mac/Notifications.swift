@@ -7,7 +7,6 @@ import AppKit
 
     private var lastSent = [String: Date]()
     private var primed = false
-    private let cooldown: TimeInterval = 6 * 3600
 
     override init() {
         super.init()
@@ -21,35 +20,37 @@ import AppKit
     /// Track anomaly alerts from machine data and host vitals. New conditions are
     /// delivered as local notifications; persistent ones re-notify at most every 6 hours.
     func evaluate(machines: [Machine], reading: Reading?, host: String?) {
+        let rules = AlertRules.current()
+        guard rules.enabled else { return }
         var alerts = [(key: String, message: String)]()
         for machine in machines {
             let name = machine.name.isEmpty ? "Machine #\(machine.id)" : machine.name
-            if machine.online == false {
+            if rules.offline, machine.online == false {
                 alerts.append(("machine.\(machine.id).offline", "\(name) is offline"))
             }
-            if let temperature = machine.temperature, temperature >= 85 {
+            if let temperature = machine.temperature, temperature >= rules.gpuTemperature {
                 alerts.append(("machine.\(machine.id).temperature", "\(name): GPU at \(String(format: "%.0f", temperature))°C"))
             }
-            if let reliability = machine.reliability, reliability < 98 {
+            if let reliability = machine.reliability, reliability < rules.reliability {
                 alerts.append(("machine.\(machine.id).reliability", "\(name): reliability \(String(format: "%.1f", reliability))%"))
             }
-            if machine.reports > 0 {
+            if rules.reports, machine.reports > 0 {
                 alerts.append(("machine.\(machine.id).reports", "\(name): \(machine.reports) host report\(machine.reports == 1 ? "" : "s")"))
             }
         }
         if let reading {
             let label = host ?? "Host"
             let hottest = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
-            if let hottest, hottest >= 85 {
+            if let hottest, hottest >= rules.gpuTemperature {
                 alerts.append(("host.gpu.temperature", "\(label): GPU at \(String(format: "%.0f", hottest))°C"))
             }
-            if let cpu = reading.cpu, cpu >= 95 {
+            if let cpu = reading.cpu, cpu >= rules.cpu {
                 alerts.append(("host.cpu", "\(label): CPU at \(String(format: "%.0f", cpu))%"))
             }
-            if let memory = reading.ramPercent, memory >= 95 {
+            if let memory = reading.ramPercent, memory >= rules.memory {
                 alerts.append(("host.ram", "\(label): RAM at \(String(format: "%.0f", memory))%"))
             }
-            if let disk = reading.diskPercent, disk >= 95 {
+            if let disk = reading.diskPercent, disk >= rules.disk {
                 alerts.append(("host.disk", "\(label): root disk at \(String(format: "%.0f", disk))%"))
             }
         }
@@ -61,7 +62,7 @@ import AppKit
         }
         let now = Date()
         for alert in alerts {
-            if let sent = lastSent[alert.key], now.timeIntervalSince(sent) < cooldown { continue }
+            if let sent = lastSent[alert.key], now.timeIntervalSince(sent) < rules.cooldown { continue }
             lastSent[alert.key] = now
             deliver(alert.message)
         }

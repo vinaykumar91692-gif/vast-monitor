@@ -34,6 +34,10 @@
 | --- | --- |
 | ![Windows vitals](docs/screenshots/windows-vitals.png) | ![Windows light theme](docs/screenshots/windows-light.png) |
 
+| macOS Settings | Windows Settings |
+| --- | --- |
+| ![macOS settings](docs/screenshots/mac-settings.png) | ![Windows settings](docs/screenshots/windows-settings.png) |
+
 The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop app (Avalonia) — both share the same design. The Linux desktop app uses the shared Python + HTML client and matches the same layout.
 
 ## Download
@@ -56,9 +60,10 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Machines** — filterable machine cards with GPU / CPU / network / storage / motherboard specs, offer terms, average earnings and expandable active contracts.
 - **Vitals** — CPU, RAM, GPU, storage, network, sensors and Docker charts with live streaming, range filters, per-GPU and per-container breakdowns.
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
-- **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %.
+- **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %. Trigger levels, switches, repeat cooldown and refresh cadence live in the **Settings** page of every app.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
-- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications and a tray icon.
+- **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon and a Settings page.
+- **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
 - **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 
 ## Quick start
@@ -79,6 +84,7 @@ macOS stores saved connections in a private file (`~/Library/Application Support
 | **Vitals** | Live host telemetry: CPU, memory, GPU, disk, network, sensors and Docker charts, latest GPU and container tables, source details and host switcher. |
 | **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
 | **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
+| **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, and appearance / currency / period controls. Saved on each device. |
 
 ### System vitals in the Overview
 

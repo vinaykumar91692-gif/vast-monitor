@@ -40,6 +40,15 @@ public static class Store
         public string Currency = "INR";
         public bool AlertsEnabled = true;
         public string Theme = "dark";
+        public double GpuTemp = 85, CpuAlert = 95, RamAlert = 95, DiskAlert = 95, ReliabilityAlert = 98, CooldownHours = 6;
+        public bool AlertOffline = true, AlertReports = true;
+        public int RefreshMinutes = 1, PollSeconds = 2;
+
+        public AlertRules Rules => new()
+        {
+            GpuTemp = GpuTemp, Cpu = CpuAlert, Ram = RamAlert, Disk = DiskAlert, Reliability = ReliabilityAlert,
+            Cooldown = CooldownHours, Enabled = AlertsEnabled, Offline = AlertOffline, Reports = AlertReports
+        };
     }
 
     public static Data Load()
@@ -56,7 +65,12 @@ public static class Store
                 SelectedHost = o["selectedHost"]?.GetValue<string>(),
                 Currency = o["currency"]?.GetValue<string>() ?? "INR",
                 AlertsEnabled = o["alertsEnabled"]?.GetValue<bool>() ?? true,
-                Theme = o["theme"]?.GetValue<string>() ?? "dark"
+                Theme = o["theme"]?.GetValue<string>() ?? "dark",
+                GpuTemp = D(o, "gpuTemp", 85), CpuAlert = D(o, "cpuAlert", 95), RamAlert = D(o, "ramAlert", 95),
+                DiskAlert = D(o, "diskAlert", 95), ReliabilityAlert = D(o, "reliabilityAlert", 98),
+                CooldownHours = D(o, "cooldownHours", 6),
+                AlertOffline = B(o, "alertOffline", true), AlertReports = B(o, "alertReports", true),
+                RefreshMinutes = (int)D(o, "refreshMinutes", 1), PollSeconds = (int)D(o, "pollSeconds", 2)
             };
             if (o["hosts"] is JsonArray arr)
                 foreach (var h in arr.OfType<JsonObject>())
@@ -75,6 +89,12 @@ public static class Store
         catch { return new Data(); }
     }
 
+    static double D(JsonObject o, string key, double fallback)
+        => o[key] is JsonValue v && v.TryGetValue<double>(out var x) ? x : fallback;
+
+    static bool B(JsonObject o, string key, bool fallback)
+        => o[key] is JsonValue v && v.TryGetValue<bool>(out var x) ? x : fallback;
+
     public static void Save(Data d)
     {
         try
@@ -89,6 +109,10 @@ public static class Store
                 ["currency"] = d.Currency,
                 ["alertsEnabled"] = d.AlertsEnabled,
                 ["theme"] = d.Theme,
+                ["gpuTemp"] = d.GpuTemp, ["cpuAlert"] = d.CpuAlert, ["ramAlert"] = d.RamAlert, ["diskAlert"] = d.DiskAlert,
+                ["reliabilityAlert"] = d.ReliabilityAlert, ["cooldownHours"] = d.CooldownHours,
+                ["alertOffline"] = d.AlertOffline, ["alertReports"] = d.AlertReports,
+                ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds,
                 ["hosts"] = new JsonArray(d.Hosts.Select(h => (JsonNode)new JsonObject
                 {
                     ["source"] = h.Source, ["ip"] = h.Ip, ["port"] = h.Port, ["name"] = h.Name,

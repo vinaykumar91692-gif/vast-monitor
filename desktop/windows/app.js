@@ -1,6 +1,7 @@
 'use strict';
 const $ = q => document.querySelector(q);
 const paths = {
+settings: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
  overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  machines:'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01',
  vitals:'M2 12h4l2.5-7 4 14L15 12h7',
@@ -40,7 +41,7 @@ const money = (v, precision = 2) => displayMoney(convert(v), precision);
 const hourly = v => v == null ? '—' : money(v, inr() ? 2 : 3);
 const total = a => a?.length ? a.reduce((s, v) => s + (v || 0), 0) : null;
 const labels = ['GPU rental', 'Storage', 'Bandwidth'];
-const titles = {overview: 'Host overview', machines: 'Machines', vitals: 'Vitals', earnings: 'Earnings', alerts: 'Alerts'};
+const titles = {overview: 'Host overview', machines: 'Machines', vitals: 'Vitals', earnings: 'Earnings', alerts: 'Alerts', settings: 'Settings'};
 const zeroPad = n => String(n).padStart(2, '0');
 const date = (day, full = false) => new Date(day * 86400000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: full ? 'numeric' : undefined, timeZone: 'UTC'});
 const utcDate = ts => new Date(ts * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
@@ -362,8 +363,9 @@ function render(animate = false) {
  $('#notice').innerHTML = [err, ...(data.errors || [])].filter(Boolean).map(e => '<div>' + esc(e) + '</div>').join('');
  $('#time').textContent = (data.demo ? 'Preview ' : 'Updated ') + new Date(data.timestamp * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
  document.body.classList.toggle('vitals', page === 'vitals');
- $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : alertsPage();
+ $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
  if (page === 'machines') bindMachineControls();
+ if (page === 'settings') bindSettings();
  $('#foot').textContent = rateLabel();
  $('#build').textContent = serverVersion ? 'v' + serverVersion : '';
  if (typeof drawVitals === 'function') drawVitals();
@@ -454,7 +456,49 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
-const notifyCooldown = 6 * 3600 * 1000;
+/* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1};
+let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
+function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
+function settingsPage() {
+ const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
+ const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
+ return `<section class="panel settings"><h2>Alerts</h2>
+  ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
+  <div class="divider"></div>
+  ${row('gpuTemp', 'GPU temperature', 'Alert when a GPU reaches this temperature.', 50, 110, '°C')}
+  ${row('reliability', 'Reliability', 'Alert when machine reliability drops below this value.', 80, 100, '%')}
+  ${row('cpu', 'CPU usage', 'Alert when host CPU usage reaches this level.', 50, 100, '%')}
+  ${row('ram', 'Memory usage', 'Alert when host memory usage reaches this level.', 50, 100, '%')}
+  ${row('disk', 'Root disk usage', 'Alert when host root disk usage reaches this level.', 50, 100, '%')}
+  <div class="divider"></div>
+  ${check('offline', 'Machine offline', 'Alert when a machine goes offline.')}
+  ${check('reports', 'Host reports', 'Alert when Vast.ai reports a problem on a machine.')}
+  ${row('cooldownHours', 'Repeat alerts after', 'Do not repeat the same alert more often than this.', 1, 24, 'h')}
+  <div class="divider"></div>
+  <h2>Refresh</h2>
+  ${row('refreshMinutes', 'Dashboard refresh', 'How often account, machines and earnings reload.', 1, 60, 'min')}
+  <p class="hint">Theme, currency and period are set from the header. Host connections are managed from Vitals.</p>
+ </section>`;
+}
+function bindSettings() {
+ const box = $('#page');
+ box.querySelectorAll('input[data-set]').forEach(input => {
+  input.addEventListener('change', () => {
+   const key = input.dataset.set, v = Number(input.value), lo = +input.min, hi = +input.max;
+   if (!Number.isFinite(v) || v < lo || v > hi) { input.value = settings[key]; return; }
+   settings[key] = v; saveSettings(); evaluateAlerts();
+  });
+ });
+ box.querySelectorAll('button[data-toggle]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   const key = btn.dataset.toggle;
+   settings[key] = !settings[key]; saveSettings();
+   btn.textContent = settings[key] ? 'On' : 'Off'; btn.setAttribute('aria-pressed', String(settings[key]));
+   evaluateAlerts(); notifyState();
+  });
+ });
+}
 function notifyState() {
  const b = $('#notify'); if (!b) return;
  if (!('Notification' in window)) { b.hidden = true; return; }
@@ -469,26 +513,27 @@ async function askNotify() {
  notifyState();
 }
 function evaluateAlerts() {
+ if (!settings.enabled) return;
  const alerts = [];
  for (const m of rows) {
   const name = m.name || ('Machine #' + m.id);
-  if (m.online === false) alerts.push(['machine.' + m.id + '.offline', name + ' is offline']);
-  if (m.temp != null && m.temp >= 85) alerts.push(['machine.' + m.id + '.temp', name + ': GPU at ' + Math.round(m.temp) + '°C']);
-  if (m.reliability != null && m.reliability < 98) alerts.push(['machine.' + m.id + '.rel', name + ': reliability ' + m.reliability.toFixed(1) + '%']);
-  if (m.reports > 0) alerts.push(['machine.' + m.id + '.reports', name + ': ' + m.reports + ' host report' + (m.reports === 1 ? '' : 's')]);
+  if (settings.offline && m.online === false) alerts.push(['machine.' + m.id + '.offline', name + ' is offline']);
+  if (settings.gpuTemp > 0 && m.temp != null && m.temp >= settings.gpuTemp) alerts.push(['machine.' + m.id + '.temp', name + ': GPU at ' + Math.round(m.temp) + '°C']);
+  if (settings.reliability < 100 && m.reliability != null && m.reliability < settings.reliability) alerts.push(['machine.' + m.id + '.rel', name + ': reliability ' + m.reliability.toFixed(1) + '%']);
+  if (settings.reports && m.reports > 0) alerts.push(['machine.' + m.id + '.reports', name + ': ' + m.reports + ' host report' + (m.reports === 1 ? '' : 's')]);
  }
  if (lastVitals) {
   const v = lastVitals, host = v.host || 'Host';
-  if (v.gpuTemp != null && v.gpuTemp >= 85) alerts.push(['host.gpu.temp', host + ': GPU at ' + Math.round(v.gpuTemp) + '°C']);
-  if (v.cpu != null && v.cpu >= 95) alerts.push(['host.cpu', host + ': CPU at ' + Math.round(v.cpu) + '%']);
-  if (v.ram != null && v.ram >= 95) alerts.push(['host.ram', host + ': RAM at ' + Math.round(v.ram) + '%']);
-  if (v.disk != null && v.disk >= 95) alerts.push(['host.disk', host + ': root disk at ' + Math.round(v.disk) + '%']);
+  if (settings.gpuTemp > 0 && v.gpuTemp != null && v.gpuTemp >= settings.gpuTemp) alerts.push(['host.gpu.temp', host + ': GPU at ' + Math.round(v.gpuTemp) + '°C']);
+  if (v.cpu != null && v.cpu >= settings.cpu) alerts.push(['host.cpu', host + ': CPU at ' + Math.round(v.cpu) + '%']);
+  if (v.ram != null && v.ram >= settings.ram) alerts.push(['host.ram', host + ': RAM at ' + Math.round(v.ram) + '%']);
+  if (v.disk != null && v.disk >= settings.disk) alerts.push(['host.disk', host + ': root disk at ' + Math.round(v.disk) + '%']);
  }
  const active = new Set(alerts.map(a => a[0]));
  if (!notifyPrimed) { alerts.forEach(a => { notified[a[0]] = Date.now(); }); notifyPrimed = true; return; }
  const now = Date.now();
  for (const [key, msg] of alerts) {
-  if (notified[key] && now - notified[key] < notifyCooldown) continue;
+  if (notified[key] && now - notified[key] < Math.max(0.01, settings.cooldownHours) * 3600000) continue;
   notified[key] = now;
   if ('Notification' in window && Notification.permission === 'granted') {
    try { new Notification('Vast Monitor', {body: msg, icon: '/icon.svg'}); } catch {}
@@ -525,4 +570,9 @@ $('#export').onclick = () => {
 
 request().then(updateRate);
 setInterval(updateRate, 21600000);
-setInterval(() => { if (data && !document.hidden && !document.querySelector('dialog[open]') && !$('#search:focus')) request(); }, 60000);
+let refreshTimer = null;
+function applyRefreshTimer() {
+ clearInterval(refreshTimer);
+ refreshTimer = setInterval(() => { if (data && !document.hidden && !document.querySelector('dialog[open]') && !$('#search:focus')) request(); }, Math.max(1, settings.refreshMinutes) * 60000);
+}
+applyRefreshTimer();

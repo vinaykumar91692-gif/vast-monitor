@@ -40,7 +40,8 @@ for arch in arm64 x86_64; do
         -module-name VastMonitorWidgets -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
         -module-cache-path "$work/modules" -whole-module-optimization -O \
         -Xlinker -application_extension -Xlinker -e -Xlinker _NSExtensionMain \
-        "$desktop"/widgets/*.swift -o "$work/$arch-widget"
+        "$desktop"/widgets/*.swift "$desktop/mac/Services.swift" "$desktop/mac/MachineData.swift" \
+        "$desktop/mac/Beszel.swift" "$desktop/mac/DirectAgent.swift" -o "$work/$arch-widget"
 done
 /usr/bin/lipo -create "$work/arm64" "$work/x86_64" -output "$executable"
 /usr/bin/lipo "$executable" -verify_arch arm64 x86_64

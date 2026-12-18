@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-18
+
+### Added
+- **Settings page in every app** (macOS, native Windows, Linux client): alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), machine-offline and host-report switches, alert repeat cooldown, notification toggle and refresh cadence. Values are saved locally (UserDefaults on macOS, `native.json` on Windows, `localStorage` in the Linux client) and apply immediately to the alert engine. macOS also exposes appearance (dark), currency and period; the native Windows app exposes the light / dark theme.
+- Native Windows app: automatic dashboard refresh timer (default 1 minute) alongside the vitals poll.
+
+### Changed
+- macOS and the native Windows app read their dashboard refresh and direct-agent vitals poll intervals from Settings (defaults unchanged: 1 minute / 2 seconds).
+- **Widgets self-update**: the widget extension now fetches fresh data from Vast.ai and from the selected host (direct agent or Beszel) on its own timeline schedule, so widgets update while the app is closed. The app leaves the credentials it needs in `account.json` next to the widget files (0600); the sandboxed widget has the network-client entitlement and reads that file through its existing Widgets-folder read exception.
+
+
 ## [0.2.5] - 2026-12-18
 
 ### Added

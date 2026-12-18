@@ -354,3 +354,15 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
  footer{display:block}footer>*{display:block;margin-bottom:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Settings */
+.settings h2{margin-bottom:4px}
+.settings h2:not(:first-child){margin-top:10px}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:9px 0}
+.setRow>span:first-child{display:flex;flex-direction:column;gap:2px;min-width:0}
+.setRow b{font-size:13.5px;font-weight:500}
+.setVal{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px}
+.setVal input{width:66px;height:30px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--control);text-align:right;font-size:12.5px}
+.setVal em{font-style:normal;min-width:20px}
+.setToggle{min-width:54px;justify-content:center;height:30px;padding:0 12px}
+.setToggle[aria-pressed=true]{background:var(--ink);color:var(--bg)}

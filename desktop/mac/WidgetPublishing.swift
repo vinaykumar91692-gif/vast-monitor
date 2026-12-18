@@ -99,6 +99,46 @@ import os
         }
     }
 
+    /// Credentials the widget extension uses to fetch fresh data on its own timeline schedule.
+    /// Written beside the widget files (0600); the sandboxed widget reads it through its
+    /// Widgets-folder read exception. Contains the Vast.ai key and the selected host secret.
+    struct SourceFile: Codable {
+        struct Host: Codable {
+            var source: String
+            var ip: String
+            var port: String
+            var name: String
+            var email: String
+            var secret: String
+            var fingerprint: String
+        }
+        var vastKey: String?
+        var currency: String?
+        var rate: Double?
+        var host: Host?
+    }
+
+    static func source(key: String?, hosts: SavedHosts, currency: String, rate: Double) {
+        guard let folder = MonitorWidget.overview.cacheURL?.deletingLastPathComponent() else { return }
+        let host = hosts.active.map {
+            SourceFile.Host(source: $0.source.rawValue, ip: $0.ip, port: $0.port, name: $0.name, email: $0.email,
+                            secret: $0.secret, fingerprint: $0.fingerprint)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(SourceFile(vastKey: key, currency: currency, rate: rate, host: host)) else { return }
+        let url = folder.appendingPathComponent("account.json")
+        if (try? Data(contentsOf: url)) == data { return }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            logger.error("Unable to write the widget source file")
+        }
+    }
+
     private static func reload(_ widget: MonitorWidget, force: Bool) {
         guard force || Date().timeIntervalSince(reloaded[widget] ?? .distantPast) >= 900 else { return }
         reloaded[widget] = Date()

@@ -29,6 +29,7 @@ public sealed class MainWindow : Window
     ScrollViewer? scrollHost;
     static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     DispatcherTimer? pollTimer;
+    DispatcherTimer? refreshTimer;
 
     TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
     readonly StackPanel pageHost = new() { Spacing = 15 };
@@ -50,7 +51,7 @@ public sealed class MainWindow : Window
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
         Ui.ApplyTheme(store.Theme == "light");
         BuildChrome();
-        Closed += (_, _) => { pollTimer?.Stop(); Tray.Shutdown(); };
+        Closed += (_, _) => { pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown(); };
         _ = InitAsync();
     }
 
@@ -85,7 +86,7 @@ public sealed class MainWindow : Window
 
         var nav = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Center };
         var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        foreach (var (key, label) in new[] { ("overview", "Overview"), ("machines", "Machines"), ("vitals", "Vitals"), ("earnings", "Earnings"), ("alerts", "Alerts") })
+        foreach (var (key, label) in new[] { ("overview", "Overview"), ("machines", "Machines"), ("vitals", "Vitals"), ("earnings", "Earnings"), ("alerts", "Alerts"), ("settings", "Settings") })
         {
             var k = key;
             var b = new Button
@@ -213,9 +214,10 @@ public sealed class MainWindow : Window
 
     void EvaluateAlerts()
     {
-        var fresh = notifier.Evaluate(AlertEngine.Evaluate(snap, reading));
+        var rules = store.Rules;
+        var fresh = notifier.Evaluate(AlertEngine.Evaluate(snap, reading, rules), rules.Cooldown);
         foreach (var item in fresh)
-            if (store.AlertsEnabled) Tray.Show(item.Title, item.Detail);
+            if (rules.Enabled) Tray.Show(item.Title, item.Detail);
     }
 
     // ------------------------------------------------------------------ startup
@@ -235,6 +237,9 @@ public sealed class MainWindow : Window
             hostInfo = store.Hosts.FirstOrDefault(h => HostKey(h) == store.SelectedHost);
             if (hostInfo != null) _ = ConnectHostAsync(hostInfo, null);
         }
+        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Clamp(store.RefreshMinutes, 1, 60)) };
+        refreshTimer.Tick += (_, _) => { if (api != null && !busy) _ = RefreshAsync(); };
+        refreshTimer.Start();
     }
 
     async Task LoadRateAsync()
@@ -292,8 +297,8 @@ public sealed class MainWindow : Window
                 b.Background = k == page ? Ui.InkBrush : Brushes.Transparent;
                 b.Foreground = k == page ? Ui.BgBrush : Ui.InkBrush;
             }
-            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", _ => "Host overview" };
-            var filters = page != "vitals";
+            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
+            var filters = page != "vitals" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
             accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
             var mode = snap == null ? "" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
@@ -316,6 +321,7 @@ public sealed class MainWindow : Window
                 case "earnings": BuildEarnings(); break;
                 case "alerts": BuildAlerts(); break;
                 case "vitals": BuildVitals(); break;
+                case "settings": BuildSettings(); break;
             }
         }
         finally { building = false; }
@@ -879,7 +885,7 @@ public sealed class MainWindow : Window
     void BuildAlerts()
     {
         if (snap == null && reading == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
-        var items = AlertEngine.Evaluate(snap, reading);
+        var items = AlertEngine.Evaluate(snap, reading, store.Rules);
         var sp = new StackPanel { Spacing = 10 };
         sp.Children.Add(Ui.T("Active anomalies", 15, FontWeight.SemiBold));
         if (items.Count == 0) sp.Children.Add(Ui.T("No alerts in the available readings.", 12.5, fg: Ui.MutedBrush));
@@ -894,6 +900,138 @@ public sealed class MainWindow : Window
         sp.Children.Add(Ui.Divider());
         sp.Children.Add(Ui.T(store.AlertsEnabled ? "Desktop alerts are on — new anomalies also raise a notification." : "Desktop alerts are off. Turn them on with the Alerts button in the header.", 12, fg: Ui.MutedBrush, wrap: true));
         pageHost.Children.Add(Ui.Box(sp));
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    void BuildSettings()
+    {
+        var sp = new StackPanel { Spacing = 15 };
+
+        var alerts = new StackPanel { Spacing = 11 };
+        alerts.Children.Add(Ui.T("Alerts", 16.5, FontWeight.Bold));
+        alerts.Children.Add(ToggleRow("Desktop notifications", "Raise a notification when a machine or host crosses a threshold.", store.AlertsEnabled, v =>
+        {
+            store.AlertsEnabled = v;
+            SaveSettings();
+            notifyBtn.Content = v ? "Alerts on" : "Alerts off";
+        }));
+        alerts.Children.Add(Ui.Divider());
+        alerts.Children.Add(NumberRow("GPU temperature", "Alert when a GPU reaches this temperature.", store.GpuTemp, "°C", v => { store.GpuTemp = v; SaveSettings(); }, 50, 110));
+        alerts.Children.Add(NumberRow("Reliability", "Alert when machine reliability drops below this value.", store.ReliabilityAlert, "%", v => { store.ReliabilityAlert = v; SaveSettings(); }, 80, 100));
+        alerts.Children.Add(NumberRow("CPU usage", "Alert when host CPU usage reaches this level.", store.CpuAlert, "%", v => { store.CpuAlert = v; SaveSettings(); }, 50, 100));
+        alerts.Children.Add(NumberRow("Memory usage", "Alert when host memory usage reaches this level.", store.RamAlert, "%", v => { store.RamAlert = v; SaveSettings(); }, 50, 100));
+        alerts.Children.Add(NumberRow("Root disk usage", "Alert when host root disk usage reaches this level.", store.DiskAlert, "%", v => { store.DiskAlert = v; SaveSettings(); }, 50, 100));
+        alerts.Children.Add(Ui.Divider());
+        alerts.Children.Add(ToggleRow("Machine offline", "Alert when a machine goes offline.", store.AlertOffline, v => { store.AlertOffline = v; SaveSettings(); }));
+        alerts.Children.Add(ToggleRow("Host reports", "Alert when Vast.ai reports a problem on a machine.", store.AlertReports, v => { store.AlertReports = v; SaveSettings(); }));
+        alerts.Children.Add(NumberRow("Repeat alerts after", "Do not repeat the same alert more often than this.", store.CooldownHours, "h", v => { store.CooldownHours = v; SaveSettings(); }, 1, 24));
+        var resetRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        resetRow.Children.Add(Ui.Btn("Reset alert defaults", () =>
+        {
+            store.AlertsEnabled = true;
+            store.GpuTemp = 85; store.ReliabilityAlert = 98; store.CpuAlert = 95; store.RamAlert = 95; store.DiskAlert = 95;
+            store.AlertOffline = true; store.AlertReports = true; store.CooldownHours = 6;
+            SaveSettings();
+            notifyBtn.Content = "Alerts on";
+            Render();
+        }, false, 12));
+        alerts.Children.Add(resetRow);
+        sp.Children.Add(Ui.Box(alerts));
+
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        var refresh = new StackPanel { Spacing = 11 };
+        refresh.Children.Add(Ui.T("Refresh", 16.5, FontWeight.Bold));
+        refresh.Children.Add(NumberRow("Dashboard refresh", "How often account, machines and earnings reload.", store.RefreshMinutes, "min", v =>
+        {
+            store.RefreshMinutes = (int)Math.Round(v);
+            SaveSettings();
+            if (refreshTimer != null) refreshTimer.Interval = TimeSpan.FromMinutes(Math.Clamp(store.RefreshMinutes, 1, 60));
+        }, 1, 60));
+        refresh.Children.Add(NumberRow("Vitals poll", "Seconds between host readings.", store.PollSeconds, "s", v =>
+        {
+            store.PollSeconds = (int)Math.Round(v);
+            SaveSettings();
+            if (pollTimer != null) pollTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(store.PollSeconds, 1, 30));
+        }, 1, 30));
+        var refreshBox = Ui.Box(refresh);
+        refreshBox.Margin = new Thickness(0, 0, 15, 0);
+        row.Children.Add(refreshBox);
+
+        var display = new StackPanel { Spacing = 11 };
+        display.Children.Add(Ui.T("Appearance & format", 16.5, FontWeight.Bold));
+        display.Children.Add(ToggleRow("Light theme", "Switch between the dark and light house style.", Ui.Light, v =>
+        {
+            store.Theme = v ? "light" : "dark";
+            Store.Save(store);
+            Ui.ApplyTheme(v);
+            BuildChrome();
+            Render();
+        }));
+        display.Children.Add(Ui.T("Currency and period are chosen in the header. Host connections are managed from Vitals.", 12, fg: Ui.MutedBrush, wrap: true));
+        var displayBox = Ui.Box(display);
+        Grid.SetColumn(displayBox, 1);
+        row.Children.Add(displayBox);
+        sp.Children.Add(row);
+
+        pageHost.Children.Add(sp);
+    }
+
+    void SaveSettings() => Store.Save(store);
+
+    Control ToggleRow(string title, string detail, bool value, Action<bool> set)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var left = new StackPanel { Spacing = 1 };
+        left.Children.Add(Ui.T(title, 13.5, FontWeight.Medium));
+        left.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush, wrap: true));
+        g.Children.Add(left);
+        var current = value;
+        var btn = Ui.Btn(current ? "On" : "Off", () => { }, false, 12);
+        btn.MinWidth = 54;
+        btn.Click += (_, _) =>
+        {
+            current = !current;
+            btn.Content = current ? "On" : "Off";
+            set(current);
+        };
+        Grid.SetColumn(btn, 1);
+        g.Children.Add(btn);
+        return g;
+    }
+
+    Control NumberRow(string title, string detail, double value, string unit, Action<double> set, double min, double max)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var left = new StackPanel { Spacing = 1 };
+        left.Children.Add(Ui.T(title, 13.5, FontWeight.Medium));
+        left.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush, wrap: true));
+        g.Children.Add(left);
+        var current = value;
+        var box = new TextBox
+        {
+            Text = value.ToString("0.#", CultureInfo.InvariantCulture), Width = 66, FontSize = 12.5,
+            TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            MinHeight = 30, Padding = new Thickness(8, 4), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(box, 1);
+        g.Children.Add(box);
+        var u = Ui.T(unit, 12.5, fg: Ui.MutedBrush);
+        u.Margin = new Thickness(6, 0, 0, 0);
+        u.MinWidth = 20;
+        Grid.SetColumn(u, 2);
+        g.Children.Add(u);
+        box.LostFocus += (_, _) =>
+        {
+            if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v >= min && v <= max)
+            {
+                current = v;
+                box.Text = v.ToString("0.#", CultureInfo.InvariantCulture);
+                set(v);
+            }
+            else box.Text = current.ToString("0.#", CultureInfo.InvariantCulture);
+        };
+        return g;
     }
 
     // ------------------------------------------------------------------ dialogs
@@ -997,7 +1135,7 @@ public sealed class MainWindow : Window
         vitalsHistory.Clear();
         try { foreach (var point in (await client.HistoryAsync()).OrderBy(h => h.Time)) RecordReading(point); } catch { /* history is optional */ }
         await PollAsync();
-        pollTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        pollTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(store.PollSeconds, 1, 30)) };
         pollTimer.Tick -= OnPollTick;
         pollTimer.Tick += OnPollTick;
         pollTimer.Start();

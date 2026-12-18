@@ -6,30 +6,37 @@ public sealed class AlertItem
 }
 
 /// <summary>Anomaly rules shared by the Alerts page and desktop notifications (same thresholds as the macOS app).</summary>
+public sealed class AlertRules
+{
+    public double GpuTemp = 85, Cpu = 95, Ram = 95, Disk = 95, Reliability = 98, Cooldown = 6;
+    public bool Enabled = true, Offline = true, Reports = true;
+}
+
 public static class AlertEngine
 {
-    public static List<AlertItem> Evaluate(Snapshot? snap, Reading? reading)
+    public static List<AlertItem> Evaluate(Snapshot? snap, Reading? reading, AlertRules? custom = null)
     {
+        var rules = custom ?? new AlertRules();
         var items = new List<AlertItem>();
         if (snap != null)
             foreach (var m in snap.Machines)
             {
-                if (m.Online == false)
+                if (rules.Offline && m.Online == false)
                     items.Add(new AlertItem { Key = $"m:{m.Id}:offline", Title = $"{m.Name} is offline", Detail = "Check power, network connectivity and the Vast.ai host service." });
-                if (m.Temp >= 85)
-                    items.Add(new AlertItem { Key = $"m:{m.Id}:temp", Title = $"{m.Name} GPU temperature is {m.Temp:0.0}°C", Detail = "At or above 85°C. Check cooling and airflow." });
-                if (m.Reports > 0)
+                if (rules.GpuTemp > 0 && m.Temp >= rules.GpuTemp)
+                    items.Add(new AlertItem { Key = $"m:{m.Id}:temp", Title = $"{m.Name} GPU temperature is {m.Temp:0.0}°C", Detail = $"At or above {rules.GpuTemp:0}°C. Check cooling and airflow." });
+                if (rules.Reports && m.Reports > 0)
                     items.Add(new AlertItem { Key = $"m:{m.Id}:reports", Title = $"{m.Name} has {m.Reports} host report{(m.Reports == 1 ? "" : "s")}", Detail = "Review the machine reports in the Vast.ai host console." });
-                if (m.Reliability != null && m.Reliability < 98)
-                    items.Add(new AlertItem { Key = $"m:{m.Id}:reliability", Title = $"{m.Name} reliability is {m.Reliability:0.00}%", Detail = "Below 98%. Review recent downtime." });
+                if (rules.Reliability < 100 && m.Reliability != null && m.Reliability < rules.Reliability)
+                    items.Add(new AlertItem { Key = $"m:{m.Id}:reliability", Title = $"{m.Name} reliability is {m.Reliability:0.00}%", Detail = $"Below {rules.Reliability:0.#}%. Review recent downtime." });
             }
         if (reading != null)
         {
             var host = string.IsNullOrEmpty(reading.Name) ? "Host" : reading.Name;
-            if (reading.Cpu >= 95) items.Add(new AlertItem { Key = "host:cpu", Title = $"{host} CPU is at {reading.Cpu:0}%", Detail = "CPU usage is at or above 95%." });
-            if (reading.RamPct >= 95) items.Add(new AlertItem { Key = "host:ram", Title = $"{host} memory is at {reading.RamPct:0}%", Detail = "Memory usage is at or above 95%." });
-            if (reading.DiskPct >= 95) items.Add(new AlertItem { Key = "host:disk", Title = $"{host} root disk is at {reading.DiskPct:0}%", Detail = "Root disk usage is at or above 95%." });
-            if (reading.GpuTemp >= 85) items.Add(new AlertItem { Key = "host:gpu", Title = $"{host} GPU is at {reading.GpuTemp:0.0}°C", Detail = "A GPU is at or above 85°C. Check cooling and airflow." });
+            if (reading.Cpu >= rules.Cpu) items.Add(new AlertItem { Key = "host:cpu", Title = $"{host} CPU is at {reading.Cpu:0}%", Detail = $"CPU usage is at or above {rules.Cpu:0}%." });
+            if (reading.RamPct >= rules.Ram) items.Add(new AlertItem { Key = "host:ram", Title = $"{host} memory is at {reading.RamPct:0}%", Detail = $"Memory usage is at or above {rules.Ram:0}%." });
+            if (reading.DiskPct >= rules.Disk) items.Add(new AlertItem { Key = "host:disk", Title = $"{host} root disk is at {reading.DiskPct:0}%", Detail = $"Root disk usage is at or above {rules.Disk:0}%." });
+            if (rules.GpuTemp > 0 && reading.GpuTemp >= rules.GpuTemp) items.Add(new AlertItem { Key = "host:gpu", Title = $"{host} GPU is at {reading.GpuTemp:0.0}°C", Detail = $"A GPU is at or above {rules.GpuTemp:0}°C. Check cooling and airflow." });
         }
         return items;
     }
@@ -42,7 +49,7 @@ public sealed class AlertNotifier
     readonly Dictionary<string, DateTime> fired = new();
     public bool Primed { get; private set; }
 
-    public List<AlertItem> Evaluate(IEnumerable<AlertItem> items)
+    public List<AlertItem> Evaluate(IEnumerable<AlertItem> items, double cooldownHours = 6)
     {
         var now = DateTime.UtcNow;
         var current = items.ToList();
@@ -58,7 +65,7 @@ public sealed class AlertNotifier
         foreach (var item in current)
         {
             if (!active.Add(item.Key)) continue;
-            if (fired.TryGetValue(item.Key, out var when) && (now - when).TotalHours < 6) continue;
+            if (fired.TryGetValue(item.Key, out var when) && (now - when).TotalHours < Math.Max(0.01, cooldownHours)) continue;
             fired[item.Key] = now;
             fresh.Add(item);
         }

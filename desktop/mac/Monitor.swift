@@ -139,7 +139,7 @@ enum Login: String, Identifiable {
         }
         .task {
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                do { try await Task.sleep(for: .seconds(AlertRules.refreshInterval)) } catch { return }
                 await store.pruneVitalsHistory()
                 if phase == .active && login == nil && manage == nil {
                     if store.vitalsSource != nil { await store.updateHistory() }
@@ -267,7 +267,9 @@ enum Login: String, Identifiable {
             VStack(alignment:.leading,spacing:5) {
                 Text(store.page == .overview ? "Host overview" : store.page.rawValue)
                     .font(.system(size:31,weight:.semibold)).tracking(-0.8)
-                if store.page != .vitals {
+                if store.page == .settings {
+                    Text("Changes are saved automatically").foregroundStyle(.secondary)
+                } else if store.page != .vitals {
                     if store.connected {
                         Text(updateLabel)
                             .foregroundStyle(.secondary)
@@ -346,6 +348,7 @@ enum Login: String, Identifiable {
                 payoutHistory
             case .machines: machines
             case .alerts: alerts
+            case .settings: SettingsPage(store: store, dark: $dark)
             }
         }
     }

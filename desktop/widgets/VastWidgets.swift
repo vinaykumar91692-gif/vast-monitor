@@ -26,16 +26,27 @@ struct MonitorTimeline: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<MonitorEntry>) -> Void) {
-        let now = Date()
-        let data = WidgetData.read(widget)
-        let vitals = overviewVitals
-        var transitions = Set([now])
-        for item in [data, vitals].compactMap({ $0 }) {
-            let staleAt = item.updated.addingTimeInterval(1800)
-            if staleAt > now { transitions.insert(staleAt) }
+        Task {
+            let now = Date()
+            // Fetch straight from Vast.ai / the host so the widget refreshes while the app is closed.
+            let fresh = await WidgetRefresh.fetch(widget)
+            let data: WidgetData?
+            let vitals: WidgetData?
+            if widget == .vitals {
+                data = fresh.vitals ?? WidgetData.read(.vitals)
+                vitals = nil
+            } else {
+                data = fresh.account ?? WidgetData.read(widget)
+                vitals = widget == .overview ? (fresh.vitals ?? WidgetData.read(.vitals)) : nil
+            }
+            var transitions = Set([now])
+            for item in [data, vitals].compactMap({ $0 }) {
+                let staleAt = item.updated.addingTimeInterval(1800)
+                if staleAt > now { transitions.insert(staleAt) }
+            }
+            let entries = transitions.sorted().map { MonitorEntry(date: $0, data: data, vitals: vitals) }
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
         }
-        let entries = transitions.sorted().map { MonitorEntry(date: $0, data: data, vitals: vitals) }
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
     }
 
     private var overviewVitals: WidgetData? { widget == .overview ? WidgetData.read(.vitals) : nil }

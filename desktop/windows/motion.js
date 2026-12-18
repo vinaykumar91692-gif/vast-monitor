@@ -36,7 +36,7 @@ function navigation(slide){
   link.classList.toggle('active',current);
   if(current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
  }
- const alerts=$('nav a:last-child');
+ const alerts=$('nav a[href="#alerts"]');
  alerts.querySelector('b')?.remove();
  if(issues.length)alerts.insertAdjacentHTML('beforeend','<b class="alarm">'+issues.length+'</b>');
  positionTab(slide);

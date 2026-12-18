@@ -203,7 +203,9 @@ final class DirectAgent: @unchecked Sendable {
         while !Task.isCancelled {
             let (_, reading) = try await latest()
             await receive(reading)
-            try await Task.sleep(for: .seconds(2))
+            // Direct read of the Settings key so this file also compiles into the widget extension.
+            let poll = max(1.0, min(30.0, (UserDefaults.standard.object(forKey: "vitals.pollSeconds") as? Double) ?? 2))
+            try await Task.sleep(for: .seconds(poll))
         }
     }
 }

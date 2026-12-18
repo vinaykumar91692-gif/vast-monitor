@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", machines = "Machines", vitals = "Vitals", earnings = "Earnings", alerts = "Alerts"
+    case overview = "Overview", machines = "Machines", vitals = "Vitals", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -12,6 +12,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .vitals: return "waveform.path.ecg"
         case .earnings: return "chart.bar"
         case .alerts: return "bell"
+        case .settings: return "gearshape"
         }
     }
 }
@@ -44,6 +45,7 @@ enum Page: String, CaseIterable, Identifiable {
         didSet {
             UserDefaults.standard.set(moneyUnit,forKey:"currency")
             if connected { WidgetPublishing.account(snapshot, currency: moneyUnit, rate: rate, force: true) }
+            publishWidgetSource()
         }
     }
     @Published var rate = 92.09
@@ -98,6 +100,9 @@ enum Page: String, CaseIterable, Identifiable {
         formatter.maximumFractionDigits = digits
         return formatter.string(from:NSNumber(value: unit == "INR" ? amount * rate : amount)) ?? "—"
     }
+    private func publishWidgetSource() {
+        WidgetPublishing.source(key: api?.key, hosts: hostProfiles, currency: moneyUnit, rate: rate)
+    }
     func updateRate() async {
         if let r = try? await Transport.shared.send("https://api.frankfurter.dev/v2/rate/usd/inr"),
            text(r["base"]) == "USD", text(r["quote"]) == "INR",
@@ -107,6 +112,7 @@ enum Page: String, CaseIterable, Identifiable {
             if connected, moneyUnit == "INR" {
                 WidgetPublishing.account(snapshot, currency: moneyUnit, rate: rate, force: true)
             }
+            publishWidgetSource()
         }
     }
     func restoreConnections() async {
@@ -157,6 +163,7 @@ enum Page: String, CaseIterable, Identifiable {
             try Task.checkCancellation()
             vitalsNeedsApproval = false
             hostProfiles = stored ?? SavedHosts()
+            publishWidgetSource()
             restoreWarning = ""
             guard let profile = hostProfiles.active else { WidgetPublishing.clear(.vitals); return }
             let session = generation
@@ -194,6 +201,7 @@ enum Page: String, CaseIterable, Identifiable {
         vastNeedsApproval = false
         savedVast = true
         api = client
+        publishWidgetSource()
         if !snapshot.account.isEmpty && snapshot.account != result.account {
             WidgetPublishing.clear(.fleet)
             WidgetPublishing.clear(.earnings)
@@ -218,6 +226,7 @@ enum Page: String, CaseIterable, Identifiable {
         vastNeedsApproval = false
         savedVast = false
         api = nil
+        publishWidgetSource()
         snapshot = Snapshot(span:span)
         WidgetPublishing.clear(.fleet)
         WidgetPublishing.clear(.earnings)
@@ -226,6 +235,7 @@ enum Page: String, CaseIterable, Identifiable {
         warning = ""
     }
     func refreshCurrentPage() async {
+        if page == .settings { return }
         if page == .vitals {
             if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
         } else if connected {
@@ -321,6 +331,7 @@ enum Page: String, CaseIterable, Identifiable {
     private func saveHosts(_ profiles: SavedHosts) async throws {
         try await SavedConnections.write(profiles, to: "vitals")
         hostProfiles = profiles
+        publishWidgetSource()
     }
 
     private func saveHost(_ profile: SavedHost) async throws {
@@ -548,6 +559,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func export() {
+        guard page != .settings, page != .vitals else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = "Vast-\(page.rawValue)-\(moneyUnit).csv"
