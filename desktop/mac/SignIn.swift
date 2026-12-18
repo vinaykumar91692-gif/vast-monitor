@@ -26,8 +26,10 @@ import SwiftUI
                         Text(store.connected ? "Account #"+store.snapshot.account : "Saved Vast.ai account")
                         Spacer()
                         Button(store.connected ? "Disconnect" : "Forget connection", role: .destructive) {
-                            do { try store.signOut(); dismiss() }
-                            catch { self.error = error.localizedDescription }
+                            Task {
+                                do { try await store.signOut(); dismiss() }
+                                catch { self.error = error.localizedDescription }
+                            }
                         }.disabled(store.busy || store.restoringVast)
                     }
                 }

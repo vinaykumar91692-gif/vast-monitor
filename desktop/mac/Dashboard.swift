@@ -22,6 +22,12 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var busy = false
     @Published var connecting = false
     @Published private(set) var restoringVast = false
+    @Published private var checkedVast = false
+    @Published private var checkedVitals = false
+    @Published private(set) var vastNeedsApproval = false
+    @Published private(set) var vitalsNeedsApproval = false
+    var loadingAccount: Bool { !checkedVast || restoringVast }
+    var loadingHost: Bool { !checkedVitals || (connecting && vitalsSource == nil) }
     @Published private(set) var savedVast = false
     @Published private var hostProfiles = SavedHosts()
     var savedVitals: Bool { hostProfiles.active != nil || !restoreWarning.isEmpty }
@@ -35,7 +41,10 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var receipt = ""
     @Published var span = 30
     @Published var moneyUnit = UserDefaults.standard.string(forKey:"currency") ?? "INR" {
-        didSet { UserDefaults.standard.set(moneyUnit,forKey:"currency") }
+        didSet {
+            UserDefaults.standard.set(moneyUnit,forKey:"currency")
+            if connected { WidgetPublishing.account(snapshot, currency: moneyUnit, rate: rate, force: true) }
+        }
     }
     @Published var rate = 92.09
     @Published var rateDate = "17 Dec 2026 · saved"
@@ -43,13 +52,22 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var ticks = [Reading]()
     @Published var history = [Reading]()
     @Published var containerHistory = [ContainerReading]()
+    @Published private(set) var archivedReadings = [Reading]()
+    @Published private(set) var archivedContainers = [ContainerReading]()
+    @Published private(set) var archiveWarning = ""
     @Published var streamPaused = false
     @Published var query = ""
     @Published var statusFilter = "All"
+    @Published var listingFilter = MachineListingFilter.all
+    @Published var gpuFilter = ""
+    @Published var verificationFilter = ""
+    @Published var machineSort = MachineSort.name
     private(set) var api: Vast?
     private var feed: Task<Void,Never>?
     private var generation = UUID()
     private var historyRequest: UUID?
+    private let archive = VitalsArchive()
+    private var lastArchivedLiveMinute: Int?
     var connected: Bool { api != nil }
     var reading: Reading? {
         guard let live = ticks.last else { return history.last }
@@ -57,21 +75,28 @@ enum Page: String, CaseIterable, Identifiable {
         return live
     }
     var machines: [Machine] {
-        snapshot.machines.filter { machine in
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return snapshot.machines.filter { machine in
+            listingFilter.includes(machine.listing.listed) &&
             (statusFilter == "All" || machine.status == statusFilter) &&
-            (query.isEmpty || [machine.name, machine.gpu, machine.location, machine.id].joined(separator:" ").localizedCaseInsensitiveContains(query))
-        }
+            (gpuFilter.isEmpty || machine.gpu == gpuFilter) &&
+            (verificationFilter.isEmpty || machine.verification == verificationFilter) &&
+            (search.isEmpty || [machine.name, machine.displayGPU, machine.location, machine.id, machine.hardware.ip]
+                .joined(separator: " ").localizedCaseInsensitiveContains(search))
+        }.sorted { machineSort.precedes($0, $1, income: snapshot.hosts) }
     }
+    var priceDigits: Int { moneyUnit == "INR" ? 2 : 3 }
     func convert(_ value: Double) -> Double { moneyUnit == "INR" ? value*rate : value }
-    func money(_ value: Double?, digits: Int = 2) -> String {
+    func money(_ value: Double?, digits: Int = 2, currency: String? = nil) -> String {
         guard let amount = value else { return "—" }
+        let unit = currency ?? moneyUnit
         let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: moneyUnit == "INR" ? "en_IN" : "en_US")
+        formatter.locale = Locale(identifier: unit == "INR" ? "en_IN" : "en_US")
         formatter.numberStyle = .currency
-        formatter.currencyCode = moneyUnit
+        formatter.currencyCode = unit
         formatter.minimumFractionDigits = digits
         formatter.maximumFractionDigits = digits
-        return formatter.string(from:NSNumber(value:convert(amount))) ?? "—"
+        return formatter.string(from:NSNumber(value: unit == "INR" ? amount * rate : amount)) ?? "—"
     }
     func updateRate() async {
         if let r = try? await Transport.shared.send("https://api.frankfurter.dev/v2/rate/usd/inr"),
@@ -79,36 +104,64 @@ enum Page: String, CaseIterable, Identifiable {
            let value = number(r["rate"]), value > 0, !text(r["date"]).isEmpty {
             rate = value
             rateDate = text(r["date"])
+            if connected, moneyUnit == "INR" {
+                WidgetPublishing.account(snapshot, currency: moneyUnit, rate: rate, force: true)
+            }
         }
     }
     func restoreConnections() async {
         async let account: Void = restoreVast()
         async let host: Void = restoreVitals()
-        _ = await (account, host)
+        async let cleanup: Void = pruneVitalsHistory()
+        _ = await (account, host, cleanup)
     }
 
-    func restoreVast() async {
-        guard !busy, !connected, !restoringVast else { return }
+    func restoreVast(interactive: Bool = false) async {
+        guard !busy, !connected, !restoringVast, (interactive || !vastNeedsApproval) else { return }
         restoringVast = true
-        defer { restoringVast = false }
+        defer {
+            checkedVast = true
+            restoringVast = false
+        }
         do {
-            guard let key = try SavedConnections.read("vast", as: String.self) else { return }
+            let key = try await SavedConnections.read("vast", as: String.self, interactive: interactive)
+            try Task.checkCancellation()
+            vastNeedsApproval = false
+            guard let key else {
+                savedVast = false
+                WidgetPublishing.clear(.fleet)
+                WidgetPublishing.clear(.earnings)
+                WidgetPublishing.clear(.overview)
+                return
+            }
             savedVast = true
             try await signIn(key, remember: false)
+        } catch is CancellationError {
+            return
         } catch {
             savedVast = true
-            warning = "Couldn’t reconnect to Vast.ai. " + error.localizedDescription
+            vastNeedsApproval = error is KeychainAccess
+            warning = error.localizedDescription
         }
     }
 
-    func restoreVitals() async {
-        guard !connecting, vitalsSource == nil else { return }
+    func restoreVitals(interactive: Bool = false) async {
+        guard !connecting, vitalsSource == nil, (interactive || !vitalsNeedsApproval) else { return }
         connecting = true
-        defer { connecting = false }
+        defer {
+            checkedVitals = true
+            connecting = false
+        }
         do {
-            hostProfiles = try SavedConnections.read("vitals", as: SavedHosts.self) ?? SavedHosts()
-            guard let profile = hostProfiles.active else { return }
+            let stored = try await SavedConnections.read("vitals", as: SavedHosts.self, interactive: interactive)
+            try Task.checkCancellation()
+            vitalsNeedsApproval = false
+            hostProfiles = stored ?? SavedHosts()
             restoreWarning = ""
+            guard let profile = hostProfiles.active else { WidgetPublishing.clear(.vitals); return }
+            let session = generation
+            await loadArchive(host: profile.id, session: session)
+            try Task.checkCancellation()
             switch profile.source {
             case .agent:
                 let endpoint = try AgentEndpoint(ip: profile.ip, port: profile.port)
@@ -120,8 +173,11 @@ enum Page: String, CaseIterable, Identifiable {
                                                 token: profile.email.isEmpty ? profile.secret : "")
                 try await connectHub(hub, profile: nil)
             }
+        } catch is CancellationError {
+            return
         } catch {
-            restoreWarning = "Couldn’t reconnect to the saved host. " + error.localizedDescription
+            vitalsNeedsApproval = error is KeychainAccess
+            restoreWarning = error.localizedDescription
         }
     }
 
@@ -134,21 +190,38 @@ enum Page: String, CaseIterable, Identifiable {
         let client = Vast(key:clean)
         let result = try await client.snapshot(span:span)
         try Task.checkCancellation()
-        if remember { try SavedConnections.write(clean, to: "vast") }
+        if remember { try await SavedConnections.write(clean, to: "vast") }
+        vastNeedsApproval = false
         savedVast = true
         api = client
+        if !snapshot.account.isEmpty && snapshot.account != result.account {
+            WidgetPublishing.clear(.fleet)
+            WidgetPublishing.clear(.earnings)
+            WidgetPublishing.clear(.overview)
+        }
         snapshot = result
+        AnomalyNotifier.shared.evaluate(machines: result.machines, reading: reading, host: vitalsSource?.name)
+        WidgetPublishing.account(result, currency: moneyUnit, rate: rate, force: true)
         warning = ""
         receipt = ""
         query = ""
         statusFilter = "All"
+        listingFilter = .all
+        gpuFilter = ""
+        verificationFilter = ""
     }
-    func signOut() throws {
+    func signOut() async throws {
         guard !busy else { return }
-        try SavedConnections.remove("vast")
+        busy = true
+        defer { busy = false }
+        try await SavedConnections.remove("vast")
+        vastNeedsApproval = false
         savedVast = false
         api = nil
         snapshot = Snapshot(span:span)
+        WidgetPublishing.clear(.fleet)
+        WidgetPublishing.clear(.earnings)
+        WidgetPublishing.clear(.overview)
         receipt = ""
         warning = ""
     }
@@ -156,66 +229,149 @@ enum Page: String, CaseIterable, Identifiable {
         if page == .vitals {
             if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
         } else if connected {
-            await refresh()
+            if page == .machines { await refreshMachines() }
+            else { await refresh(forcePayout: true) }
         } else {
             await restoreVast()
         }
     }
 
-    func refresh() async {
+    func refreshMachines() async {
+        guard !busy, let client = api else { return }
+        let account = snapshot.account
+        busy = true
+        defer { busy = false }
+        do {
+            let fleet = try await client.machines(account)
+            try Task.checkCancellation()
+            var updated = snapshot
+            updated.machines = fleet
+            updated.machinesDate = Date()
+            updated.errors.removeAll { $0.hasPrefix("Machines · ") }
+            snapshot = updated
+            AnomalyNotifier.shared.evaluate(machines: updated.machines, reading: reading, host: vitalsSource?.name)
+            WidgetPublishing.account(updated, currency: moneyUnit, rate: rate)
+            warning = ""
+        } catch is CancellationError {
+            return
+        } catch {
+            warning = "Couldn’t refresh machines. " + error.localizedDescription
+        }
+    }
+
+    func refresh(forcePayout: Bool = false) async {
         guard !busy, let client = api else { return }
         busy = true
         defer { busy = false }
         do {
-            snapshot = try await client.snapshot(span:span)
+            snapshot = try await client.snapshot(span: span, cachedPayout: forcePayout ? nil : snapshot)
+            AnomalyNotifier.shared.evaluate(machines: snapshot.machines, reading: reading, host: vitalsSource?.name)
+            WidgetPublishing.account(snapshot, currency: moneyUnit, rate: rate)
             warning = ""
         } catch {
             warning = "Showing the previous snapshot. "+error.localizedDescription
             span = snapshot.span
         }
     }
-    func disconnectVitals() {
+    func disconnectVitals() async {
         guard !connecting else { return }
+        connecting = true
         do {
             var profiles = hostProfiles
-            profiles.hosts.removeAll { $0.id == profiles.selected }
+            let removed = profiles.selected
+            profiles.hosts.removeAll { $0.id == removed }
             profiles.selected = profiles.hosts.first?.id
             if profiles.hosts.isEmpty {
-                try SavedConnections.remove("vitals")
+                try await SavedConnections.remove("vitals")
                 hostProfiles = profiles
             } else {
-                try saveHosts(profiles)
+                try await saveHosts(profiles)
             }
+            vitalsNeedsApproval = false
             restoreWarning = ""
             stopVitals()
-            if profiles.selected != nil { Task { await restoreVitals() } }
+            if let removed {
+                do { try await archive.remove(host: removed) }
+                catch { archiveWarning = "Couldn’t remove this host’s cached readings." }
+            }
+            connecting = false
+            if profiles.selected != nil { await restoreVitals() }
         } catch {
             restoreWarning = error.localizedDescription
+            connecting = false
         }
     }
 
     func selectHost(_ id: String) async {
         guard !connecting, hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
+        connecting = true
         var profiles = hostProfiles
         profiles.selected = id
         do {
-            try saveHosts(profiles)
+            try await saveHosts(profiles)
             stopVitals()
+            connecting = false
             await restoreVitals()
         } catch {
             restoreWarning = error.localizedDescription
+            connecting = false
         }
     }
 
-    private func saveHosts(_ profiles: SavedHosts) throws {
-        try SavedConnections.write(profiles, to: "vitals")
+    private func saveHosts(_ profiles: SavedHosts) async throws {
+        try await SavedConnections.write(profiles, to: "vitals")
         hostProfiles = profiles
     }
 
-    private func saveHost(_ profile: SavedHost) throws {
+    private func saveHost(_ profile: SavedHost) async throws {
         var updated = hostProfiles
         updated.save(profile)
-        try saveHosts(updated)
+        try await saveHosts(updated)
+    }
+
+    func pruneVitalsHistory() async {
+        do { try await archive.prune() }
+        catch { archiveWarning = "Couldn’t clean up expired Vitals history." }
+    }
+
+    private func loadArchive(host: String, session: UUID) async {
+        do {
+            let entries = try await archive.load(host: host)
+            applyArchive(entries, host: host, session: session)
+        } catch {
+            if generation == session { archiveWarning = "Couldn’t load cached Vitals history." }
+        }
+    }
+
+    private func saveHistory(_ readings: [Reading], containers: [ContainerReading], session: UUID) async {
+        guard generation == session, let host = selectedHost else { return }
+        let system = readings.compactMap { point -> ArchivedVital? in
+            guard let data = try? JSONSerialization.data(withJSONObject: point.values) else { return nil }
+            return ArchivedVital(date: point.date, kind: .system, data: data)
+        }
+        let docker = containers.compactMap { point -> ArchivedVital? in
+            guard let data = try? JSONEncoder().encode(point) else { return nil }
+            return ArchivedVital(date: point.date, kind: .containers, data: data)
+        }
+        do {
+            let entries = try await archive.update(system + docker, host: host)
+            applyArchive(entries, host: host, session: session)
+        } catch {
+            if generation == session { archiveWarning = "Couldn’t save local Vitals history." }
+        }
+    }
+
+    private func applyArchive(_ entries: [ArchivedVital], host: String, session: UUID) {
+        guard generation == session, selectedHost == host else { return }
+        archivedReadings = entries.compactMap { entry in
+            guard entry.kind == .system, let values = try? parseRow(entry.data) else { return nil }
+            return Reading(date: entry.date, values: values)
+        }
+        archivedContainers = entries.compactMap { entry in
+            guard entry.kind == .containers else { return nil }
+            return try? JSONDecoder().decode(ContainerReading.self, from: entry.data)
+        }
+        archiveWarning = ""
     }
 
     private func stopVitals() {
@@ -224,9 +380,13 @@ enum Page: String, CaseIterable, Identifiable {
         feed = nil
         historyRequest = nil
         vitalsSource = nil
+        WidgetPublishing.clear(.vitals)
         ticks = []
         history = []
         containerHistory = []
+        archivedReadings = []
+        archivedContainers = []
+        lastArchivedLiveMinute = nil
         streamPaused = false
         streamError = ""
         vitalsWarning = ""
@@ -252,10 +412,11 @@ enum Page: String, CaseIterable, Identifiable {
     private func connectHub(_ target: Hub, profile: SavedHost?) async throws {
         let initial = try await target.history()
         try Task.checkCancellation()
-        if let profile { try saveHost(profile) }
+        if let profile { try await saveHost(profile) }
         startVitals(.beszel(target), history: initial)
         let session = generation
         Task { [weak self] in await self?.updateContainers(target, session: session) }
+        await saveHistory(initial, containers: [], session: session)
     }
 
     func signInAgent(identity: AgentIdentity, password: String) async throws {
@@ -283,18 +444,22 @@ enum Page: String, CaseIterable, Identifiable {
         try Task.checkCancellation()
         if var profile {
             profile.name = sample.name
-            try saveHost(profile)
+            try await saveHost(profile)
         }
         startVitals(.direct(target, name: sample.name), history: points, latest: sample.reading)
         containerHistory = points.compactMap(\.containers)
+        await saveHistory(points + [sample.reading], containers: containerHistory + [sample.reading.containers].compactMap { $0 },
+                          session: generation)
     }
 
     private func startVitals(_ target: VitalsSource, history initial: [Reading], latest: Reading? = nil) {
         stopVitals()
         restoreWarning = ""
+        vitalsNeedsApproval = false
         vitalsSource = target
         history = initial
         if let latest { ticks = [latest] }
+        if let reading { WidgetPublishing.vitals(reading, force: true) }
         let session = generation
         feed = Task { [weak self] in
             while !Task.isCancelled {
@@ -308,6 +473,17 @@ enum Page: String, CaseIterable, Identifiable {
                         if let last = self.ticks.last, point.date <= last.date { return }
                         let cutoff = point.date.addingTimeInterval(-60)
                         self.ticks = Array((self.ticks + [point]).filter { $0.date >= cutoff }.suffix(240))
+                        let minute = Int(floor(point.date.timeIntervalSince1970 / 60))
+                        if self.lastArchivedLiveMinute != minute {
+                            self.lastArchivedLiveMinute = minute
+                            WidgetPublishing.vitals(point)
+                            AnomalyNotifier.shared.evaluate(machines: self.snapshot.machines, reading: point, host: self.vitalsSource?.name)
+                            let recent = self.ticks.last { $0.date < Date(timeIntervalSince1970: Double(minute) * 60) }
+                            let points = [recent, point].compactMap { $0 }
+                            Task { [weak self] in
+                                await self?.saveHistory(points, containers: points.compactMap(\.containers), session: session)
+                            }
+                        }
                     }
                 } catch {
                     guard !Task.isCancelled, let self, self.generation == session else { return }
@@ -330,8 +506,10 @@ enum Page: String, CaseIterable, Identifiable {
                 let points = try await agent.history()
                 if generation == session {
                     history = points
+                    if let reading { WidgetPublishing.vitals(reading) }
                     containerHistory = points.compactMap(\.containers)
                     vitalsWarning = ""
+                    await saveHistory(points, containers: containerHistory, session: session)
                 }
             } catch {
                 if generation == session { vitalsWarning = "Agent history · " + error.localizedDescription }
@@ -347,7 +525,9 @@ enum Page: String, CaseIterable, Identifiable {
             let points = try await target.history()
             if generation == session {
                 history = points
+                if let reading { WidgetPublishing.vitals(reading) }
                 vitalsWarning = ""
+                await saveHistory(points, containers: [], session: session)
             }
         } catch {
             if generation == session { vitalsWarning = "Beszel history · " + error.localizedDescription }
@@ -361,6 +541,7 @@ enum Page: String, CaseIterable, Identifiable {
             if generation == session {
                 containerHistory = points
                 containerWarning = ""
+                await saveHistory([], containers: points, session: session)
             }
         } catch {
             if generation == session { containerWarning = "Docker history is unavailable." }

@@ -21,14 +21,40 @@ cp "$desktop/VastMonitor.icns" "$app/Contents/Resources/"
 sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
 executable="$app/Contents/MacOS/VastMonitor"
+widget="$app/Contents/PlugIns/VastMonitorWidgets.appex"
+widget_executable="$widget/Contents/MacOS/VastMonitorWidgets"
+mkdir -p "$widget/Contents/MacOS"
+cp "$desktop/widgets/Info.plist" "$widget/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion LSMinimumSystemVersion; do
+    value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist")"
+    /usr/libexec/PlistBuddy -c "Add :$key string $value" "$widget/Contents/Info.plist"
+done
+/usr/bin/plutil -lint "$widget/Contents/Info.plist"
 
 for arch in arm64 x86_64; do
     /usr/bin/xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
         -module-name VastMonitor -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
-        -whole-module-optimization -O "$desktop"/mac/*.swift -o "$work/$arch"
+        -module-cache-path "$work/modules" -whole-module-optimization -O \
+        "$desktop"/mac/*.swift "$desktop/widgets/WidgetData.swift" -o "$work/$arch"
+    /usr/bin/xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -application-extension \
+        -module-name VastMonitorWidgets -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
+        -module-cache-path "$work/modules" -whole-module-optimization -O \
+        -Xlinker -application_extension -Xlinker -e -Xlinker _NSExtensionMain \
+        "$desktop"/widgets/*.swift -o "$work/$arch-widget"
 done
 /usr/bin/lipo -create "$work/arm64" "$work/x86_64" -output "$executable"
 /usr/bin/lipo "$executable" -verify_arch arm64 x86_64
-/usr/bin/codesign --force --sign - "$app"
-/usr/bin/codesign --verify --strict "$app"
+/usr/bin/lipo -create "$work/arm64-widget" "$work/x86_64-widget" -output "$widget_executable"
+/usr/bin/lipo "$widget_executable" -verify_arch arm64 x86_64
+sign_identity="${VAST_SIGN_IDENTITY:--}"
+sign() {
+    if [ -n "${VAST_SIGN_KEYCHAIN:-}" ]; then
+        /usr/bin/codesign --force --keychain "$VAST_SIGN_KEYCHAIN" --sign "$sign_identity" "$@"
+    else
+        /usr/bin/codesign --force --sign "$sign_identity" "$@"
+    fi
+}
+sign --entitlements "$desktop/widgets/Widgets.entitlements" "$widget"
+sign "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
 /bin/mv "$app" "$out"

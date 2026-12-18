@@ -1,14 +1,11 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Diagnostics;
-using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Vast Monitor")]
-[assembly: AssemblyProduct("Vast Monitor")]
-[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: System.Reflection.AssemblyTitle("Vast Monitor")]
+[assembly: System.Reflection.AssemblyProduct("Vast Monitor")]
 
 internal static class Launcher {
     [STAThread]
@@ -20,15 +17,15 @@ internal static class Launcher {
                 MessageBox.Show("Vast Monitor is already running. Switch to its window or wait a moment for it to close.", "Vast Monitor");
                 return 0;
             }
-            string root = Path.Combine(Path.GetTempPath(), "VastMonitor-" + Guid.NewGuid().ToString("N"));
+            string root = AppContext.BaseDirectory;
+            string python = Path.Combine(root, "pythonw.exe");
+            string script = Path.Combine(root, "app", "window.py");
+            if (!File.Exists(python) || !File.Exists(script)) {
+                if (!test) MessageBox.Show("Vast Monitor is missing application files. Run the installer again.", "Vast Monitor");
+                return 1;
+            }
             try {
-                Directory.CreateDirectory(root);
-                using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("window.zip"))
-                using (ZipArchive zip = new ZipArchive(data, ZipArchiveMode.Read)) {
-                    zip.ExtractToDirectory(root);
-                }
-                var start = new ProcessStartInfo(Path.Combine(root, "pythonw.exe"),
-                    "-I -B app\\window.py" + (test ? " --self-test" : ""));
+                var start = new ProcessStartInfo(python, "-I -B \"" + script + "\"" + (test ? " --self-test" : ""));
                 start.UseShellExecute = false;
                 start.WorkingDirectory = root;
                 start.CreateNoWindow = true;
@@ -42,8 +39,6 @@ internal static class Launcher {
             } catch (Exception e) {
                 if (!test) MessageBox.Show(e.Message, "Vast Monitor");
                 return 1;
-            } finally {
-                try { Directory.Delete(root, true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
             }
         }
     }

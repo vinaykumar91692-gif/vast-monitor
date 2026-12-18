@@ -16,14 +16,23 @@ from credentials import Credentials
 
 
 def browser():
+    """Return the path of an installed Chromium-based browser, or None."""
     if sys.platform == "win32":
         roots = [Path(os.environ[k]) for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if k in os.environ]
         paths = ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe",
                  "BraveSoftware/Brave-Browser/Application/brave.exe"]
-    else:
+        return next((root / p for p in paths for root in roots if (root / p).is_file()), None)
+    if sys.platform == "darwin":
         roots = [Path("/Applications"), Path.home() / "Applications"]
         paths = [f"{name}.app/Contents/MacOS/{name}" for name in ("Google Chrome", "Microsoft Edge", "Brave Browser")]
-    return next((root / p for p in paths for root in roots if (root / p).is_file()), None)
+        return next((root / p for p in paths for root in roots if (root / p).is_file()), None)
+    import shutil
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+                 "brave-browser", "microsoft-edge", "microsoft-edge-stable"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
 
 
 class WindowHandler(monitor.Handler):
@@ -123,7 +132,12 @@ def main():
                 finally:
                     server.shutdown()
             return 0
-        root = Path(os.environ["LOCALAPPDATA"]) if sys.platform == "win32" else Path.home() / "Library/Application Support"
+        if sys.platform == "win32":
+            root = Path(os.environ["LOCALAPPDATA"])
+        elif sys.platform == "darwin":
+            root = Path.home() / "Library/Application Support"
+        else:
+            root = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
         configure(server, root / "Vast Monitor" / "Connections")
         url = f"http://127.0.0.1:{server.server_port}/"
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -137,9 +151,12 @@ def main():
             if not prefs.exists():
                 prefs.parent.mkdir(exist_ok=True)
                 prefs.write_text(json.dumps({"credentials_enable_service":False,"profile":{"password_manager_enabled":False}}))
-            process = subprocess.Popen([str(binary), "--user-data-dir="+str(profile), "--no-first-run",
+            command = [str(binary), "--user-data-dir="+str(profile), "--no-first-run",
                 "--no-default-browser-check", "--disable-sync", "--disable-background-mode",
-                "--app="+url+"launch/"+server.launch_token,"--window-size=1376,940"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                "--app="+url+"launch/"+server.launch_token,"--window-size=1376,940"]
+            if sys.platform.startswith("linux"):
+                command.append("--class=VastMonitor")
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             while process.poll() is None:
                 closed = server.closed
                 if closed is not None and time.monotonic()-closed > 3:

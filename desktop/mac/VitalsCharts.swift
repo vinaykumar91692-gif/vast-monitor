@@ -37,10 +37,29 @@ enum VitalsUnit {
     }
 }
 
+enum VitalsRange: String, CaseIterable, Identifiable {
+    case live = "Live", quarterHour = "15 minutes", hour = "1 hour"
+    case sixHours = "6 hours", twelveHours = "12 hours", day = "24 hours"
+
+    var id: Self { self }
+    var live: Bool { self == .live }
+    var span: TimeInterval {
+        switch self {
+        case .live: return 60
+        case .quarterHour: return 15 * 60
+        case .hour: return 3600
+        case .sixHours: return 6 * 3600
+        case .twelveHours: return 12 * 3600
+        case .day: return 24 * 3600
+        }
+    }
+}
+
 struct VitalsWindow {
     let end: Date
-    let live: Bool
-    var span: TimeInterval { live ? 60 : 3600 }
+    let range: VitalsRange
+    var live: Bool { range.live }
+    var span: TimeInterval { range.span }
     var domain: ClosedRange<Date> { end.addingTimeInterval(-span)...end }
     var maxGap: TimeInterval { live ? 12 : 150 }
 
@@ -77,6 +96,20 @@ struct VitalsSeries: Identifiable {
         }
     }
 
+    func closest(to date: Date) -> Sample? {
+        var lower = 0
+        var upper = samples.count
+        while lower < upper {
+            let pivot = (lower + upper) / 2
+            if samples[pivot].date < date { lower = pivot + 1 } else { upper = pivot }
+        }
+        let before = lower > 0 ? samples[lower - 1] : nil
+        let after = lower < samples.count ? samples[lower] : nil
+        return [before, after].compactMap { $0 }.min {
+            abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+        }
+    }
+
     func segments(in window: VitalsWindow) -> [[Sample]] {
         var segments = [[Sample]]()
         for sample in samples where window.domain.contains(sample.date) {
@@ -86,7 +119,31 @@ struct VitalsSeries: Identifiable {
                 segments.append([sample])
             }
         }
-        return segments
+        let interval = window.span >= 6 * 3600 ? window.span / 240 : 0
+        guard interval > 60 else { return segments }
+        return segments.map { segment in
+            var reduced = [Sample]()
+            var group = [Sample]()
+            var previousBucket: Int?
+            for sample in segment {
+                let bucket = Int(floor(sample.date.timeIntervalSince1970 / interval))
+                if let previousBucket, bucket != previousBucket {
+                    reduced += extrema(group)
+                    group.removeAll(keepingCapacity: true)
+                }
+                previousBucket = bucket
+                group.append(sample)
+            }
+            reduced += extrema(group)
+            return reduced
+        }
+    }
+
+    private func extrema(_ bucket: [Sample]) -> [Sample] {
+        guard let minimum = bucket.min(by: { $0.value < $1.value }),
+              let maximum = bucket.max(by: { $0.value < $1.value }) else { return [] }
+        if minimum.date == maximum.date { return [minimum] }
+        return minimum.date < maximum.date ? [minimum, maximum] : [maximum, minimum]
     }
 }
 
@@ -100,6 +157,7 @@ struct VitalsSeries: Identifiable {
     var reference: Date? = nil
     var empty = "No readings in this range."
     @State private var selected: Date?
+    @State private var hovered: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visible: [VitalsSeries] {
@@ -120,8 +178,10 @@ struct VitalsSeries: Identifiable {
         return ceil(peak / step) * step
     }
     private var activeDate: Date? {
-        guard let selected, window.domain.contains(selected) else { return nil }
-        return selected
+        guard let target = hovered ?? selected, window.domain.contains(target) else { return nil }
+        return visible.compactMap { $0.closest(to: target)?.date }
+            .filter { window.domain.contains($0) && abs($0.timeIntervalSince(target)) <= window.maxGap / 2 }
+            .min { abs($0.timeIntervalSince(target)) < abs($1.timeIntervalSince(target)) }
     }
 
     var body: some View {
@@ -130,10 +190,6 @@ struct VitalsSeries: Identifiable {
                 Image(systemName: icon).foregroundStyle(series.first?.color ?? .secondary)
                 Text(title).font(.headline)
                 Spacer(minLength: 0)
-                if let activeDate {
-                    Text(activeDate, format: .dateTime.hour().minute().second())
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
             }
             if series.count == 1, let curve = series.first {
                 HStack(spacing: 5) {
@@ -155,22 +211,45 @@ struct VitalsSeries: Identifiable {
             legend
         }
         .panel()
-        .onChange(of: window.live) { _, _ in selected = nil }
+        .onChange(of: window.range) { _, _ in
+            selected = nil
+            hovered = nil
+        }
     }
 
-    private func reading(_ series: VitalsSeries) -> Double? {
-        if let activeDate {
-            let times = self.series.flatMap(\.samples).map(\.date).filter { window.domain.contains($0) }
-            guard let nearest = times.min(by: { abs($0.timeIntervalSince(activeDate)) < abs($1.timeIntervalSince(activeDate)) }),
-                  abs(nearest.timeIntervalSince(activeDate)) <= window.maxGap / 2 else { return nil }
-            return series.samples.first { $0.date == nearest }?.value
+    private func reading(_ curve: VitalsSeries) -> Double? {
+        guard let date = activeDate ?? reference, window.domain.contains(date),
+              let sample = curve.closest(to: date), sample.date == date else { return nil }
+        return sample.value
+    }
+
+    private func tooltip(at date: Date, curves: [VitalsSeries], width: CGFloat) -> some View {
+        let values = curves.compactMap { curve -> (curve: VitalsSeries, sample: VitalsSeries.Sample)? in
+            guard let sample = curve.closest(to: date), sample.date == date else { return nil }
+            return (curve, sample)
         }
-        guard let reference, window.domain.contains(reference) else { return nil }
-        return series.samples.last { $0.date == reference }?.value
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(date, format: .dateTime.month(.abbreviated).day().hour().minute().second())
+                .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            ForEach(values, id: \.curve.id) { item in
+                HStack(spacing: 6) {
+                    Circle().fill(item.curve.color).frame(width: 6, height: 6)
+                    Text(item.curve.name).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(unit.format(item.sample.value)).monospacedDigit().fixedSize()
+                }
+                .font(.caption.weight(.medium))
+            }
+        }
+        .padding(8)
+        .frame(width: width, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .allowsHitTesting(false)
     }
 
     private var chart: some View {
         let curves = visible
+        let inspected = activeDate
         return Chart {
             ForEach(curves) { curve in
                 let segments = curve.segments(in: window)
@@ -199,10 +278,17 @@ struct VitalsSeries: Identifiable {
                     }
                 }
             }
-            if let activeDate {
-                RuleMark(x: .value("Selected time", activeDate))
+            if let inspected {
+                RuleMark(x: .value("Selected time", inspected))
                     .foregroundStyle(.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                ForEach(curves) { curve in
+                    if let point = curve.closest(to: inspected), point.date == inspected {
+                        PointMark(x: .value("Time", point.date), y: .value(title, point.value))
+                            .foregroundStyle(curve.color)
+                            .symbolSize(34)
+                    }
+                }
             }
         }
         .chartXScale(domain: window.domain)
@@ -231,6 +317,32 @@ struct VitalsSeries: Identifiable {
             }
         }
         .chartPlotStyle { $0.clipped() }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let anchor = proxy.plotFrame {
+                    let frame = geometry[anchor]
+                    let width = min(205, frame.width)
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.contentShape(Rectangle())
+                            .onContinuousHover { phase in
+                                switch phase {
+                                case .active(let position):
+                                    hovered = frame.contains(position)
+                                        ? proxy.value(atX: position.x - frame.minX, as: Date.self) : nil
+                                case .ended:
+                                    hovered = nil
+                                }
+                            }
+                        if let inspected, let x = proxy.position(forX: inspected), width > 0 {
+                            let offset = x < frame.width / 2 ? x + 9 : x - width - 9
+                            tooltip(at: inspected, curves: curves, width: width)
+                                .offset(x: frame.minX + min(max(0, offset), max(0, frame.width - width)),
+                                        y: frame.minY + 4)
+                        }
+                    }
+                }
+            }
+        }
         .frame(height: 138)
         .animation(reduceMotion || !window.live || activeDate != nil ? nil : .easeOut(duration: 0.32), value: window.end)
         .accessibilityLabel(title)
@@ -238,7 +350,7 @@ struct VitalsSeries: Identifiable {
 
     @ViewBuilder private var legend: some View {
         if series.count > 1 && !visible.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 12)], alignment: .leading, spacing: 6) {
                 ForEach(series) { curve in
                     HStack(spacing: 5) {
                         Circle().fill(curve.color).frame(width: 6, height: 6)

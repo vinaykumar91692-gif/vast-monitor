@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-struct SavedHost: Codable, Identifiable {
-    enum Source: String, Codable { case agent, beszel }
+struct SavedHost: Codable, Identifiable, Sendable {
+    enum Source: String, Codable, Sendable { case agent, beszel }
     let source: Source
     let ip: String
     let port: String
@@ -16,7 +16,7 @@ struct SavedHost: Codable, Identifiable {
     var address: String { "\(ip):\(port)" }
 }
 
-struct SavedHosts: Codable {
+struct SavedHosts: Codable, Sendable {
     var hosts = [SavedHost]()
     var selected: String?
 
@@ -32,7 +32,25 @@ struct SavedHosts: Codable {
     }
 }
 
+enum KeychainAccess: LocalizedError {
+    case approvalNeeded
+
+    var errorDescription: String? {
+        "macOS needs your approval to open this saved connection."
+    }
+}
+
 enum SavedConnections {
+    private static let queue = DispatchQueue(label: "vast-monitor.keychain", qos: .userInitiated)
+
+    private static func perform<Value: Sendable>(
+        _ work: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
     private static func query(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -41,36 +59,56 @@ enum SavedConnections {
         ]
     }
 
-    static func read<Value: Decodable>(_ account: String, as type: Value.Type) throws -> Value? {
-        var lookup = query(account)
-        lookup[kSecReturnData as String] = true
-        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(lookup as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
-        guard let data = item as? Data else { throw Problem("The saved connection could not be read.") }
-        return try JSONDecoder().decode(type, from: data)
-    }
-
-    static func write<Value: Encodable>(_ value: Value, to account: String) throws {
-        let data = try JSONEncoder().encode(value)
-        let lookup = query(account)
-        let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(lookup as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            try check(SecItemAdd(lookup.merging(update) { _, new in new } as CFDictionary, nil))
-        } else {
+    static func read<Value: Decodable & Sendable>(
+        _ account: String, as type: Value.Type, interactive: Bool = false
+    ) async throws -> Value? {
+        try await perform {
+            // Existing installations use the macOS file-based Keychain.
+            var previous = DarwinBoolean(true)
+            if !interactive {
+                try check(SecKeychainGetUserInteractionAllowed(&previous))
+                try check(SecKeychainSetUserInteractionAllowed(false))
+            }
+            defer {
+                if !interactive { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+            }
+            var lookup = query(account)
+            lookup[kSecReturnData as String] = true
+            lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(lookup as CFDictionary, &item)
+            if status == errSecItemNotFound { return nil }
             try check(status)
+            guard let data = item as? Data else { throw Problem("The saved connection could not be read.") }
+            return try JSONDecoder().decode(type, from: data)
         }
     }
 
-    static func remove(_ account: String) throws {
-        let status = SecItemDelete(query(account) as CFDictionary)
-        if status != errSecItemNotFound { try check(status) }
+    static func write<Value: Encodable & Sendable>(_ value: Value, to account: String) async throws {
+        try await perform {
+            let data = try JSONEncoder().encode(value)
+            let lookup = query(account)
+            let update = [kSecValueData as String: data]
+            let status = SecItemUpdate(lookup as CFDictionary, update as CFDictionary)
+            if status == errSecItemNotFound {
+                try check(SecItemAdd(lookup.merging(update) { _, new in new } as CFDictionary, nil))
+            } else {
+                try check(status)
+            }
+        }
+    }
+
+    static func remove(_ account: String) async throws {
+        try await perform {
+            let status = SecItemDelete(query(account) as CFDictionary)
+            if status != errSecItemNotFound { try check(status) }
+        }
     }
 
     private static func check(_ status: OSStatus) throws {
+        if [errSecInteractionNotAllowed, errSecUserCanceled, errSecAuthFailed].contains(status) {
+            throw KeychainAccess.approvalNeeded
+        }
         guard status == errSecSuccess else {
             let reason = SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
             throw Problem("Couldn’t access the saved connection in Keychain. " + reason)

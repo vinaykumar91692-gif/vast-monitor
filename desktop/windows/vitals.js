@@ -251,16 +251,41 @@ function drawVitals(advance = 0) {
   hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
  const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
  if (mini) {
-  const values = reading?.stats ?? {};
-  const load = (reading?.gpus || []).map(g => g.u).filter(Number.isFinite);
-  updateReadings(mini, `<div class="row vitalsTitle"><div class="row"><h2>Host vitals</h2>${reading ? `<span>${esc(host)}</span>` : ''}</div>
-   <div class="actions">${label}${reading ? '<a href="#vitals">View vitals</a>' : action}</div></div>
-   ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
-   ${reading ? `<div class="readings">${[
-    ['CPU', percent(values.cpu)], ['RAM', percent(values.mp)], ['Root disk', percent(values.dp)],
-    ['Busiest GPU', load.length ? percent(Math.max(...load)) : '—'], ['Network receive', bandwidth(values.nr)],
-   ].map(([name, value]) => `<div><small>${name}</small><strong>${value}</strong></div>`).join('')}</div>` :
-    '<p class="hint">Connect a Linux host to see system and GPU readings.</p>'}`);
+  const point = reading ? (reading.point || reading.stats || {}) : null;
+  const gpus = reading ? (reading.gpus || point.gpus || []) : [];
+  const s = point || {};
+  const loads = gpus.map(g => g.u).filter(Number.isFinite);
+  const temps = gpus.map(g => g.temp).filter(Number.isFinite);
+  const powers = gpus.map(g => g.p).filter(Number.isFinite);
+  lastVitals = reading ? {host: reading.name || selected?.name || '', cpu: s.cpu, ram: s.mp, disk: s.dp,
+    gpuTemp: temps.length ? Math.max(...temps) : null} : null;
+  const load = Array.isArray(s.load) ? s.load : [];
+  const tile = (cls, iconName, label, value, detail) => `<div class="vtile ${cls}"><div class="lbl">${icon(iconName, 12)}${esc(label)}</div><div class="val">${value}</div>${detail ? `<div class="det">${detail}</div>` : ''}</div>`;
+  const want = gpus.length ? `${gpus.length} GPU${gpus.length === 1 ? '' : 's'}` + (temps.length ? ` · ${fmt(Math.max(...temps), ' °C')}` : '') : '';
+  const net = [s.nr, s.ns].filter(Number.isFinite);
+  const tiles = reading ? [
+    tile('cpu', 'cpu', 'CPU', Number.isFinite(s.cpu) ? percent(s.cpu) : '—', Number.isFinite(load[0]) ? 'Load ' + fmt(load[0], '', 2) : ''),
+    tile('ram', 'memory', 'RAM', Number.isFinite(s.mp) ? percent(s.mp) : '—', Number.isFinite(s.mu) && Number.isFinite(s.m) ? fmt(s.mu, '') + ' / ' + vitalsCapacity(s.m) : ''),
+    tile('gpu', 'gpu', 'Busiest GPU', loads.length ? percent(Math.max(...loads)) : '—', want),
+    tile('power', 'bolt', 'GPU power', powers.length ? watts(powers.reduce((a, b) => a + b, 0)) : '—', powers.length ? (powers.length === gpus.length ? 'Combined draw' : 'Reported draw') : ''),
+    tile('disk', 'disk', 'Root disk', Number.isFinite(s.dp) ? percent(s.dp) : '—', Number.isFinite(s.du) && Number.isFinite(s.d) ? fmt(s.du, '') + ' / ' + fmt(s.d, ' GiB') : ''),
+    tile('net', 'network', 'Network', net.length ? bandwidth(net.reduce((a, b) => a + b, 0)) : '—', [Number.isFinite(s.nr) ? '↓ ' + bandwidth(s.nr) : '', Number.isFinite(s.ns) ? '↑ ' + bandwidth(s.ns) : ''].filter(Boolean).join(' · ')),
+    tile('docker', 'docker', 'Docker', String((reading.containers || s.containers || []).length), 'reporting'),
+  ].join('') : '';
+  let gpuRows = '';
+  if (reading && gpus.length) {
+    const ordered = gpus.toSorted(gpuOrder);
+    const combined = powers.length === gpus.length ? 'Combined draw' : `Reported draw (${powers.length}/${gpus.length})`;
+    gpuRows = `<div class="gpuTable"><div class="gtHead"><b>Latest GPU readings</b><small>${reading.updated ? timeText(reading.updated) : ''}</small>${powers.length ? `<span class="sum"><span>${combined}</span><b>${watts(powers.reduce((a, b) => a + b, 0))}</b></span>` : ''}</div>
+      <div class="gtable"><span class="h">Device</span><span class="h n">Utilization</span><span class="h n">VRAM</span><span class="h n">Temperature</span><span class="h n">Power</span>
+      ${ordered.map(g => `<span>${esc(gpuName(g))}</span><span class="n">${percent(g.u)}</span><span class="n">${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</span><span class="n">${degrees(g.temp)}</span><span class="n">${watts(g.p)}</span>`).join('')}
+      </div></div>`;
+  }
+  updateReadings(mini, `<div class="vhead"><div class="l">${icon('vitals', 17)}<h2>System vitals</h2>${reading ? `<span class="host">${esc(host)}</span>` : ''}</div>
+    <div class="acts">${label}${reading ? '<button data-goto="vitals">View vitals</button>' : action}</div></div>
+    ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
+    ${reading ? `<div class="vtiles">${tiles}</div>${gpuRows}` : '<p class="hint">Connect a Linux host to see system and GPU readings.</p>'}`);
+  if (typeof evaluateAlerts === 'function') evaluateAlerts();
   return;
  }
  $('#mode').innerHTML = label;
@@ -444,8 +469,8 @@ function openManager(id){
   if(a==='unlist')hint='Removes every rental offer for this machine.';
   if(a==='cancel')hint='Cancels all scheduled windows for this machine.';
   $('#options').innerHTML=html;
-  $('#actionHint').textContent=(demo?'Sample machine. No live changes are possible. ':!(serverVersion==='2.0')?'Reopen Open Vast Monitor.cmd to enable changes in v2.0. ':'Requires machine_write permission. ')+hint;
-  form.querySelector('button').disabled=!demo&&!(serverVersion==='2.0');
+  $('#actionHint').textContent=(demo?'Sample machine. No live changes are possible. ':'Requires machine_write permission. ')+hint;
+  form.querySelector('button').disabled=false;
   error.textContent='';equivalents();
  }
  select.onchange=fields;form.oninput=equivalents;fields();

@@ -50,7 +50,7 @@ function revealPage(changed,hasPrevious){
  if(reducedMotion.matches)return;
  if(changed){
   if(hasPrevious)$('h1').animate([{transform:'translateY(105%)'},{transform:'none'}],{duration:490,easing});
-  const sections=document.querySelectorAll('#page > :not(.metrics,.overviewGrid),.overviewGrid>section,.metrics>.metric');
+  const sections=document.querySelectorAll('#page > :not(.summary,.overviewGrid,.figures),.overviewGrid>section,.summary>.sm,.figures>.figure');
   sections.forEach((el,i)=>el.animate([{opacity:0,transform:'translateY(15px)'},{opacity:1,transform:'none'}],
     {duration:525,delay:Math.min(i,7)*42,fill:'backwards',easing}));
  }

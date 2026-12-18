@@ -23,8 +23,9 @@ func idString(_ value: Any?) throws -> String {
     guard let id = integer(value), id > 0 else { throw Problem("Missing or invalid Vast.ai ID.") }
     return String(id)
 }
-func parseRow(_ data: Data) throws -> Row {
-    guard data.count <= 12_000_000, let result = try JSONSerialization.jsonObject(with: data) as? Row
+func parseRow(_ data: Data) throws -> Row { try parseJSON(data, as: Row.self) }
+private func parseJSON<T>(_ data: Data, as type: T.Type) throws -> T {
+    guard data.count <= 12_000_000, let result = try JSONSerialization.jsonObject(with: data) as? T
         else { throw Problem("Unexpected response format.") }
     return result
 }
@@ -72,6 +73,18 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
     func send(_ url: String, auth: String = "", query: [String:String] = [:],
               method: String = "GET", body: Row? = nil) async throws -> Row {
+        let data = try await request(url, auth: auth, query: query, method: method, body: body)
+        if data.isEmpty && method == "POST" { return [:] }
+        let result = try parseRow(data)
+        if result["success"] as? Bool == false { throw Problem("The service declined the request.") }
+        return result
+    }
+    func list(_ url: String, auth: String, query: [String:String] = [:]) async throws -> [Row] {
+        let data = try await request(url, auth: auth, query: query, method: "GET", body: nil)
+        return try parseJSON(data, as: [Row].self)
+    }
+    private func request(_ url: String, auth: String, query: [String:String],
+                         method: String, body: Row?) async throws -> Data {
         guard var parts = URLComponents(string: url) else { throw Problem("Invalid service address.") }
         if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard let endpoint = parts.url else { throw Problem("Invalid service address.") }
@@ -85,10 +98,7 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         let (data, response) = try await Self.session.data(for: request)
         try Self.check(response)
-        if data.isEmpty && method == "POST" { return [:] }
-        let result = try parseRow(data)
-        if result["success"] as? Bool == false { throw Problem("The service declined the request.") }
-        return result
+        return data
     }
     func stream(_ endpoint: URL) async throws -> URLSession.AsyncBytes {
         var request = URLRequest(url: endpoint)
@@ -99,95 +109,44 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 }
 
-struct Machine: Identifiable {
-    let id: String
-    let name: String
-    let gpu: String
-    let count, rented: Int?
-    let online: Bool?
-    let reliability, temperature, price, bid: Double?
-    let reports: Int
-    let verification, location, driver: String
-    let disk, upload, download: Double?
-    var status: String {
-        if online == false { return "Offline" }
-        guard let used = rented else { return online == true ? "Online" : "Unknown" }
-        return used == 0 ? "Idle" : (used == count ? "Rented" : "Partial")
-    }
-    var warnings: [String] {
-        var result = [String]()
-        if online == false { result.append("Machine offline") }
-        if (temperature ?? 0) >= 85 { result.append("GPU temperature at least 85°C") }
-        if (reliability ?? 100) < 98 { result.append("Reliability below 98%") }
-        if reports > 0 { result.append("\(reports) host reports") }
-        return result
-    }
-    init(_ r: Row) throws {
-        func first(_ keys: String...) -> Any? {
-            for k in keys { if let v = r[k], !(v is NSNull) { return v } }
-            return nil
-        }
-        func flag(_ v: Any?) -> Bool? {
-            let f = text(v).lowercased()
-            if ["1","true","online","connected","active"].contains(f) { return true }
-            if ["0","false","offline","disconnected","inactive"].contains(f) { return false }
-            return nil
-        }
-        let mid = try idString(first("id","machine_id"))
-        id = mid
-        let host = text(first("hostname","name","label"))
-        name = host.isEmpty ? "Machine \(mid)" : host
-        gpu = text(r["gpu_name"])
-        let n: Int? = integer(r["num_gpus"]).flatMap { (1...1024).contains($0) ? $0 : nil }
-        count = n
-        var used = integer(first("num_gpus_rented","rented_gpus","gpu_rented_count"))
-        if let n = n, used == nil {
-            let code = text(r["gpu_occupancy"]).uppercased().filter { !$0.isWhitespace && !",|".contains($0) }
-            if code.count == n && code.allSatisfy({ "DIR_.-".contains($0) }) {
-                used = code.filter { "DIR".contains($0) }.count
-            } else if code.hasSuffix("/\(n)") {
-                used = Int(code.prefix(while: { $0.isNumber }))
-            } else if let free = integer(r["num_gpus_available"]), (0...n).contains(free) { used = n-free }
-        }
-        rented = used.flatMap { (0...(n ?? 0)).contains($0) && n != nil ? $0 : nil }
-        online = flag(first("online","is_online","connected","status")) ?? flag(r["offline"]).map { !$0 }
-        reliability = number(first("reliability2","reliability")).map { (0...1).contains($0) ? $0*100 : $0 }
-        let raw = first("gpu_temp","gpu_temps","gpu_temperature","gpu_temp_max")
-        let values = (raw as? [Any])?.compactMap { number($0) } ??
-            text(raw).split(whereSeparator: { $0.isWhitespace || $0 == "," }).compactMap { Double($0) }
-        temperature = values.filter { $0 > 0 && $0 < 160 }.max()
-        price = number(r["listed_gpu_cost"])
-        bid = number(r["min_bid_price"])
-        reports = integer(r["num_reports"]) ?? 0
-        verification = text(r["verification"])
-        location = text(r["geolocation"])
-        driver = text(r["driver_version"])
-        disk = number(r["disk_space"])
-        upload = number(r["inet_up"])
-        download = number(r["inet_down"])
-    }
-}
-
 struct Income {
-    var gpu = 0.0, storage = 0.0, network = 0.0
+    var gpu = 0.0, storage = 0.0, upload = 0.0, download = 0.0
+    var network: Double { upload + download }
     var total: Double { gpu + storage + network }
     static func + (a: Income, b: Income) -> Income {
-        Income(gpu: a.gpu+b.gpu, storage: a.storage+b.storage, network: a.network+b.network)
+        Income(gpu: a.gpu+b.gpu, storage: a.storage+b.storage, upload: a.upload+b.upload, download: a.download+b.download)
     }
     static func read(_ r: Row, summary: Bool = false) -> Income? {
         let keys = summary ? ["total_gpu","total_stor","total_bwu","total_bwd"] : ["gpu_earn","sto_earn","bwu_earn","bwd_earn"]
         let v = keys.map { number(r[$0]) }
         guard v.contains(where: { $0 != nil }) else { return nil }
-        return Income(gpu: v[0] ?? 0, storage: v[1] ?? 0, network: (v[2] ?? 0)+(v[3] ?? 0))
+        return Income(gpu: v[0] ?? 0, storage: v[1] ?? 0, upload: v[2] ?? 0, download: v[3] ?? 0)
     }
 }
 
-struct Payout: Identifiable {
-    let id = UUID()
+struct PayoutRecord: Identifiable, Equatable {
+    let id: String
     let date: Date
     let paid: Date?
     let method: String
     let amount: Double
+}
+
+struct PendingPayout {
+    let date: Date
+    let method: String
+    let amount: Double
+
+    static func read(_ row: Row) throws -> PendingPayout? {
+        guard text(row["type"]).lowercased() == "payout", text(row["end"]).isEmpty else { return nil }
+        guard let start = number(row["start"]), start > 0, let amount = number(row["amount"]) else {
+            throw Problem("Invalid pending payout data.")
+        }
+        let meta = row["metadata"] as? Row ?? [:]
+        let source = text(meta["service"] ?? row["source"]).components(separatedBy: "_")[0].lowercased()
+        let method = source == "paypal" ? "PayPal" : (source.isEmpty ? "Vast.ai" : source.capitalized)
+        return PendingPayout(date: Date(timeIntervalSince1970: start), method: method, amount: amount)
+    }
 }
 
 struct Snapshot {
@@ -195,11 +154,15 @@ struct Snapshot {
     var date = Date()
     var span = 30
     var balance: Double?
+    var machinesDate: Date?
     var machines = [Machine]()
     var days = [Int:Income]()
     var hosts = [String:Income]()
     var summary: Income?
-    var payouts = [Payout]()
+    var nextPayout: PendingPayout?
+    var payouts = [PayoutRecord]()
+    var payoutsLoaded = false
+    var payoutsCheckedAt: Date?
     var errors = [String]()
     var last: Int { Int(date.timeIntervalSince1970/86400) }
     var first: Int { last-span+1 }
@@ -217,41 +180,72 @@ struct Vast {
         guard let fleet = result["machines"] as? [Row] else { throw Problem("Machine list unavailable.") }
         return try fleet.map { try Machine($0) }
     }
-    func invoices(_ s: Snapshot) async throws -> [Payout] {
-        let now = Int(s.date.timeIntervalSince1970)
-        let filters = try jsonString(["when":["gte":s.first*86400, "lte":now]])
-        var query = ["select_filters":filters, "latest_first":"true", "limit":"100"]
-        var payments = [Payout]()
-        var ids = Set<String>()
-        for _ in 0..<8 {
+    func nextPendingPayout(at date: Date) async throws -> PendingPayout? {
+        let now = Int(date.timeIntervalSince1970)
+        let filters = try jsonString(["when": ["gte": 0, "lte": now]])
+        var query = ["select_filters": filters, "latest_first": "false", "limit": "100"]
+        var tokens = Set<String>()
+        for _ in 0..<30 {
+            try Task.checkCancellation()
             let page = try await get("invoices", query)
             guard let rows = page["results"] as? [Row] else { throw Problem("Check billing_read access.") }
-            for r in rows where text(r["type"]).lowercased() == "payout" {
-                let meta = r["metadata"] as? Row ?? [:]
-                let id = text(meta["invoice_id"])
-                if !id.isEmpty && !ids.insert(id).inserted { continue }
-                guard let start = number(r["start"]), let amount = number(r["amount"]),
-                      start >= Double(s.first*86400), start <= Double(now) else { throw Problem("Invalid payout data.") }
-                let paid = number(r["end"])
-                if !text(r["end"]).isEmpty && (paid ?? 0) <= 0 { throw Problem("Invalid payment date.") }
-                let service = text(meta["service"] ?? r["source"]).components(separatedBy:"_")[0]
-                payments.append(Payout(date:Date(timeIntervalSince1970:start),
-                    paid:paid.map { Date(timeIntervalSince1970:$0) },
-                    method:service.isEmpty ? "Vast.ai" : service.capitalized, amount:amount))
+            if let pending = try rows.compactMap(PendingPayout.read).min(by: { $0.date < $1.date }) {
+                return pending
             }
             let next = text(page["next_token"])
-            if next.isEmpty { return payments.sorted { $0.date > $1.date } }
-            if query["after_token"] == next { break }
+            if next.isEmpty { return nil }
+            guard tokens.insert(next).inserted else { break }
             query["after_token"] = next
         }
-        throw Problem("Incomplete report. Select a shorter date range.")
+        throw Problem("Vast.ai returned an incomplete invoice list.")
     }
-    func snapshot(span: Int) async throws -> Snapshot {
+
+    func payoutHistory(span: Int, at date: Date) async throws -> (next: PendingPayout?, records: [PayoutRecord]) {
+        let now = Int(date.timeIntervalSince1970)
+        let start = max(0, now - span * 86400)
+        let filters = try jsonString(["when": ["gte": start, "lte": now]])
+        var query = ["select_filters": filters, "latest_first": "true", "limit": "100"]
+        var tokens = Set<String>()
+        var records = [PayoutRecord]()
+        var next: PendingPayout?
+        for _ in 0..<30 {
+            try Task.checkCancellation()
+            let page = try await get("invoices", query)
+            guard let rows = page["results"] as? [Row] else { throw Problem("Check billing_read access.") }
+            for row in rows where text(row["type"]).lowercased() == "payout" {
+                guard let created = number(row["start"]), created > 0 else { continue }
+                let amount = number(row["amount"]) ?? 0
+                let meta = row["metadata"] as? Row ?? [:]
+                let source = text(meta["service"] ?? row["source"]).components(separatedBy: "_")[0].lowercased()
+                let method = source == "paypal" ? "PayPal" : (source.isEmpty ? "Vast.ai" : source.capitalized)
+                let invoice = text(meta["invoice_id"])
+                let paidValue = number(row["end"]) ?? 0
+                records.append(PayoutRecord(id: invoice.isEmpty ? text(row["id"]) : invoice,
+                                            date: Date(timeIntervalSince1970: created),
+                                            paid: paidValue > 0 ? Date(timeIntervalSince1970: paidValue) : nil,
+                                            method: method, amount: amount))
+                if text(row["end"]).isEmpty, let amount = number(row["amount"]) {
+                    let pending = PendingPayout(date: Date(timeIntervalSince1970: created), method: method, amount: amount)
+                    if next == nil || pending.date < next!.date { next = pending }
+                }
+            }
+            let token = text(page["next_token"])
+            if token.isEmpty { break }
+            guard tokens.insert(token).inserted else { break }
+            query["after_token"] = token
+        }
+        records.sort { $0.date > $1.date }
+        return (next, records)
+    }
+
+    func snapshot(span: Int, cachedPayout: Snapshot? = nil) async throws -> Snapshot {
         let user = try await get("users/current")
         var s = Snapshot(account:try idString(user["id"]), span:span)
         s.balance = number(user["balance"])
-        do { s.machines = try await machines(s.account) }
-        catch { s.errors.append("Machines · "+error.localizedDescription) }
+        do {
+            s.machines = try await machines(s.account)
+            s.machinesDate = Date()
+        } catch { s.errors.append("Machines · "+error.localizedDescription) }
         do {
             let result = try await get("users/\(s.account)/machine-earnings",
                                        ["owner":"me","sday":String(s.first),"eday":String(s.last)])
@@ -268,8 +262,24 @@ struct Vast {
             if s.summary == nil && !s.days.isEmpty { s.summary = s.days.values.reduce(Income(), +) }
         } catch { s.errors.append("Earnings · "+error.localizedDescription) }
         try Task.checkCancellation()
-        do { s.payouts = try await invoices(s) }
-        catch { s.errors.append("Payouts · "+error.localizedDescription) }
+        if let cachedPayout, cachedPayout.account == s.account,
+           let checked = cachedPayout.payoutsCheckedAt, s.date.timeIntervalSince(checked) < 300 {
+            s.nextPayout = cachedPayout.nextPayout
+            s.payoutsCheckedAt = checked
+        } else {
+            do {
+                let history = try await payoutHistory(span: span, at: s.date)
+                s.payouts = history.records
+                s.payoutsLoaded = true
+                s.nextPayout = history.next
+                s.payoutsCheckedAt = Date()
+            } catch {
+                s.errors.append("Payouts · " + error.localizedDescription)
+                do { s.nextPayout = try await nextPendingPayout(at: s.date) } catch {
+                    s.errors.append("Payouts · " + error.localizedDescription)
+                }
+            }
+        }
         return s
     }
 }

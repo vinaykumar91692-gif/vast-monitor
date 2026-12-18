@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vast Monitor
+Comment=Vast.ai host dashboard, earnings and live hardware vitals
+Exec=vast-monitor
+Icon=vast-monitor
+Terminal=false
+Categories=Utility;System;
+StartupWMClass=VastMonitor

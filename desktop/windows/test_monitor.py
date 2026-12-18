@@ -16,7 +16,7 @@ class RequestTests(unittest.TestCase):
         opener = build.return_value
         opener.open.return_value.__enter__.return_value.read.side_effect = [
             b'{"id":17,"balance":27}', b'{"machines":[]}',
-            b'{"per_day":[],"per_machine":[]}'
+            b'{"per_day":[],"per_machine":[]}', b'{"results":[]}'
         ]
         data = vm.snapshot("dummy-key", 7)
         self.assertFalse(data["errors"])
@@ -24,7 +24,7 @@ class RequestTests(unittest.TestCase):
         urls = [urllib.parse.urlsplit(req.full_url) for req in requests]
         self.assertEqual([url.path for url in urls], [
             "/api/v0/users/current/", "/api/v0/machines/",
-            "/api/v0/users/17/machine-earnings/"
+            "/api/v0/users/17/machine-earnings/", "/api/v1/invoices/"
         ])
         for req, url in zip(requests, urls):
             self.assertEqual((url.scheme, url.netloc), ("https", "console.vast.ai"))
@@ -55,8 +55,10 @@ def fake(key, path, **kwargs):
     if path == "machines":
         if key == "empty-fleet":
             return {"machines": []}
-        return {"machines":[dict(id=12, hostname="alpha", public_ipaddr="private", gpu_temp=86,
+        return {"machines":[dict(id=12, hostname="alpha", public_ipaddr="203.0.113.5", gpu_temp=86,
                     gpu_occupancy="D D", num_gpus=2, reliability2=.992)]}
+    if path == "invoices":
+        return {"results": [], "next_token": None}
     assert path == "users/17/machine-earnings"
     if key == "limited-key":
         raise vm.Issue("Permission denied")

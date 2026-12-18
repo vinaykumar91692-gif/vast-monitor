@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "2.2.1"
+VERSION = "0.2.0"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -139,6 +139,19 @@ def flag(value):
     return None
 
 
+def machine_date(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        stamp = float(value)
+        if stamp > 0:
+            return int(stamp / 1000 if stamp > 100_000_000_000 else stamp)
+    if isinstance(value, str) and value:
+        try:
+            return int(dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None
+    return None
+
+
 def machine(row):
     gid = str(first(row, "id", "machine_id") or "?")
     n = number(row.get("num_gpus"))
@@ -153,27 +166,84 @@ def machine(row):
             used = int(slots.split("/")[0])
         elif number(row.get("num_gpus_available")) is not None:
             used = n - number(row["num_gpus_available"])
-    if n is None or used is None or not 0 <= used <= n or not float(used).is_integer():
+    if used is not None and (n is None or not float(used).is_integer() or not 0 <= used <= n):
         used = None
+    used = int(used) if used is not None else None
     rel = number(first(row, "reliability2", "reliability"))
     if rel is not None and 0 <= rel <= 1:
         rel *= 100
     online = flag(first(row, "online", "is_online", "connected", "status"))
     if online is None and flag(row.get("offline")) is not None:
         online = not flag(row.get("offline"))
-    temps = first(row, "gpu_temp", "gpu_temps", "gpu_temperature", "gpu_temp_max")
+    temps = first(row, "gpu_max_cur_temp", "gpu_temp", "gpu_temps", "gpu_temperature", "gpu_temp_max")
     if not isinstance(temps, list):
         temps = str(temps).replace(",", " ").split()
     temp = max((t for x in temps if (t := number(x)) is not None and 0 < t < 160), default=None)
     location = str(row.get("geolocation") or "")
-    return dict(id=gid, name=str(first(row, "hostname", "name", "label") or "Machine " + gid),
-                model=str(row.get("gpu_name") or "Unknown GPU"), n=n, used=used, occ=occ,
-                online=online, temp=temp, reliability=rel, location=location,
-                rate=number(row.get("listed_gpu_cost")), bid=number(row.get("min_bid_price")),
-                reports=number(row.get("num_reports")), verify=str(row.get("verification") or ""),
-                disk=number(row.get("disk_space")), driver=str(row.get("driver_version") or ""),
-                up=number(row.get("inet_up")), down=number(row.get("inet_down")))
+    price = number(row.get("listed_gpu_cost"))
+    bid = number(row.get("min_bid_price"))
+    listed = flag(first(row, "is_listed", "listed"))
+    if listed is None and price is not None:
+        listed = price > 0
+    if online is False:
+        status = "Offline"
+    elif used is None:
+        status = "Online" if online else "Unknown"
+    elif used == 0:
+        status = "Idle"
+    elif used == n:
+        status = "Rented"
+    else:
+        status = "Partial"
 
+    def integer(value):
+        v = number(value)
+        return int(v) if v is not None and v.is_integer() else None
+
+    def per_thousand(value):
+        v = number(value)
+        return v / 1000 if v is not None else None
+
+    def per_tb(value):
+        v = number(value)
+        return v * 1024 if v is not None else None
+
+    return dict(
+        id=gid, name=str(first(row, "hostname", "name", "label") or "Machine " + gid),
+        model=str(row.get("gpu_name") or "Unknown GPU"), n=n, used=used, occ=occ,
+        online=online, temp=temp, reliability=rel, location=location,
+        rate=price, bid=bid, reports=number(row.get("num_reports")),
+        verify=str(row.get("verification") or ""), disk=number(row.get("disk_space")),
+        driver=str(row.get("driver_version") or ""), up=number(row.get("inet_up")),
+        down=number(row.get("inet_down")), status=status, listed=listed,
+        hw=dict(
+            cpu=str(row.get("cpu_name") or ""),
+            cores=integer(first(row, "cpu_cores_effective", "cpu_cores_physical")),
+            threads=integer(row.get("cpu_cores")),
+            cuda=number(row.get("cuda_max_good")), flops=number(row.get("total_flops")),
+            vram=per_thousand(row.get("gpu_ram")), vramBandwidth=number(row.get("gpu_mem_bw")),
+            memory=per_thousand(row.get("cpu_ram")), diskModel=str(row.get("disk_name") or ""),
+            diskTotal=number(first(row, "disk_total", "disk_total_space", "disk_space_total")),
+            diskSpeed=number(row.get("disk_bw")), pciGen=number(row.get("pci_gen")),
+            lanes=integer(row.get("gpu_lanes")), pciBandwidth=number(row.get("pcie_bw")),
+            vms=flag(first(row, "vms_enabled", "vm_enabled")), ip=str(row.get("public_ipaddr") or ""),
+            ports=integer(row.get("direct_port_count")), motherboard=str(row.get("mobo_name") or ""),
+        ),
+        listing=dict(
+            listed=listed, minGpus=number(first(row, "listed_min_gpu_count", "min_chunk")),
+            volumeSize=number(first(row, "listed_vol_size", "listed_volume_size", "vol_size", "avail_vol_size")),
+            volumePrice=number(first(row, "listed_vol_price", "listed_volume_cost", "vol_price")),
+            expiry=machine_date(first(row, "listed_end_date", "ask_end_date", "end_date")),
+            duration=number(first(row, "listed_duration", "ask_duration")),
+            uploadPerTB=per_tb(row.get("listed_inet_up_cost")),
+            downloadPerTB=per_tb(row.get("listed_inet_down_cost")),
+            storage=number(first(row, "listed_storage_cost", "listed_disk_cost", "storage_cost")),
+            discount=number(row.get("credit_discount_max")),
+        ),
+        clientEnd=machine_date(first(row, "client_end_date", "contract_end_date", "max_client_end_date")),
+        avgHour=number(first(row, "avg_earn_hour", "avg_earnings_hour", "earn_hour")),
+        avgDay=number(first(row, "avg_earn_day", "avg_earnings_day", "earn_day")),
+    )
 
 def epoch_day(value):
     day = number(value)
@@ -196,7 +266,7 @@ def components(row):
 
 
 def earnings(raw, start, end):
-    result = {"days": {}, "machines": {}}
+    result = {"days": {}, "machines": {}, "split": {}}
     for field, target in [("per_day", "days"), ("per_machine", "machines")]:
         rows = raw.get(field)
         if not isinstance(rows, list):
@@ -211,6 +281,11 @@ def earnings(raw, start, end):
                 continue
             old = result[target].get(str(key), [0, 0, 0])
             result[target][str(key)] = [a + b for a, b in zip(old, values)]
+            if field == "per_day":
+                upload = number(r.get("bwu_earn")) or 0
+                download = number(r.get("bwd_earn")) or 0
+                split = result["split"].get(str(key), [0, 0])
+                result["split"][str(key)] = [split[0] + upload, split[1] + download]
     summary = raw.get("summary") or {}
     result["summary"] = components(dict(gpu_earn=summary.get("total_gpu"),
         sto_earn=summary.get("total_stor"), bwu_earn=summary.get("total_bwu"),
@@ -222,41 +297,109 @@ def earnings(raw, start, end):
 
 def sample(start, end):
     fleet, daily, totals = [], [], []
-    for i, (model, count, rented, rate, reliability) in enumerate([
-        ("RTX 4090", 8, 8, .39, .9998), ("RTX 5090", 4, 4, .64, .9987),
-        ("RTX 4090", 8, 6, .38, .9976), ("RTX 3090", 4, 2, .19, .9951),
-        ("RTX 4080", 2, 0, .26, .9932), ("RTX 3090", 2, 0, .18, .979)]):
-        mid = 37182 + i * 137
-        fleet.append(machine(dict(id=mid, hostname=f"rig-{i+1:02}", gpu_name=model,
-            num_gpus=count, gpu_occupancy="D"*rented + "_"*(count-rented), online=i != 5,
-            gpu_temp=[72,69,76,63,34,None][i], reliability2=reliability, listed_gpu_cost=rate, min_bid_price=round(rate*.68, 2),
-            num_reports=int(i == 5), verification="verified", driver_version="580.65.06",
-            disk_space=2048, geolocation="Mumbai, India", inet_up=865, inet_down=924)))
+    specs = [
+        dict(id=159361, name="nxtlab", model="RTX 3090", count=2, rented=2, rate=.13, reliability=.9907,
+             temp=84.0, loc="India, IN", cpu="AMD Ryzen 5 3600 6-Core Processor", cores=None, threads=12,
+             cuda=13.2, flops=88.80, vram=24.6, vram_bw=799.6, memory=64.2, disk_model="ADATA LEGEND 710",
+             disk_total=953.9, disk_speed=540, pci_gen=4, lanes=8, pci_bw=12.8, vms=False, ports=101,
+             ip="122.179.163.172", mobo="ROG STRIX X570-E GAMING", disk=281.0, up=254, down=273,
+             expiry=end + 44, avg_hour=.2768, avg_day=5.945, min_gpus=1, vol_size=0, driver="595.112.07"),
+        dict(id=142874, name="rig-02", model="RTX 4090", count=4, rented=2, rate=.39, reliability=.9980,
+             temp=71.0, loc="Mumbai, India", cpu="AMD EPYC 7443 24-Core Processor", cores=24, threads=48,
+             cuda=12.4, flops=330.60, vram=24.0, vram_bw=1008.0, memory=128.0,
+             disk_model="Samsung SSD 980 PRO 2TB", disk_total=1907.7, disk_speed=1280, pci_gen=4, lanes=16,
+             pci_bw=31.5, vms=True, ports=64, ip="103.203.155.102", mobo="ASRockRack ROMED8-2T", disk=1200.0,
+             up=920, down=940, expiry=end + 18, avg_hour=.78, avg_day=18.72, min_gpus=1, vol_size=0,
+             driver="580.65.06"),
+    ]
+    for i, spec in enumerate(specs):
+        stamp = spec["expiry"] * DAY
+        row = dict(id=spec["id"], hostname=spec["name"], gpu_name=spec["model"],
+                   num_gpus=spec["count"], gpu_occupancy="D" * spec["rented"] + "I" * (spec["count"] - spec["rented"]),
+                   online=True, gpu_max_cur_temp=spec["temp"], reliability2=spec["reliability"],
+                   listed_gpu_cost=spec["rate"], min_bid_price=round(spec["rate"] * .68, 2),
+                   num_reports=0, verification="verified", driver_version=spec["driver"],
+                   disk_space=spec["disk"], geolocation=spec["loc"], inet_up=spec["up"], inet_down=spec["down"],
+                   cpu_name=spec["cpu"], cpu_cores_effective=spec["cores"], cpu_cores=spec["threads"],
+                   cuda_max_good=spec["cuda"], total_flops=spec["flops"], gpu_ram=spec["vram"] * 1000,
+                   gpu_mem_bw=spec["vram_bw"], cpu_ram=spec["memory"] * 1000, disk_name=spec["disk_model"],
+                   disk_total=spec["disk_total"], disk_bw=spec["disk_speed"], pci_gen=spec["pci_gen"],
+                   gpu_lanes=spec["lanes"], pcie_bw=spec["pci_bw"], vms_enabled=spec["vms"],
+                   direct_port_count=spec["ports"], public_ipaddr=spec["ip"], mobo_name=spec["mobo"],
+                   is_listed=True, listed_min_gpu_count=spec["min_gpus"], listed_vol_size=spec["vol_size"],
+                   listed_end_date=stamp, client_end_date=stamp, avg_earn_hour=spec["avg_hour"],
+                   avg_earn_day=spec["avg_day"])
+        fleet.append(machine(row))
         parts = [0, 0, 0]
-        for day in range(start, end+1):
-            rng = random.Random(day*100 + i)
-            load = .67 + .15*math.sin(day*1.3) + .28*(rng.random()-.5) + .1*math.sin(day*.35)
-            g = round(max(0, load) * count * rate * 24, 2)
-            if i == 5 and day > end-4:
-                g = 0
-            vals = [g, round(g*.095, 2), round(g*.053, 2)]
+        for day in range(start, end + 1):
+            rng = random.Random(day * 100 + i)
+            load = .67 + .15 * math.sin(day * 1.3) + .28 * (rng.random() - .5) + .1 * math.sin(day * .35)
+            g = round(max(0, load) * spec["count"] * spec["rate"] * 24, 2)
+            if i == 1 and day == end:
+                g = round(g * .45, 2)
+            vals = [g, round(g * .095, 2), round(g * .053, 2)]
             daily.append(dict(day=day, gpu_earn=g, sto_earn=vals[1], bwu_earn=vals[2]))
-            parts = [a+b for a,b in zip(parts,vals)]
-        totals.append(dict(machine_id=mid, gpu_earn=parts[0], sto_earn=parts[1], bwu_earn=parts[2]))
-    return dict(fleet=fleet, balance=824.63, report=earnings(dict(per_day=daily, per_machine=totals),start,end))
+            parts = [a + b for a, b in zip(parts, vals)]
+        totals.append(dict(machine_id=spec["id"], gpu_earn=parts[0], sto_earn=parts[1], bwu_earn=parts[2]))
+    report = earnings(dict(per_day=daily, per_machine=totals), start, end)
+    return dict(fleet=fleet, balance=824.63, report=report, summary=report["summary"],
+                nextPayout=dict(date=(end - 3) * DAY, amount=120.40, method="Wise"), payoutChecked=True,
+                payouts=[dict(id="4182537", date=(end - 3) * DAY, paid=None, method="Wise", amount=120.40),
+                         dict(id="4117555", date=(end - 10) * DAY, paid=int((end - 3) * DAY), method="Wise", amount=94.26),
+                         dict(id="4052214", date=(end - 17) * DAY, paid=int((end - 10) * DAY), method="PayPal", amount=120.00)])
+
+
+def payout_history(key, span, now):
+    start = max(0, int(now) - span * DAY)
+    params = dict(select_filters=json.dumps({"when": {"gte": start, "lte": int(now)}}, separators=(",", ":")),
+                  latest_first="true", limit=100)
+    tokens, records, best = set(), [], None
+    for _ in range(30):
+        page = read_api(key, "invoices", **params)
+        rows = page.get("results")
+        if not isinstance(rows, list):
+            raise Issue("Check billing_read access.")
+        for row in rows:
+            if str(row.get("type", "")).lower() != "payout":
+                continue
+            created, amount = number(row.get("start")), number(row.get("amount"))
+            if created is None or created <= 0 or amount is None:
+                continue
+            meta = row.get("metadata") or {}
+            source = str(meta.get("service") or row.get("source") or "").split("_")[0].lower()
+            method = "PayPal" if source == "paypal" else (source.capitalize() if source else "Vast.ai")
+            paid = number(row.get("end"))
+            records.append(dict(id=str(meta.get("invoice_id") or row.get("id") or ""), date=int(created),
+                                paid=int(paid) if paid and paid > 0 else None, method=method, amount=amount))
+            if row.get("end") in (None, ""):
+                candidate = dict(date=int(created), amount=amount, method=method)
+                if best is None or candidate["date"] < best["date"]:
+                    best = candidate
+        cursor = page.get("next_token")
+        if not cursor:
+            break
+        if not isinstance(cursor, str) or cursor in tokens:
+            break
+        tokens.add(cursor)
+        params["after_token"] = cursor
+    else:
+        raise Issue("Vast.ai returned an incomplete invoice list.")
+    records.sort(key=lambda r: r["date"], reverse=True)
+    return dict(next=best, records=records)
 
 
 def snapshot(key, span):
     end = int(time.time() // DAY)
     start = end - span + 1
-    out = dict(demo=not key, start=start, end=end, errors=[], timestamp=int(time.time()))
+    out = dict(demo=not key, start=start, end=end, span=span, errors=[], timestamp=int(time.time()))
     if not key:
         return out | sample(start, end)
     user = read_api(key, "users/current")
     uid = str(user.get("id", ""))
     if not uid.isdigit():
         raise Issue("Account ID unavailable. Allow read access to the account.")
-    out.update(uid=uid, balance=number(user.get("balance")), fleet=None, report=None)
+    out.update(uid=uid, balance=number(user.get("balance")), fleet=None, report=None,
+               summary=None, nextPayout=None, payouts=[], payoutChecked=False)
     try:
         rows = read_api(key, "machines", owner="me", user_id=uid).get("machines")
         if not isinstance(rows, list):
@@ -267,10 +410,18 @@ def snapshot(key, span):
     try:
         raw = read_api(key, f"users/{uid}/machine-earnings", owner="me", sday=start, eday=end)
         out["report"] = earnings(raw, start, end)
+        out["summary"] = out["report"].get("summary")
     except Issue as e:
         out["errors"].append("Earnings — " + str(e))
     if out["fleet"] is None and out["report"] is None:
         raise Issue(" ".join(out["errors"]))
+    try:
+        history = payout_history(key, span, int(time.time()))
+        out["payouts"] = history["records"]
+        out["nextPayout"] = history["next"]
+        out["payoutChecked"] = True
+    except Issue as e:
+        out["errors"].append("Payouts — " + str(e))
     return out
 
 
@@ -316,6 +467,27 @@ def get_payouts(key,span):
     else:
         raise Issue("Too many invoices. Try a shorter date range.")
     return dict(records=sorted(records,key=lambda r:r["created"],reverse=True))
+
+
+def contracts(key, mid):
+    raw = read_api(key, f"machines/{mid}/contracts")
+    items = raw.get("contracts")
+    if not isinstance(items, list):
+        raise Issue("Contract list unavailable.")
+    rows = []
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        rental = str(c.get("rental_type") or "")
+        kind = "On-demand" if rental == "ondemand" else rental.replace("_", " ").capitalize()
+        rows.append(dict(id=str(c.get("contract_id") or ""), type=kind,
+                         state=str(c.get("state") or "").replace("_", " ").capitalize(),
+                         gpus=number(c.get("num_gpus")), end=machine_date(c.get("end_date")),
+                         price=number(c.get("gpu_price_dph")), disk=number(c.get("disk_size_gb")),
+                         day=number(c.get("earn_day"))))
+    partial = bool(flag(raw.get("truncated")) or flag(raw.get("billing_degraded")) or
+                   flag(raw.get("aggregation_degraded")) or (number(raw.get("omitted_count")) or 0) > 0)
+    return dict(contracts=rows, partial=partial)
 
 
 def exchange_rate():
@@ -553,7 +725,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     and self.headers.get("Content-Type") == "application/json"
                     and self.path in ("/api/connect", "/api/view", "/api/disconnect",
                                           "/api/hub/connect", "/api/hub/view", "/api/hub/disconnect", "/api/hub/discover", "/api/hub/select",
-                                          "/api/review", "/api/confirm", "/api/payouts")):
+                                          "/api/review", "/api/confirm", "/api/payouts", "/api/contracts")):
                 return self.reply({}, 403)
             body = json.loads(raw)
             if self.path.startswith("/api/hub/"):
@@ -576,6 +748,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not key:
                     return self.reply({"error":"Reconnect Vast.ai to load payouts."},401)
                 return self.reply(get_payouts(key,span))
+            if self.path == "/api/contracts":
+                if not key:
+                    return self.reply({"error": "Connect a Vast.ai account to read contracts."}, 401)
+                mid = str(body.get("id", ""))
+                if not mid.isdigit():
+                    return self.reply({"error": "Choose a machine."}, 400)
+                return self.reply(contracts(key, mid))
             if self.path in ("/api/review","/api/confirm"):
                 return self.action(sid,key,body)
             saved = None

@@ -45,7 +45,7 @@ extension Color {
         let dark = scheme == .dark
         let backdrop: Color = inverted ? (dark ? .smoke : .graphite) : (dark ? .graphite : .pearl)
         let ink: Color = dark != inverted ? .smoke : .graphite
-        return content.padding(19).frame(maxWidth:.infinity,alignment:.leading)
+        return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
             .foregroundStyle(ink).background(backdrop,in:RoundedRectangle(cornerRadius:20,style:.continuous))
             .shadow(color:.black.opacity(dark ? 0 : 0.045),radius:7,y:4)
     }
@@ -80,37 +80,56 @@ enum Login: String, Identifiable {
     @Environment(\.scenePhase) private var phase
     @State private var login: Login?
     @State private var manage: Machine?
-    @State private var showAll = false
-    @State private var hour = false
+    @AppStorage("vitalsRange") private var vitalsRange = VitalsRange.live
     private var ink: Color { dark ? .smoke : .graphite }
     private var background: Color { dark ? .black : Color(white:0.90) }
     private var s: Snapshot { store.snapshot }
     private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } }
     var body: some View {
-        VStack(spacing:0) {
-            GeometryReader { geometry in
-                header(compact: geometry.size.width < 1040)
-                    .padding(.horizontal, 22)
-                    .frame(maxHeight: .infinity)
-            }
-            .frame(height: 67)
-            ScrollView {
-                VStack(alignment:.leading,spacing:15) {
-                    title
-                    if store.page != .vitals {
-                        if !store.warning.isEmpty { Text(store.warning).foregroundStyle(.orange) }
-                        if !store.receipt.isEmpty { Text(store.receipt).foregroundStyle(Color.moss) }
-                        ForEach(s.errors,id:\.self) { Text($0).foregroundStyle(.orange) }
+        GeometryReader { window in
+            let width = window.size.width
+            let gutter = max(24, min(76, width * 0.028))
+            let chartHeight = 200 + max(0, min(500, (window.size.height - 900) * 0.9))
+            VStack(spacing: 0) {
+                header(compact: width < 1040)
+                    .padding(.horizontal, gutter)
+                    .frame(height: 67)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 15) {
+                        title
+                        if store.page != .vitals {
+                            if !store.warning.isEmpty { Text(store.warning).foregroundStyle(.orange) }
+                            if !store.receipt.isEmpty { Text(store.receipt).foregroundStyle(Color.moss) }
+                            ForEach(s.errors, id: \.self) { Text($0).foregroundStyle(.orange) }
+                        }
+                        content(width: width - 2 * gutter, chartHeight: chartHeight)
+                        footer
                     }
-                    content
-                    footer
-                }.padding(.horizontal,24).padding(.bottom,26)
-            }.id(store.page)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, gutter)
+                    .padding(.bottom, 26)
+                }
+                .id(store.page)
+            }
         }
         .foregroundStyle(ink).tint(ink).background(background.ignoresSafeArea())
         .sheet(item:$login) { kind in SignInView(store:store,kind:kind) }
         .sheet(item:$manage) { machine in ManageView(store:store,host:machine) }
-        .task { await store.restoreConnections() }
+        .onOpenURL { url in
+            guard url.scheme == "vastmonitor", url.host == "widget" else { return }
+            switch url.path {
+            case "/overview": store.page = .overview
+            case "/fleet": store.page = .machines
+            case "/earnings": store.page = .earnings
+            case "/vitals": store.page = .vitals
+            default: break
+            }
+        }
+        .task {
+            WidgetPublishing.refreshCatalog()
+            AnomalyNotifier.shared.request()
+            await store.restoreConnections()
+        }
         .task {
             await store.updateRate()
             while !Task.isCancelled {
@@ -121,17 +140,20 @@ enum Login: String, Identifiable {
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                await store.pruneVitalsHistory()
                 if phase == .active && login == nil && manage == nil {
                     if store.vitalsSource != nil { await store.updateHistory() }
                     else if store.savedVitals { await store.restoreVitals() }
-                    if store.connected { await store.refresh() }
-                    else if store.savedVast { await store.restoreVast() }
+                    if !store.connected && store.savedVast { await store.restoreVast() }
                 }
+                if store.connected && login == nil && manage == nil { await store.refresh() }
             }
         }
     }
     private func header(compact: Bool) -> some View {
-        let account = store.connected ? "Account #" + s.account : "Connect Vast.ai"
+        let account = store.connected ? "Account #" + s.account :
+            store.loadingAccount ? "Restoring Vast.ai…" :
+            store.savedVast ? "Saved Vast.ai account" : "Connect Vast.ai"
         let labelTransition = AnyTransition.asymmetric(
             insertion: .opacity.combined(with: .offset(x: -5)),
             removal: .opacity
@@ -149,7 +171,7 @@ enum Login: String, Identifiable {
             HStack(spacing:1) {
                 ForEach(Page.allCases) { tab in
                     Button {
-                        withAnimation(reduce ? nil : .spring(duration:0.47,bounce:0.1)) { store.page = tab }
+                        store.page = tab
                     } label: {
                         HStack(spacing:6) {
                             Image(systemName:tab.symbol)
@@ -176,6 +198,7 @@ enum Login: String, Identifiable {
                     .accessibilityAddTraits(store.page == tab ? .isSelected : [])
                 }
             }.padding(4).background(dark ? Color.graphite : Color.pearl,in:Capsule())
+                .animation(reduce ? nil : .spring(duration: 0.47, bounce: 0.1), value: store.page)
             HStack(spacing:13) {
                 Button { changeTheme() } label: {
                     Image(systemName:dark ? "sun.max" : "moon").font(.title3)
@@ -190,7 +213,7 @@ enum Login: String, Identifiable {
                     }
                 }
                 .controlSize(.large)
-                .disabled(store.busy)
+                .disabled(store.busy || store.loadingAccount)
                 .help(account)
                 .accessibilityLabel(account)
             }.frame(maxWidth:.infinity,alignment:.trailing)
@@ -229,6 +252,16 @@ enum Login: String, Identifiable {
         dark.toggle()
         DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { overlay.removeFromSuperview() }
     }
+    private var updateLabel: String {
+        if store.page == .machines {
+            return s.machinesDate.map { "Updated " + $0.formatted(date: .omitted, time: .shortened) }
+                ?? "Machine data unavailable"
+        }
+        if store.page == .overview {
+            return "Updated " + s.date.formatted(date: .omitted, time: .shortened)
+        }
+        return "Updated " + s.date.formatted(date: .omitted, time: .shortened) + "  ·  UTC earnings days"
+    }
     private var title: some View {
         HStack(alignment:.center,spacing:12) {
             VStack(alignment:.leading,spacing:5) {
@@ -236,9 +269,14 @@ enum Login: String, Identifiable {
                     .font(.system(size:31,weight:.semibold)).tracking(-0.8)
                 if store.page != .vitals {
                     if store.connected {
-                        Text("Updated "+s.date.formatted(date:.omitted,time:.standard)+"  ·  UTC earnings days")
+                        Text(updateLabel)
                             .foregroundStyle(.secondary)
-                    } else { Text(store.restoringVast ? "Reconnecting to Vast.ai…" : "Vast.ai disconnected").foregroundStyle(.secondary) }
+                    } else {
+                        let message = store.loadingAccount ? "Restoring saved connection…" :
+                            store.vastNeedsApproval ? "Keychain approval required" :
+                            store.savedVast ? "Couldn’t reach saved account" : "Vast.ai disconnected"
+                        Text(message).foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer()
@@ -262,46 +300,89 @@ enum Login: String, Identifiable {
             }
         }.padding(.vertical,14)
     }
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(width: CGFloat, chartHeight: CGFloat) -> some View {
         if store.page != .vitals && !store.connected {
-            VStack(alignment:.leading,spacing:14) {
-                Label("Connect your host account",systemImage:"server.rack").font(.title2.weight(.medium))
-                Text("See your rented GPUs, earnings and payouts. Your key stays in memory until you disconnect or quit.")
-                Button("Connect Vast.ai") { login = .vast }.controlSize(.large)
-            }.panel()
+            if store.loadingAccount {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading your Vast.ai account").foregroundStyle(.secondary)
+                }.panel()
+            } else if store.savedVast {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Resume your saved Vast.ai connection").font(.title3.weight(.semibold))
+                    HStack {
+                        Button(store.vastNeedsApproval ? "Allow Keychain access…" : "Retry") {
+                            Task { await store.restoreVast(interactive: store.vastNeedsApproval) }
+                        }
+                        Button("Manage connection") { login = .vast }
+                    }
+                }.panel()
+            } else {
+                VStack(alignment:.leading,spacing:14) {
+                    Label("Connect your host account",systemImage:"server.rack").font(.title2.weight(.medium))
+                    Text("See your rented GPUs, earnings and payouts. Your key is stored in Keychain.")
+                    Button("Connect Vast.ai") { login = .vast }.controlSize(.large)
+                }.panel()
+            }
             if store.page == .overview { vitalsSummary }
         } else {
             switch store.page {
             case .overview:
+                let plotHeight = max(245, min(550, chartHeight * 0.72 + 55))
                 summary
-                HStack(alignment:.top,spacing:15) {
-                    IncomePlot(store:store)
-                    rental.frame(width:310)
+                HStack(alignment: .top, spacing: 15) {
+                    IncomePlot(store: store, height: plotHeight)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                    overviewSidebar
+                        .frame(width: max(290, min(495, width * 0.28)))
+                        .frame(maxHeight: .infinity, alignment: .top)
                 }
                 vitalsSummary
-                payouts
             case .vitals: vitals
             case .earnings:
                 breakdown
-                IncomePlot(store:store)
-                payouts
+                IncomePlot(store: store, height: min(430, max(290, chartHeight)))
                 ledger
+                payoutHistory
             case .machines: machines
             case .alerts: alerts
             }
         }
     }
     private var summary: some View {
-        let n = s.machines.compactMap(\.count).reduce(0,+)
-        let used = s.machines.compactMap(\.rented).reduce(0,+)
-        let known = n > 0 && s.machines.allSatisfy { $0.rented != nil && $0.count != nil }
-        return HStack(spacing:14) {
-            Figure(title:"Period earnings",value:store.money(s.summary?.total),caption:"Last \(s.span) days",lead:true)
-            Figure(title:"Today",value:store.money(s.days[s.last]?.total),caption:"Since 00:00 UTC")
-            Figure(title:"Account balance",value:store.money(s.balance),caption:"Vast.ai")
-            Figure(title:"Rented GPUs",value:known ? "\(used) / \(n)" : "—",caption:"\(s.machines.count) machines")
+        let total = s.machines.compactMap(\.count).reduce(0, +)
+        let rented = s.machines.compactMap(\.rented).reduce(0, +)
+        let known = s.machinesDate != nil && s.machines.allSatisfy { $0.rented != nil && $0.count != nil }
+        let count = s.machines.count
+        return HStack(spacing: 0) {
+            summaryMetric("Today", store.money(s.days[s.last]?.total), detail: "Since 00:00 UTC")
+            Divider().frame(height: 44)
+            summaryMetric("Period earnings", store.money(s.summary?.total), detail: "Last \(s.span) days")
+            Divider().frame(height: 44)
+            summaryMetric("Account balance", store.money(s.balance),
+                          detail: store.moneyUnit == "INR" ? "Vast.ai · INR estimate" : "Reported by Vast.ai")
+                .help("Reported balance " + store.money(s.balance, currency: "USD"))
+            Divider().frame(height: 44)
+            summaryMetric("GPUs rented", known ? "\(rented) / \(total)" : "—",
+                          detail: s.machinesDate == nil ? "Fleet unavailable" : count == 1 ? "1 machine" : "\(count) machines")
         }
+        .panel()
     }
+
+    private func summaryMetric(_ title: String, _ value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            Text(value).font(.system(size: 27, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+                .contentTransition(.numericText())
+                .animation(reduce ? nil : .easeOut(duration: 0.3), value: value)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     private var breakdown: some View {
         HStack(spacing:14) {
             Figure(title:"Period earnings",value:store.money(s.summary?.total),caption:"Last \(s.span) days",lead:true)
@@ -310,48 +391,69 @@ enum Login: String, Identifiable {
             Figure(title:"Bandwidth",value:store.money(s.summary?.network),caption:"Upload and download")
         }
     }
+    private var overviewSidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            rental
+            Divider()
+            payoutDetails
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .panel()
+    }
+
     private var rental: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("GPU rental").font(.title3.bold())
-            if s.machines.isEmpty { Text("No machines reported.") }
-            ForEach(s.machines.prefix(4)) { m in
-                HStack {
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(m.name).font(.headline).lineLimit(1)
-                        Text(m.status+"  ·  "+m.gpu).font(.caption)
+        VStack(alignment: .leading, spacing: 12) {
+            Label("GPU rental", systemImage: "server.rack")
+                .font(.title3.weight(.semibold))
+            if s.machines.isEmpty {
+                Text(s.machinesDate == nil ? "Machine data unavailable." : "No machines reported.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(s.machines.prefix(4)) { machine in
+                if machine.id != s.machines.first?.id { Divider() }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(machine.name).font(.headline).lineLimit(1)
+                            Text(machine.displayGPU + " · " + machine.status)
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Button("Manage") { manage = machine }
                     }
-                    Spacer()
-                    Button("Manage") { manage = m }
-                }
-                if let n = m.count, let used = m.rented {
-                    ProgressView(value:Double(used),total:Double(n))
-                    Text("\(used) of \(n) GPUs rented").font(.caption)
-                }
-                if s.machines.count == 1 {
-                    Divider()
-                    LabeledContent("GPU / hour",value:store.money(m.price,digits:3))
-                    LabeledContent("Minimum bid",value:store.money(m.bid,digits:3))
-                    LabeledContent("Reliability",value:measure(m.reliability,"%",digits:2))
-                    LabeledContent("Temperature",value:measure(m.temperature,"°C"))
+                    if let count = machine.count, let used = machine.rented {
+                        ProgressView(value: Double(used), total: Double(count))
+                            .accessibilityLabel("\(used) of \(count) GPUs rented")
+                        if s.machines.count > 1 {
+                            Text("\(used) of \(count) GPUs rented").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if s.machines.count == 1 {
+                        VStack(spacing: 6) {
+                            rentalDetail("GPU / hour", store.money(machine.price, digits: store.priceDigits))
+                            rentalDetail("Minimum bid", store.money(machine.bid, digits: store.priceDigits))
+                            rentalDetail("Reliability", measure(machine.reliability, "%", digits: 2))
+                            rentalDetail("Temperature", measure(machine.temperature, "°C"))
+                        }
+                        .padding(.top, 3)
+                    }
                 }
             }
             if s.machines.count > 4 { Button("All machines") { store.page = .machines } }
-        }.frame(minHeight:230,alignment:.topLeading).panel()
+        }
+    }
+
+    private func rentalDetail(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name).foregroundStyle(.secondary)
+            Spacer(minLength: 6)
+            Text(value).monospacedDigit()
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
     }
     private var machines: some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                TextField("Search machines, GPUs or locations",text:$store.query).textFieldStyle(.roundedBorder)
-                Picker("Status",selection:$store.statusFilter) {
-                    ForEach(["All","Rented","Partial","Idle","Online","Offline","Unknown"],id:\.self) { Text($0).tag($0) }
-                }.frame(width:155)
-            }
-            if store.machines.isEmpty { Text("No matching machines.") }
-            ForEach(store.machines) { machine in
-                Divider()
-                MachineRow(store:store,machine:machine) { manage = machine }
-            }
-        }.panel()
+        MachinesPage(store: store) { manage = $0 }
     }
     private var alerts: some View {
         VStack(alignment:.leading,spacing:15) {
@@ -374,12 +476,13 @@ enum Login: String, Identifiable {
     private var ledger: some View {
         VStack(alignment:.leading,spacing:12) {
             Text("Daily breakdown").font(.title3.bold())
-            Grid(alignment:.trailing,horizontalSpacing:24,verticalSpacing:9) {
+            Grid(alignment:.trailing,horizontalSpacing:22,verticalSpacing:9) {
                 GridRow {
                     Text("Date UTC").frame(maxWidth:.infinity,alignment:.leading)
                     Text("GPU rental")
                     Text("Storage")
-                    Text("Bandwidth")
+                    Text("Upload")
+                    Text("Download")
                     Text("Total")
                 }.foregroundStyle(.secondary)
                 ForEach(Array((s.first...s.last).reversed()),id:\.self) { day in
@@ -388,43 +491,85 @@ enum Login: String, Identifiable {
                         Text(utcDate(dayDate(day))).frame(maxWidth:.infinity,alignment:.leading)
                         Text(store.money(item?.gpu))
                         Text(store.money(item?.storage))
-                        Text(store.money(item?.network))
+                        Text(store.money(item?.upload))
+                        Text(store.money(item?.download))
                         Text(store.money(item?.total)).bold()
                     }
                 }
             }.monospacedDigit()
         }.panel()
     }
-    private var payouts: some View {
-        let show = showAll || store.page == .earnings
-        let paid = s.payouts.filter { $0.paid != nil }.map(\.amount).reduce(0,+)
-        let pending = s.payouts.filter { $0.paid == nil }.map(\.amount).reduce(0,+)
-        return VStack(alignment:.leading,spacing:13) {
-            HStack {
-                Text("Payouts").font(.title3.bold())
-                Spacer()
-                if !s.payouts.isEmpty { Text("Paid "+store.money(paid)+"   ·   Pending "+store.money(pending)) }
-            }
-            if s.payouts.isEmpty {
-                Text(s.errors.contains(where: { $0.hasPrefix("Payouts") }) ? "Payouts unavailable." : "No payout invoices in this period.")
-            }
-            ForEach(s.payouts.prefix(show ? s.payouts.count : 3)) { p in
-                Divider()
-                HStack {
-                    Text(utcDate(p.date)).frame(width:130,alignment:.leading)
-                    Text(p.method).frame(width:140,alignment:.leading)
-                    Text(p.paid.map { "Paid  ·  "+utcDate($0) } ?? "Pending")
-                    Spacer()
-                    Text(store.money(p.amount)).monospacedDigit().bold()
+    private var payoutHistory: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Label("Payout history", systemImage: "wallet.bifold").font(.title3.bold())
+                Spacer(minLength: 8)
+                if let payout = s.nextPayout {
+                    HStack(spacing: 8) {
+                        Text("Next payout").font(.caption).foregroundStyle(.secondary)
+                        Text(store.money(payout.amount)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Text("Pending").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                        Text(payout.method + " · Issued " + utcDate(payout.date))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if s.payoutsCheckedAt != nil {
+                    Text("No pending payout.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if store.page == .overview && s.payouts.count > 3 {
-                Button(showAll ? "Show less" : "All payouts") { showAll.toggle() }
+            if s.payouts.isEmpty {
+                Text(s.payoutsLoaded ? "No payouts in this period." : "Payout history unavailable.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Grid(alignment:.trailing,horizontalSpacing:22,verticalSpacing:9) {
+                    GridRow {
+                        Text("Date").frame(maxWidth:.infinity,alignment:.leading)
+                        Text("Invoice ID")
+                        Text("Paid date")
+                        Text("Service")
+                        Text("Amount")
+                    }.foregroundStyle(.secondary)
+                    ForEach(s.payouts.prefix(10)) { item in
+                        GridRow {
+                            Text(utcDate(item.date)).frame(maxWidth:.infinity,alignment:.leading)
+                            Text(item.id.isEmpty ? "—" : item.id)
+                            Text(item.paid.map { utcDate($0) } ?? "Pending")
+                                .foregroundStyle(item.paid == nil ? .secondary : .primary)
+                            Text(item.method)
+                            Text(store.money(item.amount)).bold()
+                        }
+                    }
+                }.monospacedDigit()
             }
         }.panel()
     }
+
+    private var payoutDetails: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Next payout", systemImage: "wallet.bifold")
+                .font(.title3.weight(.semibold))
+            if let payout = s.nextPayout {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Text(store.money(payout.amount))
+                            .font(.title2.weight(.semibold)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                        Text("Pending").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                    Text(payout.method + " · Issued " + utcDate(payout.date))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            } else if s.payoutsCheckedAt != nil {
+                Text("No pending payout.").foregroundStyle(.secondary)
+            } else {
+                Text("Payout information unavailable.").foregroundStyle(.secondary)
+            }
+        }
+    }
     private var vitals: some View {
-        VitalPanel(store:store,hour:$hour) { login = .vitals }
+        VitalPanel(store:store,range:$vitalsRange) { login = .vitals }
     }
     private var vitalsSummary: some View {
         VitalsSummary(store: store, connect: { login = .vitals }, openVitals: { store.page = .vitals })
@@ -437,26 +582,5 @@ enum Login: String, Identifiable {
             Spacer()
             Link("Vast.ai console ↗",destination:URL(string:"https://cloud.vast.ai/")!)
         }.font(.caption).foregroundStyle(.secondary).padding(.vertical,6)
-    }
-}
-
-@MainActor struct MachineRow: View {
-    @ObservedObject var store: Dashboard
-    let machine: Machine
-    let inspect: () -> Void
-    var body: some View {
-        HStack(spacing:16) {
-            VStack(alignment:.leading,spacing:4) {
-                Text(machine.name).bold()
-                Text("#"+machine.id+"  ·  "+machine.gpu).font(.caption)
-            }.frame(maxWidth:.infinity,alignment:.leading)
-            Text(machine.status)
-            Text((machine.rented.map { String($0) } ?? "–")+" / "+(machine.count.map { String($0) } ?? "–")+" rented")
-            Text(measure(machine.temperature,"°C"))
-            Text(measure(machine.reliability,"%",digits:2)+" reliable")
-            Text(store.money(machine.price,digits:3)+"/hr")
-            Text(store.money(store.snapshot.hosts[machine.id]?.total)).bold()
-            Button("Manage",action:inspect)
-        }.monospacedDigit()
     }
 }

@@ -12,7 +12,7 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
 
 @MainActor struct VitalPanel: View {
     @ObservedObject var store: Dashboard
-    @Binding var hour: Bool
+    @Binding var range: VitalsRange
     let connect: () -> Void
 
     @State private var container: String?
@@ -20,16 +20,33 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
     @State private var temperature: String?
     @State private var fan: String?
 
-    private var live: Bool { !hour && !store.ticks.isEmpty }
-    private var points: [Reading] { live ? store.ticks : store.history }
+    private var live: Bool { range.live && !store.ticks.isEmpty }
+    private var displayedRange: VitalsRange { range.live && !live ? .hour : range }
+    private var points: [Reading] {
+        if live { return store.ticks }
+        return historyPoints(store.archivedReadings + store.history, date: \.date)
+    }
     private var sample: Reading? { points.last }
-    private var latest: Reading? { store.reading }
+    private var latest: Reading? { store.reading ?? store.archivedReadings.last }
     private var dockerPoints: [ContainerReading] {
-        live ? store.ticks.compactMap(\.containers) : store.containerHistory
+        if live { return store.ticks.compactMap(\.containers) }
+        return historyPoints(store.archivedContainers + store.containerHistory, date: \.date)
     }
     private var window: VitalsWindow {
-        // Anchor the domain to the samples. A stalled stream keeps the same axes and data.
-        VitalsWindow(end: sample?.date ?? dockerPoints.last?.date ?? Date(), live: live)
+        VitalsWindow(end: live ? sample?.date ?? Date() : Date(), range: displayedRange)
+    }
+
+    private func historyPoints<Point>(_ readings: [Point], date: KeyPath<Point, Date>) -> [Point] {
+        let cutoff = Date().addingTimeInterval(-displayedRange.span)
+        var minutes: [Int: Point] = [:]
+        for reading in readings {
+            let time = reading[keyPath: date]
+            guard time >= cutoff else { continue }
+            let minute = Int(floor(time.timeIntervalSince1970 / 60))
+            if let old = minutes[minute], old[keyPath: date] > time { continue }
+            minutes[minute] = reading
+        }
+        return minutes.values.sorted { $0[keyPath: date] < $1[keyPath: date] }
     }
     private var containerNames: [String] {
         Set(dockerPoints.flatMap { $0.items.map(\.name) }).sorted()
@@ -47,12 +64,24 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
             if !store.restoreWarning.isEmpty {
                 Text(store.restoreWarning).font(.callout).foregroundStyle(.orange)
             }
-            if store.vitalsSource != nil {
-                if !hour && !live && !store.history.isEmpty {
+            if store.vitalsSource != nil || !store.archivedReadings.isEmpty {
+                if range.live && !live && !points.isEmpty {
                     Text("Showing 1-minute history while waiting for live readings.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !store.streamError.isEmpty && !hour {
+                if !range.live && range.span > 3600 {
+                    if let oldest = points.first, oldest.date > window.domain.lowerBound.addingTimeInterval(120) {
+                        Text("Saved history starts " + oldest.date.formatted(date: .abbreviated, time: .shortened) + ".")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if points.isEmpty {
+                        Text("The app stores up to 24 hours of readings as they arrive.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !store.archiveWarning.isEmpty {
+                    Text(store.archiveWarning).font(.caption).foregroundStyle(.orange)
+                }
+                if !store.streamError.isEmpty && range.live {
                     Text(store.streamError).font(.callout).foregroundStyle(.orange)
                 }
                 if !store.vitalsWarning.isEmpty {
@@ -97,7 +126,9 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                         }
                     }.font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(store.savedVitals ? "Last selected host" : "Connect a host to see system and container metrics.")
+                    Text(store.loadingHost ? "Restoring saved host connection…" :
+                         store.vitalsNeedsApproval ? "Keychain approval required" :
+                         store.savedVitals ? "Last selected host" : "Connect a host to see system and container metrics.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -118,20 +149,23 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 }
                 .disabled(store.connecting)
             }
-            if let source = store.vitalsSource {
-                let status = status(for: store, live: live, hour: hour)
-                VitalsStatus(label: status.label, color: status.color)
-                Picker("Time range", selection: $hour) {
-                    Text("Live").tag(false)
-                    Text("1 hour").tag(true)
+            if store.vitalsSource != nil || !store.archivedReadings.isEmpty {
+                Picker("Time range", selection: $range) {
+                    ForEach(VitalsRange.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 132)
+                .labelsHidden().frame(width: 118)
+            }
+            if let source = store.vitalsSource {
+                let status = status(for: store, live: live, range: range)
+                VitalsStatus(label: status.label, color: status.color)
                 Menu {
                     if let url = source.beszelPage {
                         Link("Open in Beszel", destination: url)
                     }
                     Button("Add or update host", action: connect)
-                    Button("Forget this host", role: .destructive) { store.disconnectVitals() }
+                    Button("Forget this host", role: .destructive) { Task { await store.disconnectVitals() } }
                 } label: {
                     Label("Vitals connection", systemImage: "ellipsis.circle")
                         .labelStyle(.iconOnly)
@@ -139,13 +173,15 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 .menuIndicator(.hidden)
                 .help("Vitals connection")
                 .disabled(store.connecting)
-            } else if store.connecting {
-                Text("Reconnecting…").foregroundStyle(.secondary)
+            } else if store.loadingHost {
+                ProgressView().controlSize(.small).accessibilityLabel("Restoring saved host")
             } else if store.savedVitals {
-                Button("Retry") { Task { await store.restoreVitals() } }
+                Button(store.vitalsNeedsApproval ? "Allow Keychain access…" : "Retry") {
+                    Task { await store.restoreVitals(interactive: store.vitalsNeedsApproval) }
+                }
                 Menu("Connection") {
                     Button("Add or update host", action: connect)
-                    Button("Forget connection", role: .destructive) { store.disconnectVitals() }
+                    Button("Forget connection", role: .destructive) { Task { await store.disconnectVitals() } }
                 }
             } else {
                 Button("Connect host", action: connect)
@@ -428,12 +464,12 @@ private struct SectionLabel: View {
     }
 }
 
-@MainActor private func status(for store: Dashboard, live: Bool, hour: Bool) -> (label: String, color: Color) {
-    if !hour && store.streamPaused { return ("Reconnecting", .orange) }
+@MainActor private func status(for store: Dashboard, live: Bool, range: VitalsRange) -> (label: String, color: Color) {
+    if range.live && store.streamPaused { return ("Reconnecting", .orange) }
     if live, let last = store.ticks.last, last.date.timeIntervalSinceNow >= -15 { return ("Live", .moss) }
     if live { return ("Stale", .orange) }
     if let last = store.history.last, last.date.timeIntervalSinceNow >= -180 {
-        return (hour ? "1 min samples" : "History · connecting", .secondary)
+        return (range.live ? "History · connecting" : "1 min samples", .secondary)
     }
     return (store.history.isEmpty ? "Waiting for readings" : "Stale", .orange)
 }
@@ -466,8 +502,12 @@ private struct VitalsStatus: View {
                 }
                 Spacer()
                 if store.vitalsSource != nil {
-                    let status = status(for: store, live: !store.ticks.isEmpty, hour: false)
+                    let status = status(for: store, live: !store.ticks.isEmpty, range: .live)
                     VitalsStatus(label: status.label, color: status.color)
+                    Button("View vitals", action: openVitals)
+                } else if store.loadingHost {
+                    ProgressView().controlSize(.small).accessibilityLabel("Restoring saved host")
+                } else if store.savedVitals {
                     Button("View vitals", action: openVitals)
                 } else {
                     Button("Connect host", action: connect)
@@ -476,9 +516,15 @@ private struct VitalsStatus: View {
             if store.vitalsSource != nil {
                 if let reading = store.reading {
                     metrics(reading)
+                    if !reading.gpus.isEmpty { gpuTable(reading) }
                 } else {
                     Text("Waiting for readings from the host.").foregroundStyle(.secondary)
                 }
+            } else if store.loadingHost {
+                Text("Restoring saved host connection…").font(.callout).foregroundStyle(.secondary)
+            } else if store.savedVitals {
+                Text(store.vitalsNeedsApproval ? "Keychain approval required" : "Saved host unavailable")
+                    .font(.callout).foregroundStyle(.secondary)
             } else {
                 Text("See CPU, RAM, GPUs, Docker and network activity from your host.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -489,19 +535,97 @@ private struct VitalsStatus: View {
 
     private func metrics(_ reading: Reading) -> some View {
         let newestContainers = reading.containers ?? store.containerHistory.last
-        let network = [reading.network(1), reading.network(0)].compactMap { $0 }
-        return HStack(alignment: .top, spacing: 9) {
-            tile("CPU", "cpu", cpuColor, .percent, reading.cpu)
-            tile("RAM", "memorychip", memoryColor, .percent, reading.ramPercent,
-                 detail: VitalsUnit.capacity.format(reading.ramUsed))
-            tile("Busiest GPU", "gpu", gpuColor, .percent, reading.peakGPU,
-                 detail: reading.gpus.isEmpty ? nil : "\(reading.gpus.count) GPUs")
-            tile("Root disk", "internaldrive", diskColor, .percent, reading.diskPercent)
-            tile("Network", "network", cpuColor, .rate, network.isEmpty ? nil : network.reduce(0, +),
-                 detail: "Receive + send")
-            tile("Docker", "shippingbox", dockerColor, .count, newestContainers.map { Double($0.items.count) },
-                 detail: "Reporting")
+        let received = reading.network(1), sent = reading.network(0)
+        let traffic = [received, sent].compactMap { $0 }
+        let powers = reading.gpus.values.compactMap { number($0["p"]) }
+        let hottest = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
+        let gpuDetail: String? = reading.gpus.isEmpty ? nil :
+            "\(reading.gpus.count) GPU\(reading.gpus.count == 1 ? "" : "s")" +
+            (hottest.map { " · " + measure($0, " °C") } ?? "")
+        let memory: String? = reading.ramUsed.map { used in
+            if let total = reading.ramTotal, total > 0 {
+                return measure(used, "") + " / " + VitalsUnit.capacity.format(total)
+            }
+            return VitalsUnit.capacity.format(used)
         }
+        let disk: String? = reading.diskUsed.map { used in
+            if let total = reading.diskTotal, total > 0 {
+                return measure(used, "") + " / " + measure(total, " GiB")
+            }
+            return measure(used, " GiB")
+        }
+        let speed = [received.map { "↓ " + VitalsUnit.rate.format($0) },
+                     sent.map { "↑ " + VitalsUnit.rate.format($0) }]
+            .compactMap { $0 }.joined(separator: " · ")
+        let tiles = Group {
+            tile("CPU", "cpu", cpuColor, .percent, reading.cpu,
+                 detail: reading.load(0).map { "Load " + measure($0, "", digits: 2) })
+            tile("RAM", "memorychip", memoryColor, .percent, reading.ramPercent, detail: memory)
+            tile("Busiest GPU", "gpu", gpuColor, .percent, reading.peakGPU, detail: gpuDetail)
+            tile("GPU power", "bolt", gpuColor, .watts, powers.isEmpty ? nil : powers.reduce(0, +),
+                 detail: powers.isEmpty ? nil : powers.count > 1 ? "Combined draw" : "Reported draw")
+            tile("Root disk", "internaldrive", diskColor, .percent, reading.diskPercent, detail: disk)
+            tile("Network", "network", cpuColor, .rate, traffic.isEmpty ? nil : traffic.reduce(0, +),
+                 detail: speed.isEmpty ? nil : speed)
+            tile("Docker", "shippingbox", dockerColor, .count, newestContainers.map { Double($0.items.count) },
+                 detail: "reporting")
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 9) { tiles }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 4),
+                      alignment: .leading, spacing: 9) { tiles }
+        }
+    }
+
+    private func gpuTable(_ reading: Reading) -> some View {
+        let ids = reading.gpus.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let powers = ids.compactMap { number(reading.gpus[$0]?["p"]) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Latest GPU readings").font(.subheadline.weight(.semibold))
+                Text(reading.date, format: .dateTime.hour().minute().second())
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Spacer(minLength: 8)
+                if !powers.isEmpty {
+                    Text(powers.count == ids.count ? "Combined draw" : "Reported draw (\(powers.count)/\(ids.count))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(VitalsUnit.watts.format(powers.reduce(0, +)))
+                        .font(.caption.weight(.semibold)).monospacedDigit()
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
+                GridRow {
+                    Text("Device").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Utilization")
+                    Text("VRAM")
+                    Text("Temperature")
+                    Text("Power")
+                }.font(.caption).foregroundStyle(.secondary)
+                ForEach(ids, id: \.self) { id in
+                    GridRow {
+                        Text(gpuTitle(id, reading)).lineLimit(1).help(gpuTitle(id, reading))
+                        Text(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])))
+                        Text(vramDetail(reading, id))
+                        Text(VitalsUnit.temperature.format(reading.gpuTemperature(id)))
+                        Text(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])))
+                    }.font(.caption).monospacedDigit()
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func gpuTitle(_ id: String, _ reading: Reading) -> String {
+        let label = text(reading.gpus[id]?["n"])
+        let suffix = " " + id
+        let model = label.hasSuffix(suffix) ? String(label.dropLast(suffix.count)) : label
+        return model.isEmpty ? "GPU \(id)" : "GPU \(id) · \(model)"
+    }
+
+    private func vramDetail(_ reading: Reading, _ id: String) -> String {
+        guard let used = number(reading.gpus[id]?["mu"]), let total = number(reading.gpus[id]?["mt"]),
+              total > 0 else { return "—" }
+        return measure(used / 1024, "") + " / " + VitalsUnit.capacity.format(total / 1024)
     }
 
     private func tile(_ title: String, _ icon: String, _ color: Color, _ unit: VitalsUnit,
@@ -514,7 +638,7 @@ private struct VitalsStatus: View {
             }
         }
         .lineLimit(1).minimumScaleFactor(0.74)
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+        .frame(minWidth: 124, maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
         .padding(10)
         .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
     }

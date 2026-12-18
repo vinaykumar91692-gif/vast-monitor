@@ -13,7 +13,7 @@ private func bytesPerSecond(_ row: Row, index: Int, key: String = "b", legacy: S
     return number(row[legacy]).map { $0 * mebibyte }
 }
 
-struct ContainerCounter {
+struct ContainerCounter: Codable, Sendable {
     let name: String
     let cpu, memory, sent, received: Double?
 
@@ -29,7 +29,7 @@ struct ContainerCounter {
     }
 }
 
-struct ContainerReading {
+struct ContainerReading: Codable, Sendable {
     let date: Date
     let items: [ContainerCounter]
 

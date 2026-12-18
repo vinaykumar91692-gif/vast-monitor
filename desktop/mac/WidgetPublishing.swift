@@ -1,0 +1,95 @@
+import Foundation
+import WidgetKit
+import os
+
+@MainActor enum WidgetPublishing {
+    private static var saved: [MonitorWidget: Date] = [:]
+    private static var reloaded: [MonitorWidget: Date] = [:]
+    private static let logger = Logger(subsystem: "local.vastmonitor.desktop", category: "widgets")
+
+    static func refreshCatalog() {
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    static func account(_ snapshot: Snapshot, currency: String, rate: Double, force: Bool = false) {
+        let machines = snapshot.machines
+        let machinesAvailable = snapshot.machinesDate != nil
+        let total = machinesAvailable && machines.allSatisfy { $0.count != nil }
+            ? machines.compactMap(\.count).reduce(0, +) : nil
+        let rented = machinesAvailable && machines.allSatisfy { $0.rented != nil }
+            ? machines.compactMap(\.rented).reduce(0, +) : nil
+        let offline = machinesAvailable && machines.allSatisfy { $0.online != nil }
+            ? machines.filter { $0.online == false }.count : nil
+        let factor = currency == "INR" ? rate : 1
+        let today = snapshot.days[snapshot.last].map { $0.total * factor }
+
+        if let timestamp = snapshot.machinesDate {
+            write(WidgetData(updated: timestamp, totalGPUs: total, rentedGPUs: rented,
+                             machines: machines.count, offline: offline), for: .fleet, force: force)
+        }
+        if !snapshot.errors.contains(where: { $0.hasPrefix("Earnings · ") }) {
+            let days = ((snapshot.last - 6)...snapshot.last).map { day in snapshot.days[day].map { $0.total * factor } }
+            let known = days.compactMap { $0 }
+            write(WidgetData(updated: snapshot.date, currency: currency, today: today,
+                             week: known.isEmpty ? nil : known.reduce(0, +), days: days),
+                  for: .earnings, force: force)
+        }
+
+        let onlyMachine = machines.count == 1 ? machines.first : nil
+        write(WidgetData(updated: snapshot.date, totalGPUs: total, rentedGPUs: rented,
+                         machines: machinesAvailable ? machines.count : nil, offline: offline,
+                         currency: currency, today: today, temperature: machines.compactMap(\.temperature).max(),
+                         balanceUSD: snapshot.balance, pendingPayout: snapshot.nextPayout.map { $0.amount * factor },
+                         balanceInCurrency: snapshot.balance.map { $0 * factor },
+                         payoutMethod: snapshot.nextPayout?.method, payoutChecked: snapshot.payoutsCheckedAt != nil,
+                         gpuModel: onlyMachine.flatMap { $0.gpu.isEmpty ? nil : $0.displayGPU },
+                         listingRate: onlyMachine?.price.map { $0 * factor }, reliability: onlyMachine?.reliability),
+              for: .overview, force: force)
+    }
+
+    static func vitals(_ reading: Reading, force: Bool = false) {
+        let temperature = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
+        let stored = write(WidgetData(updated: reading.date, temperature: temperature,
+                                      gpu: reading.peakGPU, cpu: reading.cpu, ram: reading.ramPercent),
+                           for: .vitals, force: force)
+        if stored { reload(.overview, force: force) }
+    }
+
+    static func clear(_ widget: MonitorWidget) {
+        guard let url = widget.cacheURL else { return }
+        saved[widget] = nil
+        reloaded[widget] = nil
+        do {
+            try FileManager.default.removeItem(at: url)
+            WidgetCenter.shared.reloadTimelines(ofKind: widget.kind)
+            if widget == .vitals { reload(.overview, force: true) }
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return
+        } catch {
+            logger.error("Unable to remove widget data for \(widget.rawValue, privacy: .public)")
+        }
+    }
+
+    @discardableResult
+    private static func write(_ data: WidgetData, for widget: MonitorWidget, force: Bool) -> Bool {
+        guard let url = widget.cacheURL,
+              force || data.updated.timeIntervalSince(saved[widget] ?? .distantPast) >= 59 else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(data).write(to: url, options: .atomic)
+            saved[widget] = data.updated
+            reload(widget, force: force)
+            return true
+        } catch {
+            logger.error("Unable to write widget data for \(widget.rawValue, privacy: .public)")
+            return false
+        }
+    }
+
+    private static func reload(_ widget: MonitorWidget, force: Bool) {
+        guard force || Date().timeIntervalSince(reloaded[widget] ?? .distantPast) >= 900 else { return }
+        reloaded[widget] = Date()
+        WidgetCenter.shared.reloadTimelines(ofKind: widget.kind)
+    }
+}
