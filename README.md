@@ -85,6 +85,7 @@ macOS stores saved connections in a private file (`~/Library/Application Support
 | **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
 | **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
 | **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, and appearance / currency / period controls. Saved on each device. |
+| **Updates** | Installed version, **Check for updates** against the latest GitHub release, Download / release-notes links when a newer version exists, and a **Check automatically** toggle (on by default). Present in the macOS, Windows and Linux apps. |
 
 ### System vitals in the Overview
 

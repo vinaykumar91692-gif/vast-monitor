@@ -45,7 +45,7 @@ struct MonitorTimeline: TimelineProvider {
                 if staleAt > now { transitions.insert(staleAt) }
             }
             let entries = transitions.sorted().map { MonitorEntry(date: $0, data: data, vitals: vitals) }
-            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(300))))
         }
     }
 

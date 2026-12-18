@@ -129,6 +129,7 @@ enum Login: String, Identifiable {
             WidgetPublishing.refreshCatalog()
             AnomalyNotifier.shared.request()
             await store.restoreConnections()
+            if UpdateChecker.autoCheck { await UpdateChecker.shared.check() }
         }
         .task {
             await store.updateRate()

@@ -4,6 +4,18 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-18
+
+### Added
+- **Settings → Updates in all three apps** (macOS, native Windows, Linux client): shows the installed version, a **Check for updates** button that compares it with the latest release published on GitHub, **Download** / **Release notes** links when a newer version exists, and a **Check automatically** toggle (on by default) that runs the check at launch.
+  - Linux client: new `GET /api/updates` endpoint (anonymous server-side GitHub lookup, cached 30 minutes).
+  - macOS: `UpdateChecker` (`desktop/mac/UpdateChecker.swift`), auto-checked on launch, panel on the Settings page.
+  - Native Windows app: `UpdateChecker` (`desktop/native/Updates.cs`), `autoUpdate` stored in `native.json`, buttons open the download in the default browser.
+
+### Changed
+- macOS widgets now ask WidgetKit to refresh every **5 minutes** instead of 15 while the app is closed (`.after(now + 300)`), so “Updated …” stays closer to the clock.
+
+
 ## [0.2.8] - 2026-12-18
 
 ### Fixed

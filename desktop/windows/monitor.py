@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -509,6 +509,33 @@ def exchange_rate():
         return {k:RATE[k] for k in ("rate","date") if k in RATE}
 
 
+UPDATE = {}
+
+
+def latest_release():
+    """Latest published GitHub release, cached for 30 minutes (public request, no credentials)."""
+    with RATE_LOCK:
+        now = time.monotonic()
+        if now >= UPDATE.get("retry", 0):
+            try:
+                request = urllib.request.Request(
+                    "https://api.github.com/repos/vinaykumar91692-gif/vast-monitor/releases/latest",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "VastMonitor/" + VERSION})
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    data = json.loads(response.read(65536))
+                tag = str(data.get("tag_name") or "").strip().lstrip("vV")
+                assets = {a.get("name"): a.get("browser_download_url") for a in data.get("assets") or [] if isinstance(a, dict)}
+                UPDATE.update(latest=tag, page=data.get("html_url"),
+                              asset=assets.get("Vast-Monitor-Linux-x64.tar.gz"), error=None, retry=now + 1800)
+            except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+                UPDATE.update(retry=now + 120, error="Could not reach GitHub.")
+        out = {"current": VERSION}
+        for key in ("latest", "page", "asset", "error"):
+            if UPDATE.get(key):
+                out[key] = UPDATE[key]
+        return out
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def action(self,sid,key,body):
         if not key:
@@ -710,6 +737,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.stream_vitals()
         if self.valid_host() and self.path == "/api/rate":
             return self.reply(exchange_rate())
+        if self.valid_host() and self.path == "/api/updates":
+            return self.reply(latest_release())
         if not self.valid_host() or self.path not in paths:
             return self.reply({}, 404)
         file, mime = paths[self.path]

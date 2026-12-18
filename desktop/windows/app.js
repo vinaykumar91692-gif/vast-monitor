@@ -457,7 +457,7 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
 function settingsPage() {
@@ -478,11 +478,45 @@ function settingsPage() {
   <div class="divider"></div>
   <h2>Refresh</h2>
   ${row('refreshMinutes', 'Dashboard refresh', 'How often account, machines and earnings reload.', 1, 60, 'min')}
+  <div class="divider"></div>
+  <h2>Updates</h2>
+  <div class="setRow"><span><b>Vast Monitor <span id="versionNow"></span></b><small class="hint" id="updateStatus">Check whether a newer release is published on GitHub.</small></span><button type="button" class="pill" id="checkUpdates">Check for updates</button></div>
+  <div class="setRow" id="updateRow" hidden><span><b id="updateTitle"></b><small class="hint" id="updateDetail"></small></span><a class="pill" id="updateLink" target="_blank" rel="noopener">Download</a></div>
+  ${check('autoUpdate', 'Check automatically', 'Look for a newer release when the app starts.')}
   <p class="hint">Theme, currency and period are set from the header. Host connections are managed from Vitals.</p>
  </section>`;
 }
+function versionNewer(latest, current) {
+ const a = String(latest || '').split('.').map(Number), b = String(current || '').split('.').map(Number);
+ for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x > y; }
+ return false;
+}
+async function checkUpdates(manual) {
+ const status = $('#updateStatus'), btn = $('#checkUpdates'), row = $('#updateRow');
+ if (!status || !btn) return;
+ if (manual) { btn.disabled = true; status.textContent = 'Checking…'; }
+ try {
+  const response = await fetch('/api/updates', {cache: 'no-store'});
+  const info = await response.json();
+  if ($('#versionNow')) $('#versionNow').textContent = info.current || '';
+  if (info.latest && versionNewer(info.latest, info.current)) {
+   $('#updateTitle').textContent = 'Version ' + info.latest + ' is available';
+   $('#updateDetail').textContent = 'You are on ' + info.current + '.';
+   $('#updateLink').href = info.asset || info.page || '#';
+   row.hidden = false;
+   status.textContent = 'Update available.';
+  } else {
+   row.hidden = true;
+   status.textContent = info.latest ? "You're on the latest version." : (info.error || 'Could not check for updates.');
+  }
+ } catch { status.textContent = 'Could not check for updates.'; }
+ finally { btn.disabled = false; }
+}
 function bindSettings() {
  const box = $('#page');
+ const updateBtn = box.querySelector('#checkUpdates');
+ if (updateBtn) updateBtn.addEventListener('click', () => checkUpdates(true));
+ if (settings.autoUpdate) checkUpdates(false);
  box.querySelectorAll('input[data-set]').forEach(input => {
   input.addEventListener('change', () => {
    const key = input.dataset.set, v = Number(input.value), lo = +input.min, hi = +input.max;

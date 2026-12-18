@@ -68,6 +68,8 @@ struct AlertRules {
     @AppStorage(SettingKey.cooldown) private var cooldown = 6.0
     @AppStorage(SettingKey.refresh) private var refreshMinutes = 1.0
     @AppStorage(SettingKey.poll) private var pollSeconds = 2.0
+    @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
+    @ObservedObject private var updates = UpdateChecker.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -132,6 +134,33 @@ struct AlertRules {
                     }
                 }.panel()
             }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Updates").font(.title3.bold())
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Vast Monitor \(UpdateChecker.currentVersion)")
+                        Text(updates.message ?? "Check whether a newer release is published on GitHub.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    if updates.checking { ProgressView().controlSize(.small) }
+                    Button(updates.checking ? "Checking…" : "Check for updates") {
+                        Task { await updates.check() }
+                    }.disabled(updates.checking)
+                }
+                if let update = updates.update {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle")
+                        Text("Version \(update.version) is available.").font(.callout.weight(.medium))
+                        Spacer()
+                        Link("Download", destination: update.url).buttonStyle(.borderedProminent)
+                        Link("Release notes", destination: update.page).foregroundStyle(.secondary)
+                    }
+                }
+                Divider()
+                toggle("Check automatically", "Look for a newer release when Vast Monitor starts.", isOn: $autoUpdate)
+            }.panel()
         }
     }
 

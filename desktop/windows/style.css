@@ -366,3 +366,6 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
 .setVal em{font-style:normal;min-width:20px}
 .setToggle{min-width:54px;justify-content:center;height:30px;padding:0 12px}
 .setToggle[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+
+.setRow[hidden]{display:none}
+a.pill{text-decoration:none;display:inline-flex;align-items:center}

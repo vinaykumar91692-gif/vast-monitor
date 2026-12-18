@@ -24,6 +24,7 @@ public sealed class MainWindow : Window
     Reading? reading;
     string? hostError;
     readonly AlertNotifier notifier = new();
+    readonly UpdateChecker updates = new();
     readonly List<Reading> vitalsHistory = new();
     Button notifyBtn = null!, themeBtn = null!;
     ScrollViewer? scrollHost;
@@ -252,6 +253,7 @@ public sealed class MainWindow : Window
         refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Clamp(store.RefreshMinutes, 1, 60)) };
         refreshTimer.Tick += (_, _) => { if (api != null && !busy) _ = RefreshAsync(); };
         refreshTimer.Start();
+        if (store.AutoUpdate) _ = updates.CheckAsync();
     }
 
     async Task LoadRateAsync()
@@ -986,10 +988,58 @@ public sealed class MainWindow : Window
         row.Children.Add(displayBox);
         sp.Children.Add(row);
 
+        var upd = new StackPanel { Spacing = 11 };
+        upd.Children.Add(Ui.T("Updates", 16.5, FontWeight.Bold));
+        var upRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var upLeft = new StackPanel { Spacing = 1 };
+        upLeft.Children.Add(Ui.T("Vast Monitor " + UpdateChecker.Current, 13.5, FontWeight.Medium));
+        upLeft.Children.Add(Ui.T(updates.Message ?? "Check whether a newer release is published on GitHub.", 12, fg: Ui.MutedBrush, wrap: true));
+        upRow.Children.Add(upLeft);
+        Button? checkBtn = null;
+        checkBtn = Ui.Btn("Check for updates", async () =>
+        {
+            if (checkBtn != null) checkBtn.IsEnabled = false;
+            await updates.CheckAsync();
+            if (page == "settings") Render();
+        }, false, 12);
+        checkBtn.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(checkBtn, 1);
+        upRow.Children.Add(checkBtn);
+        upd.Children.Add(upRow);
+        if (updates.Update is { } found)
+        {
+            var linkRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+            linkRow.Children.Add(Ui.T($"Version {found.Version} is available.", 13.5, FontWeight.Medium));
+            var download = Ui.Btn("Download", () => OpenLink(found.Url), true, 12);
+            download.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(download, 1);
+            linkRow.Children.Add(download);
+            var notes = Ui.Btn("Release notes", () => OpenLink(found.Page), false, 12);
+            notes.Margin = new Thickness(8, 0, 0, 8);
+            notes.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(notes, 2);
+            linkRow.Children.Add(notes);
+            upd.Children.Add(linkRow);
+        }
+        upd.Children.Add(Ui.Divider());
+        upd.Children.Add(ToggleRow("Check automatically", "Look for a newer release when Vast Monitor starts.", store.AutoUpdate, v =>
+        {
+            store.AutoUpdate = v;
+            SaveSettings();
+        }));
+        sp.Children.Add(Ui.Box(upd));
+
         pageHost.Children.Add(sp);
     }
 
     void SaveSettings() => Store.Save(store);
+
+    static void OpenLink(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { /* ignore an unavailable browser */ }
+    }
 
     Control ToggleRow(string title, string detail, bool value, Action<bool> set)
     {
