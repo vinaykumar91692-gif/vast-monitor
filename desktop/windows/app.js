@@ -93,6 +93,8 @@ function applyThemePalette() {
  const glassScrim = palette.id === 'graphite' ? 0 : Math.min(0.6, glassT * (dark ? 0.55 : 0.45));
  const glassTotal = 1 - (1 - glassValue) * (1 - glassScrim);
  root.setProperty('--glass-color', '#' + mixHex(dark ? '000000' : 'ffffff', panel, glassTotal > 1e-6 ? glassValue / glassTotal : 1));
+ // Blur follows the single slider: 0 % = 16 px frosted, 100 % = crystal clear.
+ root.setProperty('--glass-blur', Math.max(0, 16 * (1 - glassT)).toFixed(1) + 'px');
  root.setProperty('--glass-mix', Math.round(Math.min(1, glassTotal) * 100) + '%');
  if (palette.id === 'graphite') {
   root.setProperty('--control', dark ? '#1f201c' : '#e9eae7');
@@ -508,7 +510,6 @@ let lastVitals = null, notified = {}, notifyPrimed = false;
 const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
-document.documentElement.style.setProperty('--glass-blur', Math.max(0, Number(settings.glassBlur ?? 16)) + 'px');
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
 function themesHtml() {
  if (!themeList.length) return '<h2>Themes</h2><p class="hint">Loading theme previews…</p>';
@@ -531,8 +532,7 @@ async function loadThemes() {
 }
 function settingsPage() {
  const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
- const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 16)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 16)} px</em></span></div>`
-  + `<div class="setRow"><span><b>Glass transparency</b><small class="hint">How much of the wallpaper shows through glass panels. 100 % is nearly clear.</small></span><span class="setVal"><input type="range" id="glassTransRange" min="0" max="100" step="1" value="${Number(settings.glassTransparency ?? 0)}" style="width:170px"><em id="glassTransVal">${Number(settings.glassTransparency ?? 0)} %</em></span></div>`;
+ const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass transparency</b><small class="hint">One slider for the glass: 0 % is the default frosted glass, 100 % is nearly clear with no blur.</small></span><span class="setVal"><input type="range" id="glassTransRange" min="0" max="100" step="1" value="${Number(settings.glassTransparency ?? 0)}" style="width:170px"><em id="glassTransVal">${Number(settings.glassTransparency ?? 0)} %</em></span></div>`;
  const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
  return `<section class="panel settings"><h2>Alerts</h2>
   ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
@@ -624,13 +624,6 @@ function bindSettings() {
   const v = Math.max(0, Math.min(100, Number(transRange.value) || 0));
   settings.glassTransparency = v; saveSettings(); applyThemePalette();
   const val = box.querySelector('#glassTransVal'); if (val) val.textContent = v + ' %';
- });
- const blurRange = box.querySelector('#glassBlurRange');
- if (blurRange) blurRange.addEventListener('input', () => {
-  const v = Math.max(0, Math.min(48, Number(blurRange.value) || 0));
-  settings.glassBlur = v; saveSettings();
-  document.documentElement.style.setProperty('--glass-blur', v + 'px');
-  const val = box.querySelector('#glassBlurVal'); if (val) val.textContent = v + ' px';
  });
  box.querySelectorAll('input[data-set]').forEach(input => {
   input.addEventListener('change', () => {

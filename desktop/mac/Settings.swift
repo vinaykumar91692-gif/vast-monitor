@@ -70,7 +70,6 @@ struct AlertRules {
     @AppStorage(SettingKey.poll) private var pollSeconds = 2.0
     @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
     @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
-    @AppStorage("glassBlur") private var glassBlur = 16.0
     @AppStorage("glassTransparency") private var glassTransparency = 0.0
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var confirmInstall = false
@@ -124,21 +123,12 @@ struct AlertRules {
                     if themeID != "graphite" {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("Glass blur")
-                                Spacer()
-                                Text("\(Int(glassBlur)) pt").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            Slider(value: $glassBlur, in: 0...48).frame(maxWidth: 280)
-                            Text("Blur behind glass panels. 0 pt keeps them crystal clear.").font(.caption).foregroundStyle(.secondary)
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
                                 Text("Glass transparency")
                                 Spacer()
                                 Text("\(Int(glassTransparency)) %").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                             Slider(value: $glassTransparency, in: 0...100).frame(maxWidth: 280)
-                            Text("How much of the wallpaper shows through glass panels. 100 % is nearly clear.").font(.caption).foregroundStyle(.secondary)
+                            Text("One slider for the glass: 0 % is the default frosted glass, 100 % is nearly clear with no blur.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Text("Theme and header art are chosen below.").font(.caption).foregroundStyle(.secondary)

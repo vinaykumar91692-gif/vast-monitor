@@ -4,6 +4,13 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-19
+
+### Changed
+- **One Glass slider.** Glass blur and Glass transparency are now a single **Glass transparency** slider (0–100 %) on macOS, Windows and Linux. Blur follows the slider: 0 % is the default frosted glass (16 pt / 16 px), 100 % is nearly clear with no blur behind panels. The separate Glass blur control is gone from macOS and Linux settings; the native Windows app already had the single slider.
+- The slider now visibly changes the glass as it moves in both appearances: tint strength drops toward 12 % and the blur eases out, while the reader scrim keeps text readable.
+
+
 ## [0.2.19] - 2026-12-19
 
 ### Added

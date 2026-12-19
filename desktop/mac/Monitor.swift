@@ -62,7 +62,7 @@ struct BlurredWallpaper<S: Shape>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.monitorTheme) private var theme
     @Environment(\.vmCanvas) private var canvas
-    @AppStorage("glassBlur") private var glassBlur = 16.0
+    @AppStorage("glassTransparency") private var glassTransparency = 0.0
     let shape: S
 
     var body: some View {
@@ -75,7 +75,8 @@ struct BlurredWallpaper<S: Shape>: View {
                 // the wallpaper's top-left, so the picture behind the glass lines up exactly.
                 Image(nsImage: wallpaper).resizable().scaledToFill()
                     .frame(width: canvas.size.width, height: canvas.size.height)
-                    .blur(radius: max(0, glassBlur), opaque: true)
+                    // Blur follows the single Glass transparency slider: 0 % = 16 pt frosted, 100 % = crystal clear.
+                    .blur(radius: max(0, 16 * (1 - min(100, max(0, glassTransparency)) / 100)), opaque: true)
                     .offset(x: canvas.origin.x - origin.x, y: canvas.origin.y - origin.y)
             }
         }
