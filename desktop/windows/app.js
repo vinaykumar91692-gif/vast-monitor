@@ -70,7 +70,8 @@ function mixHex(a, b, t) {
  return [ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 }
 function applyThemePalette() {
- const root = document.documentElement.style;
+ const html = document.documentElement;
+ const root = html.style;
  const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim'];
  for (const p of props) root.removeProperty(p);
  const palette = themeList.find(t => t.id === chosenTheme) || themeList[0];
@@ -93,7 +94,9 @@ function applyThemePalette() {
   root.setProperty('--muted', '#' + mixHex(panel, dark ? 'dfe0dd' : '161714', 0.56));
   root.setProperty('--line', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.14 : 0.13));
  }
- root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}-${dark ? 'dark' : 'light'}.jpg")`);
+ html.dataset.vastTheme = palette.id;
+ if (palette.id === 'graphite') root.setProperty('--bg-image', 'none');
+ else root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}-${dark ? 'dark' : 'light'}.jpg")`);
  root.setProperty('--bg-scrim', 'transparent');
 }
 function setTheme(theme) {
@@ -517,6 +520,7 @@ async function loadThemes() {
 }
 function settingsPage() {
  const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
+ const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 24)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 24)} px</em></span></div>`;
  const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
  return `<section class="panel settings"><h2>Alerts</h2>
   ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
@@ -535,7 +539,7 @@ function settingsPage() {
   ${row('refreshMinutes', 'Dashboard refresh', 'How often account, machines and earnings reload.', 1, 60, 'min')}
   <div class="divider"></div>
   ${themesHtml()}
-  <div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 24)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 24)} px</em></span></div>
+  ${blurRow}
   <div class="divider"></div>
   <h2>Updates</h2>
   <div class="setRow"><span><b>Vast Monitor <span id="versionNow"></span></b><small class="hint" id="updateStatus">Check whether a newer release is published on GitHub.</small></span><button type="button" class="pill" id="checkUpdates">Check for updates</button></div>

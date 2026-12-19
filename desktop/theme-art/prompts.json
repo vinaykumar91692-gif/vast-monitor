@@ -12,8 +12,8 @@
     "height": 512,
     "prompt": "Wide panoramic desktop app header banner, abstract data-dashboard art. On the right, sleek floating graphite glass panels with thin silver bar charts, glowing white line graph, soft frosted arcs, subtle grid lines, tiny light particles. Monochrome charcoal black, slate grey and pearl silver palette, cinematic soft highlights, premium minimal tech product aesthetic. The left 40% is clean near-black empty space fading into charcoal. No text, no numbers, no logos, no watermark.",
     "asset_source": "generated",
-    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
-    "wallpaper_prompt": "Wide desktop wallpaper, abstract data-dashboard artwork filling the whole frame. Sleek floating graphite glass panels with thin silver bar charts, glowing white line graphs, soft frosted arcs, subtle grid lines, tiny light particles layered across a deep charcoal-black background. Monochrome charcoal, slate grey and pearl silver palette, cinematic soft highlights, premium minimal tech product aesthetic. Balanced full-bleed composition with depth from foreground glass cards to distant dark architecture. No text, no numbers, no logos, no watermark."
+    "wallpaper_prompt": "Wide desktop wallpaper, abstract data-dashboard artwork filling the whole frame. Sleek floating graphite glass panels with thin silver bar charts, glowing white line graphs, soft frosted arcs, subtle grid lines, tiny light particles layered across a deep charcoal-black background. Monochrome charcoal, slate grey and pearl silver palette, cinematic soft highlights, premium minimal tech product aesthetic. Balanced full-bleed composition with depth from foreground glass cards to distant dark architecture. No text, no numbers, no logos, no watermark.",
+    "wallpaper": "None \u2014 the default Graphite/Vast theme stays classic: solid theme background, opaque panels, no wallpaper and no backdrop blur."
   },
   {
     "id": "arc-reactor",

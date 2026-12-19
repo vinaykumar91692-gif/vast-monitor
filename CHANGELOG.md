@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-19
+
+### Fixed
+- **Physical mouse clicks now reach buttons.** Glass background layers now have hit-testing disabled (and the blurred wallpaper copy explicitly ignores hit testing), so the full-window blurred image inside panel/header backdrops no longer intercepts pointer clicks. Earlier only accessibility actions worked; real clicks now match them.
+- **Default Graphite/Vast theme restored to classic:** solid background colour, opaque panels, no wallpaper image and no backdrop blur. Image backgrounds and the Glass blur slider remain only for the eight other themes. The macOS, native Windows and web clients all skip wallpapers/glass for Graphite; the blur slider is hidden there.
+
 ## [0.2.14] - 2026-12-19
 
 ### Added
