@@ -18,17 +18,28 @@ public sealed class ThemeDef
     public string[] Dark { get; set; } = Array.Empty<string>();
     public string[] Light { get; set; } = Array.Empty<string>();
 
-    Bitmap? art;
-    bool artLoaded;
+    Bitmap? art, bgDark, bgLight;
+    bool artLoaded, bgDarkLoaded, bgLightLoaded;
 
     [JsonIgnore]
     public Bitmap? Art
     {
         get
         {
-            if (!artLoaded) { artLoaded = true; art = LoadArt(Id); }
+            if (!artLoaded) { artLoaded = true; art = LoadBitmap($"avares://VastMonitor/ThemeArt/{Id}.png"); }
             return art;
         }
+    }
+
+    public Bitmap? BackgroundArt(bool light)
+    {
+        if (light)
+        {
+            if (!bgLightLoaded) { bgLightLoaded = true; bgLight = LoadBitmap($"avares://VastMonitor/ThemeBg/{Id}-light.jpg"); }
+            return bgLight;
+        }
+        if (!bgDarkLoaded) { bgDarkLoaded = true; bgDark = LoadBitmap($"avares://VastMonitor/ThemeBg/{Id}-dark.jpg"); }
+        return bgDark;
     }
 
     public bool IsLightInk(bool light) => light;
@@ -41,11 +52,11 @@ public sealed class ThemeDef
     public Color Panel(bool light) => Color.Parse("#" + Hex(light, 1));
     public Color Accent(bool light) => Color.Parse("#" + Hex(light, 2));
 
-    static Bitmap? LoadArt(string id)
+    static Bitmap? LoadBitmap(string uri)
     {
         try
         {
-            using var stream = AssetLoader.Open(new Uri($"avares://VastMonitor/ThemeArt/{id}.png"));
+            using var stream = AssetLoader.Open(new Uri(uri));
             return new Bitmap(stream);
         }
         catch { return null; }

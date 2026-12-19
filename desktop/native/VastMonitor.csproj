@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VastMonitor</AssemblyName>
     <RootNamespace>VastMonitor</RootNamespace>
-    <Version>0.2.11</Version>
+    <Version>0.2.12</Version>
     <ApplicationIcon>..\windows\VastMonitor.ico</ApplicationIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
@@ -16,5 +16,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.1.3" />
     <EmbeddedResource Include="../themes.json" LogicalName="VastMonitor.themes.json" />
     <AvaloniaResource Include="../theme-art/art/*.png" Link="ThemeArt/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../theme-art/bg/*.jpg" Link="ThemeBg/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

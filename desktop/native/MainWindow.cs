@@ -55,7 +55,7 @@ public sealed class MainWindow : Window
     {
         Title = "Vast Monitor";
         Width = 1340; Height = 900; MinWidth = 1060; MinHeight = 700;
-        Background = Ui.BgBrush;
+        Background = Ui.WindowBrush;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
         Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
@@ -69,13 +69,21 @@ public sealed class MainWindow : Window
         store.Theme = Ui.Light ? "dark" : "light";
         Store.Save(store);
         Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
+        RebuildKeepingScroll();
+    }
+
+    void RebuildKeepingScroll()
+    {
+        var y = scrollHost?.Offset.Y ?? 0;
         BuildChrome();
         Render();
+        if (y > 0)
+            Dispatcher.UIThread.Post(() => { if (scrollHost != null) scrollHost.Offset = new Vector(0, y); }, DispatcherPriority.Background);
     }
 
     void BuildChrome()
     {
-        Background = Ui.BgBrush;
+        Background = Ui.WindowBrush;
         if (Application.Current != null) Application.Current.RequestedThemeVariant = Ui.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         navButtons.Clear();
         if (scrollHost != null) scrollHost.Content = null; // pageHost must be detached before it moves to the new tree
@@ -1051,8 +1059,7 @@ public sealed class MainWindow : Window
             store.Theme = v ? "light" : "dark";
             Store.Save(store);
             Ui.ApplyTheme(v, ThemeCatalog.Named(store.ColorTheme));
-            BuildChrome();
-            Render();
+            RebuildKeepingScroll();
         }));
         display.Children.Add(Ui.T("Currency and period are chosen in the header. Host connections are managed from Vitals.", 12, fg: Ui.MutedBrush, wrap: true));
         var displayBox = Ui.Box(display);
@@ -1137,7 +1144,6 @@ public sealed class MainWindow : Window
             layer.Children.Add(new Border { Height = 92, Background = new SolidColorBrush(theme.Panel(Ui.Light)) });
         var label = new StackPanel { Spacing = 0 };
         label.Children.Add(new TextBlock { Text = theme.Name, FontSize = 13.5, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, FontFamily = Ui.Font, TextTrimming = TextTrimming.CharacterEllipsis });
-        label.Children.Add(new TextBlock { Text = $"Inspired by {theme.Inspired ?? "Vast Monitor"}", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), FontFamily = Ui.Font, TextTrimming = TextTrimming.CharacterEllipsis });
         layer.Children.Add(new Border { VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), Padding = new Thickness(8, 5), Child = label });
         if (selected)
         {
@@ -1172,8 +1178,7 @@ public sealed class MainWindow : Window
         store.ColorTheme = theme.Id;
         Store.Save(store);
         Ui.ApplyTheme(Ui.Light, theme);
-        BuildChrome();
-        Render();
+        RebuildKeepingScroll();
     }
 
     void SaveSettings() => Store.Save(store);

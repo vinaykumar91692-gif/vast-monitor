@@ -30,6 +30,7 @@ public static class Ui
     public static IBrush GoodBrush { get; private set; } = Brushes.ForestGreen;
     public static IBrush BadBrush { get; private set; } = Brushes.OrangeRed;
     public static IBrush AccentBrush { get; private set; } = Brushes.White;
+    public static IBrush WindowBrush { get; private set; } = Brushes.Black;
 
     public static readonly FontFamily Font = new("Segoe UI, SF Pro Text, Helvetica Neue, Arial");
 
@@ -54,15 +55,27 @@ public static class Ui
         BadColor = Color.Parse(light ? "#B4532A" : "#EF9F6C");
         GoodTint = light ? Color.FromArgb(0x30, 0x2F, 0x8A, 0x5C) : Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E);
         BgBrush = new SolidColorBrush(BgColor);
-        PanelBrush = new SolidColorBrush(PanelColor);
-        ControlBrush = new SolidColorBrush(ControlColor);
+        var panelAlpha = light ? (byte)0x78 : (byte)0x60;
+        var top = WithAlpha(Mix(PanelColor, Colors.White, light ? 0.22 : 0.12), (byte)Math.Min(255, panelAlpha + 0x12));
+        var bottom = WithAlpha(PanelColor, panelAlpha);
+        PanelBrush = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) }
+        };
+        ControlBrush = new SolidColorBrush(WithAlpha(ControlColor, light ? (byte)0xB0 : (byte)0xA0));
         InkBrush = new SolidColorBrush(InkColor);
         MutedBrush = new SolidColorBrush(MutedColor);
         LineBrush = new SolidColorBrush(LineColor);
         GoodBrush = new SolidColorBrush(GoodColor);
         BadBrush = new SolidColorBrush(BadColor);
         AccentBrush = new SolidColorBrush(AccentColor);
+        WindowBrush = theme.BackgroundArt(light) is { } wallpaper
+            ? new ImageBrush { Source = wallpaper, Stretch = Stretch.UniformToFill }
+            : BgBrush;
     }
+
+    static Color WithAlpha(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
 
     static Color Mix(Color a, Color b, double t)
     {
@@ -87,7 +100,12 @@ public static class Ui
         };
 
     public static Border Box(Control child, double pad = 19)
-        => new() { Background = PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(pad), Child = child };
+        => new()
+        {
+            Background = PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(pad), Child = child,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(Light ? (byte)0x99 : (byte)0x2E, 255, 255, 255)),
+            BorderThickness = new Thickness(1)
+        };
 
     public static Button Btn(string text, Action click, bool primary = false, double fontSize = 12)
     {

@@ -23,14 +23,14 @@
     "inspired": "Avengers",
     "credit": "sw2",
     "dark": [
-      "0D0B12",
-      "1A1423",
+      "0D1B2A",
+      "19324A",
       "5FE7FF"
     ],
     "light": [
-      "F1E9E8",
-      "FFF9F8",
-      "A21C3B"
+      "E6F4F9",
+      "F5FBFE",
+      "B01E28"
     ]
   },
   {
@@ -40,14 +40,14 @@
     "inspired": "The Matrix",
     "credit": "sw2",
     "dark": [
-      "020B06",
-      "08160E",
-      "59F58B"
+      "000C05",
+      "032014",
+      "5DFF7A"
     ],
     "light": [
-      "E3EFE4",
-      "F4FAF3",
-      "0E6B3B"
+      "E1F3E5",
+      "F2FFF5",
+      "007A3D"
     ]
   },
   {
@@ -57,14 +57,14 @@
     "inspired": "Dragon Ball Z",
     "credit": "sw2",
     "dark": [
-      "120F22",
-      "211932",
-      "FFB938"
+      "1E0F47",
+      "381B78",
+      "FF9E2C"
     ],
     "light": [
-      "F7E9D7",
-      "FFF8EF",
-      "A64600"
+      "FFE9C7",
+      "FFF7E8",
+      "C2410C"
     ]
   },
   {
@@ -74,14 +74,14 @@
     "inspired": "Pocahontas",
     "credit": "Unrented",
     "dark": [
-      "0A1716",
-      "152825",
-      "7AD9BC"
+      "071B17",
+      "0F2E26",
+      "F1B77A"
     ],
     "light": [
-      "E5E9DC",
-      "F4F7ED",
-      "1C6A58"
+      "EFE4D2",
+      "FAF3E5",
+      "1E6B58"
     ]
   },
   {
@@ -91,14 +91,14 @@
     "inspired": "DuckTales",
     "credit": "SHSWMSataDenter",
     "dark": [
-      "0A1221",
-      "15233A",
-      "FFD05A"
+      "071A2E",
+      "0F2E4F",
+      "FFE169"
     ],
     "light": [
-      "EAEBF0",
-      "FAFBFF",
-      "6A4900"
+      "F5E5B5",
+      "FFF8DE",
+      "7C5200"
     ]
   },
   {
@@ -108,14 +108,14 @@
     "inspired": "MAGA",
     "credit": "shang",
     "dark": [
-      "0D1121",
-      "1A233C",
-      "FF8A90"
+      "2A090F",
+      "41121D",
+      "F5E9D3"
     ],
     "light": [
-      "EDEDF2",
-      "FEFEFF",
-      "A8202F"
+      "F5F0EA",
+      "FFFDF8",
+      "B22234"
     ]
   },
   {
@@ -125,14 +125,14 @@
     "inspired": "Teletubbies",
     "credit": "shang",
     "dark": [
-      "181224",
-      "2A2042",
-      "B899FF"
+      "06222A",
+      "0E3B42",
+      "FFE066"
     ],
     "light": [
-      "F2E7F7",
-      "FFF7FF",
-      "6C2F9A"
+      "FCE9F3",
+      "FFF8FD",
+      "6A3AB2"
     ]
   },
   {
@@ -142,14 +142,14 @@
     "inspired": "Waifu",
     "credit": "shang",
     "dark": [
-      "170D1B",
-      "2A1A31",
-      "FF9FD4"
+      "23081C",
+      "3A1130",
+      "6FF3FF"
     ],
     "light": [
-      "F7E7F0",
-      "FFF7FC",
-      "A02D6C"
+      "FFE6F1",
+      "FFF7FB",
+      "C0257A"
     ]
   }
 ]
