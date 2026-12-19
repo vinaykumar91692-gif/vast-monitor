@@ -87,6 +87,7 @@ struct BlurredWallpaper<S: Shape>: View {
 @MainActor struct Surface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.monitorTheme) private var theme
+    @AppStorage("glassTransparency") private var glassTransparency = 0.0
     var inverted: Bool
     func body(content: Content) -> some View {
         let dark = scheme == .dark
@@ -95,14 +96,20 @@ struct BlurredWallpaper<S: Shape>: View {
         let backdrop = inverted ? colors.accent : colors.panel
         // Lead (inverted) cards are solid accent for guaranteed contrast; glass panels use the
         // per-theme fill strength derived from the wallpaper's brightest / darkest regions.
-        let strength: Double = theme.id == "graphite" ? 1.0 : (inverted ? 1.0 : theme.glassStrength(dark: dark))
+        let strength: Double = theme.id == "graphite" ? 1.0 : (inverted ? 1.0 : theme.glassStrength(dark: dark, transparency: glassTransparency))
+        // At high transparency a reader scrim (black in dark, white in light) sits under the panel tint so
+        // text stays readable over bright wallpapers while the wallpaper still shows through.
+        let scrim: Double = theme.id == "graphite" || inverted ? 0 : min(0.6, max(0, glassTransparency) / 100 * (dark ? 0.55 : 0.45))
         let ink = inverted ? colors.background : colors.ink
         return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .foregroundStyle(ink)
             .background {
                 ZStack {
                     shape.fill(backdrop)
-                    if strength < 0.999 { BlurredWallpaper(shape: shape) }
+                    if strength < 0.999 {
+                        BlurredWallpaper(shape: shape)
+                        if scrim > 0.001 { shape.fill((dark ? Color.black : Color.white).opacity(scrim)) }
+                    }
                     shape.fill(backdrop.opacity(strength))
                     shape.fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.18)), Color.white.opacity(0)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -146,11 +153,14 @@ enum Login: String, Identifiable {
     @State private var login: Login?
     @State private var manage: Machine?
     @AppStorage("vitalsRange") private var vitalsRange = VitalsRange.live
+    @AppStorage("glassTransparency") private var glassTransparency = 0.0
     @Environment(\.monitorTheme) private var theme
     private var colors: (background: Color, panel: Color, accent: Color, ink: Color) { theme.colors(dark: dark) }
     private var ink: Color { colors.ink }
     /// Panel/capsule fill strength for the selected theme in the current appearance.
-    private var glass: Double { theme.glassStrength(dark: dark) }
+    private var glass: Double { theme.glassStrength(dark: dark, transparency: glassTransparency) }
+    /// Reader scrim under capsule tints at high transparency (keeps chrome text readable on bright art).
+    private var scrim: Double { theme.id == "graphite" ? 0 : min(0.6, max(0, glassTransparency) / 100 * (dark ? 0.55 : 0.45)) }
     private func record(_ canvas: GeometryProxy) {
         canvasSize = canvas.size
         let origin = canvas.frame(in: .global).origin
@@ -261,6 +271,7 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
+                    Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
                     Capsule().fill(colors.panel.opacity(glass))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -303,6 +314,7 @@ enum Login: String, Identifiable {
             }.padding(4).background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
+                    Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
                     Capsule().fill(colors.panel.opacity(glass))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -331,6 +343,7 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
+                    Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
                     Capsule().fill(colors.panel.opacity(glass))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -407,6 +420,7 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill((dark ? Color.black : Color.white).opacity(scrim))
                     RoundedRectangle(cornerRadius: 18, style: .continuous).fill(colors.panel.opacity(glass))
                     RoundedRectangle(cornerRadius: 18, style: .continuous).fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -439,6 +453,7 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
+                    Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
                     Capsule().fill(colors.panel.opacity(glass))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -735,7 +750,8 @@ enum Login: String, Identifiable {
         .background {
             ZStack {
                 BlurredWallpaper(shape: Capsule())
-                Capsule().fill(colors.panel.opacity(glass))
+                Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
+                    Capsule().fill(colors.panel.opacity(glass))
                 Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
             }

@@ -4,6 +4,20 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-19
+
+### Added
+- **Native Windows Vitals page now mirrors the macOS page**: host header panel (name, source · address · last reading time, time-range picker Live/15 minutes/1 hour/6 hours/12 hours/24 hours, Live/Stale chip, connection menu with Add or update host / Forget this host), System charts (CPU usage, RAM usage with used/total), Graphics section (All GPUs filter, Latest GPU readings table with Combined draw, GPU utilization, VRAM usage, GPU power, GPU temperature), Storage and network (Root disk usage, Host network, Load average) and Docker (Docker CPU usage, Docker RAM usage, Containers reporting card) with per-series legends.
+- **Chart hover readouts** in the native Windows app: hovering a Daily earnings bar highlights it, draws a dashed rule and swaps the card's header label for the day and amount; hovering any Vitals chart draws a dashed rule, dots and a tooltip (time + per-series values) and updates the big value / legend accordingly.
+- **Sharp header restyle** for the native Windows app to match macOS: brand capsule with the V logo, tab icons (grid, monitor, pulse, bars, bell, gear), right capsule with sun/moon and bell icon buttons plus the account pill, page title in a glass capsule, round refresh icon button.
+- **Glass transparency on macOS and Linux**: Settings → Appearance now has a Glass transparency slider (0–100 %) next to Glass blur, applied to panels and capsules; `theme.glassStrength(dark:transparency:)`; web `settings.glassTransparency` + `--glass-mix`.
+
+### Changed
+- Native Windows Glass transparency slider now goes to 100 % and the panels reach 12 % fill at the top end (was capped at 90 % / 20 %); the slider itself is a compact theme-accent control (custom track and thumb, value readout right) instead of the OS-default full-width slider. macOS and web use the same 12 % floor.
+- **Text stays readable at high transparency**: a reader scrim (black in dark appearance, white in light) is blended under every glass panel and header capsule as Glass transparency rises, so panels can go down to 12 % tint and still show the wallpaper while labels, values and chrome text remain legible on bright wallpapers (e.g. Sakura Pop dark).
+- Native Windows: page changes reset the scroll position to the top.
+
+
 ## [0.2.18] - 2026-12-19
 
 ### Changed

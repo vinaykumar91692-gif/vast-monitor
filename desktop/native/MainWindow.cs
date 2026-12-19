@@ -12,7 +12,7 @@ using System.Globalization;
 
 namespace VastMonitor;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     readonly Store.Data store = Store.Load();
     string page = "overview";
@@ -37,6 +37,7 @@ public sealed class MainWindow : Window
     TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
     readonly StackPanel pageHost = new() { Spacing = 15 };
     readonly Dictionary<string, Button> navButtons = new();
+    readonly Dictionary<string, (TextBlock text, Control icon)> navParts = new();
     Border? navPill;
     bool pendingPill;
     double pillX, pillW;
@@ -64,6 +65,28 @@ public sealed class MainWindow : Window
         _ = InitAsync();
     }
 
+    Button IconBtn(string icon, Action click, string tip)
+    {
+        var b = new Button
+        {
+            Content = Ui.Icon(icon, 15), Background = Brushes.Transparent, Padding = new Thickness(7, 6),
+            CornerRadius = new CornerRadius(99), BorderThickness = new Thickness(0), Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(b, tip);
+        Avalonia.Automation.AutomationProperties.SetName(b, tip);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    void RefreshNotifyButton()
+    {
+        if (notifyBtn == null) return;
+        notifyBtn.Content = Ui.Icon(Ico.Bell, 15, store.AlertsEnabled ? Ui.InkBrush : Ui.MutedBrush);
+        notifyBtn.Opacity = store.AlertsEnabled ? 1.0 : 0.55;
+        ToolTip.SetTip(notifyBtn, store.AlertsEnabled ? "Alerts on — click to mute" : "Alerts off — click to enable");
+    }
+
     void ToggleTheme()
     {
         store.Theme = Ui.Light ? "dark" : "light";
@@ -86,22 +109,30 @@ public sealed class MainWindow : Window
         Background = Ui.WindowBrush;
         if (Application.Current != null) Application.Current.RequestedThemeVariant = Ui.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         navButtons.Clear();
+        navParts.Clear();
         if (scrollHost != null) scrollHost.Content = null; // pageHost must be detached before it moves to the new tree
 
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = new Thickness(34, 0, 34, 0) };
 
-        // ---- header ----
+        // ---- header (macOS-matched: brand capsule, icon tabs, capsule tool cluster) ----
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), Height = 67 };
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
-        brand.Children.Add(new Border
+        var brand = new Border
         {
-            Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Ui.AccentBrush,
-            Child = new TextBlock { Text = "V", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = Ui.BgBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(6, 5, 15, 5),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1)
+        };
+        var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+        brandRow.Children.Add(new Border
+        {
+            Width = 26, Height = 26, CornerRadius = new CornerRadius(9), Background = Ui.AccentBrush,
+            Child = new TextBlock { Text = "V", FontSize = 14, FontWeight = FontWeight.Bold, Foreground = Ui.BgBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         });
-        brand.Children.Add(Ui.T("Vast Monitor", 16, FontWeight.SemiBold));
+        brandRow.Children.Add(Ui.T("Vast Monitor", 13.5, FontWeight.SemiBold));
+        brand.Child = brandRow;
         header.Children.Add(brand);
 
-        var nav = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Center };
+        var nav = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Center, BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1) };
         var navLayer = new Grid();
         var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         navPill = new Border
@@ -123,50 +154,75 @@ public sealed class MainWindow : Window
                 PlaceNavPill(false);
             }
         };
-        foreach (var (key, label) in new[] { ("overview", "Overview"), ("machines", "Machines"), ("vitals", "Vitals"), ("earnings", "Earnings"), ("alerts", "Alerts"), ("settings", "Settings") })
+        foreach (var (key, label, icon) in new[]
+                 {
+                     ("overview", "Overview", Ico.Grid), ("machines", "Machines", Ico.Monitor), ("vitals", "Vitals", Ico.Pulse),
+                     ("earnings", "Earnings", Ico.Bars), ("alerts", "Alerts", Ico.Bell), ("settings", "Settings", Ico.Gear)
+                 })
         {
             var k = key;
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+            var ic = Ui.Icon(icon, 13);
+            var tx = Ui.T(label, 12, FontWeight.Medium);
+            content.Children.Add(ic); content.Children.Add(tx);
             var b = new Button
             {
-                Content = label, FontSize = 12, FontFamily = Ui.Font, FontWeight = FontWeight.Medium,
-                Background = Brushes.Transparent, Foreground = Ui.InkBrush, Padding = new Thickness(13, 6),
+                Content = content, Background = Brushes.Transparent, Padding = new Thickness(11, 6),
                 CornerRadius = new CornerRadius(99), BorderThickness = new Thickness(0), Focusable = false
             };
+            Avalonia.Automation.AutomationProperties.SetName(b, label);
             b.Click += (_, _) => Navigate(k);
             navButtons[key] = b;
+            navParts[key] = (tx, ic);
             navStack.Children.Add(b);
         }
         nav.Child = navLayer;
         Grid.SetColumn(nav, 1);
         header.Children.Add(nav);
 
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        themeBtn = Ui.Btn(Ui.Light ? "Dark" : "Light", ToggleTheme, false, 12);
+        var rightCap = new Border
+        {
+            Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(4),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1)
+        };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        themeBtn = IconBtn(Ui.Light ? Ico.Moon : Ico.Sun, ToggleTheme, Ui.Light ? "Switch to dark appearance" : "Switch to light appearance");
         right.Children.Add(themeBtn);
-        notifyBtn = Ui.Btn(store.AlertsEnabled ? "Alerts on" : "Alerts off", ToggleAlerts, false, 12);
+        notifyBtn = IconBtn(Ico.Bell, ToggleAlerts, "Alerts on/off");
         right.Children.Add(notifyBtn);
         accountBtn = Ui.Btn("Connect Vast.ai", ShowConnectDialog, false, 12);
+        accountBtn.CornerRadius = new CornerRadius(99);
+        accountBtn.Padding = new Thickness(12, 5);
         right.Children.Add(accountBtn);
-        Grid.SetColumn(right, 2);
-        header.Children.Add(right);
+        rightCap.Child = right;
+        Grid.SetColumn(rightCap, 2);
+        header.Children.Add(rightCap);
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
-        // ---- title row ----
-        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 8, 0, 8) };
-        var titleStack = new StackPanel { Spacing = 3 };
-        titleBlock = Ui.T("Host overview", 31, FontWeight.SemiBold);
-        timeText = Ui.T("", 12.5, fg: Ui.MutedBrush);
-        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        statusText = Ui.T("", 11.5, FontWeight.Medium, Ui.MutedBrush);
+        // ---- title row (title in a glass capsule, round refresh button like macOS) ----
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 10, 0, 12) };
+        var titleStack = new StackPanel { Spacing = 5 };
+        titleBlock = Ui.T("Host overview", 27, FontWeight.SemiBold);
+        var titleCapsule = new Border
+        {
+            Background = Ui.PanelBrush, CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 4, 16, 6),
+            HorizontalAlignment = HorizontalAlignment.Left, BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1), Child = titleBlock
+        };
+        timeText = Ui.T("", 12, fg: Ui.MutedBrush);
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(8, 0, 0, 0) };
+        statusText = Ui.T("", 12, FontWeight.Medium, Ui.MutedBrush);
         statusRow.Children.Add(statusText);
         statusRow.Children.Add(timeText);
-        titleStack.Children.Add(titleBlock);
+        titleStack.Children.Add(titleCapsule);
         titleStack.Children.Add(statusRow);
         titleRow.Children.Add(titleStack);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(Ui.Btn("Refresh", () => _ = RefreshAsync(), false, 12));
+        var refreshCap = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(3), BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1) };
+        refreshCap.Child = IconBtn(Ico.Refresh, () => _ = RefreshAsync(), "Refresh");
+        actions.Children.Add(refreshCap);
         currencyBox = new ComboBox { ItemsSource = new[] { "₹ INR", "$ USD" }, FontSize = 12, MinWidth = 88 };
         currencyBox.SelectedIndex = Money.Inr ? 0 : 1;
         currencyBox.SelectionChanged += (_, _) =>
@@ -246,7 +302,7 @@ public sealed class MainWindow : Window
     {
         store.AlertsEnabled = !store.AlertsEnabled;
         Store.Save(store);
-        notifyBtn.Content = store.AlertsEnabled ? "Alerts on" : "Alerts off";
+        RefreshNotifyButton();
     }
 
     void EvaluateAlerts()
@@ -332,6 +388,7 @@ public sealed class MainWindow : Window
         page = next;
         animatePage = true;
         Render();
+        Dispatcher.UIThread.Post(() => { if (scrollHost != null) scrollHost.Offset = new Vector(0, 0); }, DispatcherPriority.Background);
     }
 
     static Transitions NavTransitions() => new()
@@ -366,8 +423,14 @@ public sealed class MainWindow : Window
             foreach (var (k, b) in navButtons)
             {
                 b.Background = Brushes.Transparent;
-                b.Foreground = k == page ? Ui.BgBrush : Ui.InkBrush;
+                var sel = k == page;
+                if (navParts.TryGetValue(k, out var part))
+                {
+                    part.text.Foreground = sel ? Ui.BgBrush : Ui.InkBrush;
+                    Ui.Recolor(part.icon, sel ? Ui.BgBrush : Ui.InkBrush);
+                }
             }
+            RefreshNotifyButton();
             titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
             var filters = page != "vitals" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
@@ -502,8 +565,10 @@ public sealed class MainWindow : Window
         var culture = CultureInfo.GetCultureInfo(Money.Inr ? "en-IN" : "en-US");
         chart.Format = v => v.ToString(Money.Inr ? "C0" : "C0", culture);
         chart.Set(vals, labels, step);
+        var idleAxis = (Money.Inr ? "INR" : "USD") + " · UTC";
+        chart.OnHover = i => axis.Text = i is int k && k >= 0 && k < vals.Length ? Ui.DayLabel(days[k]) + "  ·  " + chart.Format(vals[k]) : idleAxis;
         if (chartAnimating) chart.Grow();
-        sp.Children.Add(chart);
+        sp.Children.Add(Ui.PointerHost(chart));
         return Ui.Box(sp);
     }
 
@@ -645,52 +710,6 @@ public sealed class MainWindow : Window
             foreach (var c in r.Containers.Take(6))
                 sp.Children.Add(KeyValue(c.Name, $"{(c.Cpu != null ? c.Cpu.Value.ToString("0.0", CultureInfo.InvariantCulture) + "%" : "—")} · {(c.Memory != null ? (c.Memory.Value / 1048576).ToString("0", CultureInfo.InvariantCulture) + " MB" : "—")}"));
         }
-        return Ui.Box(sp);
-    }
-
-    void BuildVitals()
-    {
-        pageHost.Children.Add(VitalsPanel());
-        if (reading != null && vitalsHistory.Count >= 2) pageHost.Children.Add(VitalsChartsPanel());
-        else if (host == null)
-            pageHost.Children.Add(Ui.Box(Ui.T("Direct agent or Beszel Hub: enter the host address, port and password from the host’s setup.", 12, fg: Ui.MutedBrush, wrap: true)));
-    }
-
-    Control VitalsChartsPanel()
-    {
-        var sp = new StackPanel { Spacing = 10 };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(Ui.T("History", 15, FontWeight.SemiBold));
-        var minutes = Math.Max(1, (int)Math.Round((vitalsHistory[^1].Time - vitalsHistory[0].Time).TotalMinutes));
-        var spanText = minutes >= 60 ? $"{minutes / 60} h {minutes % 60} min" : $"{minutes} min";
-        head.Children.Add(Ui.T($"{vitalsHistory.Count} readings · last {spanText}", 12.5, fg: Ui.MutedBrush));
-        sp.Children.Add(head);
-
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
-        void Add(int col, string title, string value, double?[] data, double? fixedMin, double? fixedMax, Func<double, string> format)
-        {
-            var cell = new StackPanel { Spacing = 6 };
-            var topRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            topRow.Children.Add(Ui.T(title, 12, FontWeight.Medium, Ui.MutedBrush));
-            var current = Ui.T(value, 15.5, FontWeight.SemiBold);
-            Grid.SetColumn(current, 1);
-            topRow.Children.Add(current);
-            cell.Children.Add(topRow);
-            cell.Children.Add(new LineChart { Height = 118, Values = data, FixedMin = fixedMin, FixedMax = fixedMax, Format = format });
-            var card = new Border
-            {
-                Background = Ui.ControlBrush, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 10, 10, 6),
-                Child = cell, Margin = new Thickness(0, 0, col == 3 ? 0 : 10, 0)
-            };
-            Grid.SetColumn(card, col);
-            grid.Children.Add(card);
-        }
-        var r = reading!;
-        Add(0, "CPU", Ui.Pct(r.Cpu), vitalsHistory.Select(x => x.Cpu).ToArray(), 0, 100, v => v.ToString("0", CultureInfo.InvariantCulture) + "%");
-        Add(1, "GPU", Ui.Pct(r.GpuPeak), vitalsHistory.Select(x => x.GpuPeak).ToArray(), 0, 100, v => v.ToString("0", CultureInfo.InvariantCulture) + "%");
-        Add(2, "GPU temperature", Ui.Temp(r.GpuTemp), vitalsHistory.Select(x => x.GpuTemp).ToArray(), null, null, v => v.ToString("0", CultureInfo.InvariantCulture) + "°");
-        Add(3, "GPU power", Ui.Watts(r.Power), vitalsHistory.Select(x => x.Power).ToArray(), 0, null, v => v.ToString("0", CultureInfo.InvariantCulture) + " W");
-        sp.Children.Add(grid);
         return Ui.Box(sp);
     }
 
@@ -1008,7 +1027,7 @@ public sealed class MainWindow : Window
         {
             store.AlertsEnabled = v;
             SaveSettings();
-            notifyBtn.Content = v ? "Alerts on" : "Alerts off";
+            RefreshNotifyButton();
         }));
         alerts.Children.Add(Ui.Divider());
         alerts.Children.Add(NumberRow("GPU temperature", "Alert when a GPU reaches this temperature.", store.GpuTemp, "°C", v => { store.GpuTemp = v; SaveSettings(); }, 50, 110));
@@ -1027,7 +1046,7 @@ public sealed class MainWindow : Window
             store.GpuTemp = 85; store.ReliabilityAlert = 98; store.CpuAlert = 95; store.RamAlert = 95; store.DiskAlert = 95;
             store.AlertOffline = true; store.AlertReports = true; store.CooldownHours = 6;
             SaveSettings();
-            notifyBtn.Content = "Alerts on";
+            RefreshNotifyButton();
             Render();
         }, false, 12));
         alerts.Children.Add(resetRow);
@@ -1062,12 +1081,12 @@ public sealed class MainWindow : Window
             RebuildKeepingScroll();
         }));
         if (store.ColorTheme != "graphite")
-            display.Children.Add(SliderRow("Glass transparency", "How much of the wallpaper shows through glass panels.", store.GlassTransparency, "%", v =>
+            display.Children.Add(SliderRow("Glass transparency", "How much of the wallpaper shows through glass panels. 100% is nearly clear.", store.GlassTransparency, "%", v =>
             {
                 store.GlassTransparency = Math.Round(v);
                 SaveSettings();
                 Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
-            }, 0, 90));
+            }, 0, 100));
         display.Children.Add(Ui.T("Currency and period are chosen in the header. Host connections are managed from Vitals.", 12, fg: Ui.MutedBrush, wrap: true));
         var displayBox = Ui.Box(display);
         Grid.SetColumn(displayBox, 1);
@@ -1281,28 +1300,22 @@ public sealed class MainWindow : Window
 
     Control SliderRow(string title, string detail, double value, string unit, Action<double> set, double min, double max)
     {
-        var sp = new StackPanel { Spacing = 4 };
-        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        head.Children.Add(Ui.T(title, 13.5, FontWeight.Medium));
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var left = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(Ui.T(title, 13.5, FontWeight.Medium));
+        left.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush, wrap: true));
+        g.Children.Add(left);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new ValueSlider { Minimum = min, Maximum = max, Value = value, Width = 180, VerticalAlignment = VerticalAlignment.Center };
         var val = Ui.T($"{Math.Round(value):0} {unit}", 12, fg: Ui.MutedBrush);
-        Grid.SetColumn(val, 1);
-        head.Children.Add(val);
-        sp.Children.Add(head);
-        var slider = new Slider
-        {
-            Minimum = min, Maximum = max, Value = value, TickFrequency = 0,
-            TickPlacement = TickPlacement.None, IsSnapToTickEnabled = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        slider.ValueChanged += (_, e) =>
-        {
-            var v = Math.Round(e.NewValue);
-            val.Text = $"{v:0} {unit}";
-            set(v);
-        };
-        sp.Children.Add(slider);
-        sp.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush, wrap: true));
-        return sp;
+        val.MinWidth = 34;
+        val.TextAlignment = TextAlignment.Right;
+        slider.ValueChanged = v => { val.Text = $"{Math.Round(v):0} {unit}"; set(Math.Round(v)); };
+        right.Children.Add(Ui.PointerHost(slider));
+        right.Children.Add(val);
+        Grid.SetColumn(right, 1);
+        g.Children.Add(right);
+        return g;
     }
 
     // ------------------------------------------------------------------ dialogs

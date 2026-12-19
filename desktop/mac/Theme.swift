@@ -24,6 +24,14 @@ struct MonitorTheme: Decodable, Identifiable, Equatable {
         guard let glass else { return dark ? 0.55 : 0.62 }
         return min(1, max(0, dark ? glass.dark : glass.light))
     }
+
+    /// Fill opacity with the user's Glass transparency applied (0–100 %; 100 % → 12 % fill, nearly clear).
+    func glassStrength(dark: Bool, transparency: Double) -> Double {
+        let base = glassStrength(dark: dark)
+        if id == "graphite" { return 1 }
+        let t = min(100, max(0, transparency)) / 100
+        return max(0.12, base - t * max(0, base - 0.12))
+    }
     static let all: [MonitorTheme] = {
         guard let url = Bundle.main.url(forResource: "themes", withExtension: "json"),
               let data = try? Data(contentsOf: url),

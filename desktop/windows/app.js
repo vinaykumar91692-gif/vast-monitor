@@ -72,7 +72,7 @@ function mixHex(a, b, t) {
 function applyThemePalette() {
  const html = document.documentElement;
  const root = html.style;
- const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim', '--glass-mix'];
+ const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim', '--glass-mix', '--glass-color'];
  for (const p of props) root.removeProperty(p);
  const palette = themeList.find(t => t.id === chosenTheme) || themeList[0];
  if (!palette) return;
@@ -83,9 +83,17 @@ function applyThemePalette() {
  root.setProperty('--bg', '#' + bg);
  root.setProperty('--panel', '#' + panel);
  root.setProperty('--accent', '#' + accent);
- // Fill strength from the theme file (computed from the wallpaper's luminance so text stays readable).
- const glassValue = palette.glass ? (dark ? palette.glass.dark : palette.glass.light) : 0.6;
- root.setProperty('--glass-mix', Math.round(Math.min(1, Math.max(0.2, Number(glassValue) || 0.6)) * 100) + '%');
+ // Fill strength from the theme file (computed from the wallpaper's luminance so text stays readable),
+ // reduced by the user's Glass transparency setting (100% -> 12% fill, nearly clear).
+ const glassBase = Math.min(1, Math.max(0.12, Number(palette.glass ? (dark ? palette.glass.dark : palette.glass.light) : 0.6) || 0.6));
+ const glassT = Math.min(100, Math.max(0, Number(settings.glassTransparency ?? 0) || 0)) / 100;
+ const glassValue = Math.max(0.12, glassBase - glassT * Math.max(0, glassBase - 0.12));
+ // At high transparency a reader scrim (black in dark, white in light) is merged under the panel tint
+ // so text stays readable over bright wallpapers while the wallpaper still shows through.
+ const glassScrim = palette.id === 'graphite' ? 0 : Math.min(0.6, glassT * (dark ? 0.55 : 0.45));
+ const glassTotal = 1 - (1 - glassValue) * (1 - glassScrim);
+ root.setProperty('--glass-color', '#' + mixHex(dark ? '000000' : 'ffffff', panel, glassTotal > 1e-6 ? glassValue / glassTotal : 1));
+ root.setProperty('--glass-mix', Math.round(Math.min(1, glassTotal) * 100) + '%');
  if (palette.id === 'graphite') {
   root.setProperty('--control', dark ? '#1f201c' : '#e9eae7');
   root.setProperty('--inset', dark ? '#242521' : '#e4e5e2');
@@ -497,7 +505,7 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
 document.documentElement.style.setProperty('--glass-blur', Math.max(0, Number(settings.glassBlur ?? 16)) + 'px');
@@ -523,7 +531,8 @@ async function loadThemes() {
 }
 function settingsPage() {
  const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
- const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 16)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 16)} px</em></span></div>`;
+ const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 16)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 16)} px</em></span></div>`
+  + `<div class="setRow"><span><b>Glass transparency</b><small class="hint">How much of the wallpaper shows through glass panels. 100 % is nearly clear.</small></span><span class="setVal"><input type="range" id="glassTransRange" min="0" max="100" step="1" value="${Number(settings.glassTransparency ?? 0)}" style="width:170px"><em id="glassTransVal">${Number(settings.glassTransparency ?? 0)} %</em></span></div>`;
  const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
  return `<section class="panel settings"><h2>Alerts</h2>
   ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
@@ -610,6 +619,12 @@ function bindSettings() {
   });
  });
  if (settings.autoUpdate) checkUpdates(false);
+ const transRange = box.querySelector('#glassTransRange');
+ if (transRange) transRange.addEventListener('input', () => {
+  const v = Math.max(0, Math.min(100, Number(transRange.value) || 0));
+  settings.glassTransparency = v; saveSettings(); applyThemePalette();
+  const val = box.querySelector('#glassTransVal'); if (val) val.textContent = v + ' %';
+ });
  const blurRange = box.querySelector('#glassBlurRange');
  if (blurRange) blurRange.addEventListener('input', () => {
   const v = Math.max(0, Math.min(48, Number(blurRange.value) || 0));
