@@ -94,7 +94,7 @@ function applyThemePalette() {
   root.setProperty('--line', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.14 : 0.13));
  }
  root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}-${dark ? 'dark' : 'light'}.jpg")`);
- root.setProperty('--bg-scrim', dark ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.10)');
+ root.setProperty('--bg-scrim', 'transparent');
 }
 function setTheme(theme) {
  const dark = theme === 'dark', button = $('#theme');
@@ -491,9 +491,10 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite'};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 24};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
+document.documentElement.style.setProperty('--glass-blur', Math.max(0, Number(settings.glassBlur ?? 24)) + 'px');
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
 function themesHtml() {
  if (!themeList.length) return '<h2>Themes</h2><p class="hint">Loading theme previews…</p>';
@@ -501,7 +502,7 @@ function themesHtml() {
   const selected = t.id === settings.colorTheme;
   return `<button type="button" class="themeCard${selected ? ' on' : ''}" data-theme-pick="${esc(t.id)}" aria-pressed="${selected}" aria-label="${esc(t.name)}"><img src="/theme-art/${esc(t.id)}.png" alt="" loading="lazy"><span><b>${esc(t.name)}</b></span></button>`;
  }).join('');
- return `<h2>Themes</h2><p class="hint">Community-inspired palettes and original header art. The chosen theme tints the dashboard background, panels, tabs and charts.</p><div class="themeGrid">${cards}</div>`;
+ return `<h2>Themes</h2><p class="hint">Nine palettes with clear header art that becomes the dashboard wallpaper. Glass panels, tabs and charts pick up the theme colour.</p><div class="themeGrid">${cards}</div>`;
 }
 async function loadThemes() {
  try {
@@ -534,6 +535,7 @@ function settingsPage() {
   ${row('refreshMinutes', 'Dashboard refresh', 'How often account, machines and earnings reload.', 1, 60, 'min')}
   <div class="divider"></div>
   ${themesHtml()}
+  <div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 24)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 24)} px</em></span></div>
   <div class="divider"></div>
   <h2>Updates</h2>
   <div class="setRow"><span><b>Vast Monitor <span id="versionNow"></span></b><small class="hint" id="updateStatus">Check whether a newer release is published on GitHub.</small></span><button type="button" class="pill" id="checkUpdates">Check for updates</button></div>
@@ -601,6 +603,13 @@ function bindSettings() {
   });
  });
  if (settings.autoUpdate) checkUpdates(false);
+ const blurRange = box.querySelector('#glassBlurRange');
+ if (blurRange) blurRange.addEventListener('input', () => {
+  const v = Math.max(0, Math.min(48, Number(blurRange.value) || 0));
+  settings.glassBlur = v; saveSettings();
+  document.documentElement.style.setProperty('--glass-blur', v + 'px');
+  const val = box.querySelector('#glassBlurVal'); if (val) val.textContent = v + ' px';
+ });
  box.querySelectorAll('input[data-set]').forEach(input => {
   input.addEventListener('change', () => {
    const key = input.dataset.set, v = Number(input.value), lo = +input.min, hi = +input.max;

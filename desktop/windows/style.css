@@ -11,7 +11,7 @@
  --c-bandwidth:color-mix(in srgb,var(--ink) 24%,transparent);
  --radius:20px;--pad:19px;--gap:15px;
  --bg-image:none;--bg-scrim:transparent;
- --glass-bg:color-mix(in srgb,var(--panel) var(--glass-mix),transparent);--glass-line:color-mix(in srgb,var(--ink) 16%,transparent);--glass-mix:44%;
+ --glass-bg:color-mix(in srgb,var(--panel) var(--glass-mix),transparent);--glass-line:color-mix(in srgb,var(--ink) 16%,transparent);--glass-mix:56%;--glass-blur:24px;
 }
 :root[data-theme=dark]{
  color-scheme:dark;
@@ -384,5 +384,5 @@ a.pill{text-decoration:none;display:inline-flex;align-items:center}
 .themeCard.on:after{content:"✓";position:absolute;top:6px;right:6px;width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:700;display:grid;place-items:center;font-size:12px}
 
 /* Glass surfaces over theme wallpaper */
-.panel,.figure,.vital-chart,.vital-devices,.vital-sensors,.standby,#vitals>.panel,#vitals>.hubbar{background-color:var(--glass-bg)!important;background-image:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,0) 28%)!important;backdrop-filter:blur(22px) saturate(1.35);-webkit-backdrop-filter:blur(22px) saturate(1.35);box-shadow:inset 0 0 0 1px var(--glass-line),inset 0 1px 0 rgba(255,255,255,.22),var(--shadow)}
-nav,.pill{background-color:var(--glass-bg)!important;background-image:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,0) 32%)!important;backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25);box-shadow:inset 0 0 0 1px var(--glass-line),inset 0 1px 0 rgba(255,255,255,.22),var(--shadow)}
+.panel,.figure,.vital-chart,.vital-devices,.vital-sensors,.standby,#vitals>.panel,#vitals>.hubbar{background-color:var(--glass-bg)!important;background-image:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,0) 28%)!important;backdrop-filter:blur(var(--glass-blur)) saturate(1.35);-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.35);box-shadow:inset 0 0 0 1px var(--glass-line),inset 0 1px 0 rgba(255,255,255,.22),var(--shadow)}
+nav,.pill{background-color:var(--glass-bg)!important;background-image:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,0) 32%)!important;backdrop-filter:blur(calc(var(--glass-blur)*.8)) saturate(1.25);-webkit-backdrop-filter:blur(calc(var(--glass-blur)*.8)) saturate(1.25);box-shadow:inset 0 0 0 1px var(--glass-line),inset 0 1px 0 rgba(255,255,255,.22),var(--shadow)}

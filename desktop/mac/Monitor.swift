@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuartzCore
+import CoreImage
 
 @main
 @MainActor struct VastMonitor: App {
@@ -40,6 +41,39 @@ extension Color {
     static let moss = Color(red:0.34,green:0.64,blue:0.48)
 }
 
+private struct VMWindowSizeKey: EnvironmentKey {
+    static let defaultValue = CGSize(width: 1280, height: 890)
+}
+extension EnvironmentValues {
+    var vmWindowSize: CGSize {
+        get { self[VMWindowSizeKey.self] }
+        set { self[VMWindowSizeKey.self] = newValue }
+    }
+}
+
+/// Draws the theme wallpaper aligned to the window inside a glass shape and blurs it by the
+/// user's Glass blur setting, so every panel gets a real adjustable frosted-backdrop effect.
+struct BlurredWallpaper<S: Shape>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.monitorTheme) private var theme
+    @Environment(\.vmWindowSize) private var windowSize
+    @AppStorage("glassBlur") private var glassBlur = 24.0
+    let shape: S
+
+    var body: some View {
+        GeometryReader { geo in
+            let origin = geo.frame(in: .named("vmRoot")).origin
+            if let wallpaper = theme.backgroundImage(dark: scheme == .dark) {
+                Image(nsImage: wallpaper).resizable().scaledToFill()
+                    .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)
+                    .blur(radius: max(0, glassBlur), opaque: true)
+                    .offset(x: -origin.x, y: -origin.y)
+            }
+        }
+        .clipShape(shape)
+    }
+}
+
 @MainActor struct Surface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.monitorTheme) private var theme
@@ -49,13 +83,14 @@ extension Color {
         let colors = theme.colors(dark: dark)
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let backdrop = inverted ? colors.accent : colors.panel
-        let strength: Double = dark ? (inverted ? 0.52 : 0.14) : (inverted ? 0.66 : 0.22)
+        let strength: Double = dark ? (inverted ? 0.52 : 0.14) : (inverted ? 0.70 : 0.56)
         let ink = inverted ? colors.background : colors.ink
-        return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+        return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .foregroundStyle(ink)
             .background {
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
+                    shape.fill(backdrop)
+                    BlurredWallpaper(shape: shape)
                     shape.fill(backdrop.opacity(strength))
                     shape.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.11 : 0.30), Color.white.opacity(0)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -128,6 +163,8 @@ enum Login: String, Identifiable {
                 }
                 .id(store.page)
             }
+            .environment(\.vmWindowSize, window.size)
+            .coordinateSpace(name: "vmRoot")
         }
         .foregroundStyle(ink).tint(colors.accent)
         .background {
@@ -195,7 +232,18 @@ enum Login: String, Identifiable {
                     Text("Vast Monitor").font(.headline).fixedSize()
                         .transition(labelTransition)
                 }
-            }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background {
+                ZStack {
+                    BlurredWallpaper(shape: Capsule())
+                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .frame(maxWidth:.infinity,alignment:.leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Vast Monitor")
             HStack(spacing:1) {
@@ -229,8 +277,8 @@ enum Login: String, Identifiable {
                 }
             }.padding(4).background {
                 ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.24))
+                    BlurredWallpaper(shape: Capsule())
+                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
@@ -253,7 +301,18 @@ enum Login: String, Identifiable {
                 .disabled(store.busy || store.loadingAccount)
                 .help(account)
                 .accessibilityLabel(account)
-            }.frame(maxWidth:.infinity,alignment:.trailing)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background {
+                ZStack {
+                    BlurredWallpaper(shape: Capsule())
+                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .frame(maxWidth:.infinity,alignment:.trailing)
         }
         .animation(reduce ? nil : .easeInOut(duration: 0.22), value: compact)
     }
@@ -318,6 +377,16 @@ enum Login: String, Identifiable {
                     }
                 }
             }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background {
+                ZStack {
+                    BlurredWallpaper(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(colors.panel.opacity(dark ? 0.16 : 0.56))
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             Spacer()
             HStack(spacing: 10) {
                 if store.page == .vitals ? store.connecting : store.busy { ProgressView().controlSize(.small) }
@@ -342,8 +411,8 @@ enum Login: String, Identifiable {
             .padding(.horizontal, 12).padding(.vertical, 5)
             .background {
                 ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(colors.panel.opacity(dark ? 0.18 : 0.24))
+                    BlurredWallpaper(shape: Capsule())
+                    Capsule().fill(colors.panel.opacity(dark ? 0.18 : 0.56))
                     Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
@@ -633,6 +702,16 @@ enum Login: String, Identifiable {
             }
             Spacer()
             Link("Vast.ai console ↗",destination:URL(string:"https://cloud.vast.ai/")!)
-        }.font(.caption).foregroundStyle(.secondary).padding(.vertical,6)
+        }.font(.caption).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background {
+            ZStack {
+                BlurredWallpaper(shape: Capsule())
+                Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
+                Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
+        .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.25 : 0.70), Color.white.opacity(dark ? 0.06 : 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
     }
 }
