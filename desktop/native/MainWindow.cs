@@ -58,7 +58,7 @@ public sealed class MainWindow : Window
         Background = Ui.WindowBrush;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
-        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
+        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
         BuildChrome();
         Closed += (_, _) => { pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown(); };
         _ = InitAsync();
@@ -68,7 +68,7 @@ public sealed class MainWindow : Window
     {
         store.Theme = Ui.Light ? "dark" : "light";
         Store.Save(store);
-        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
+        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
         RebuildKeepingScroll();
     }
 
@@ -1058,9 +1058,16 @@ public sealed class MainWindow : Window
         {
             store.Theme = v ? "light" : "dark";
             Store.Save(store);
-            Ui.ApplyTheme(v, ThemeCatalog.Named(store.ColorTheme));
+            Ui.ApplyTheme(v, ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
             RebuildKeepingScroll();
         }));
+        if (store.ColorTheme != "graphite")
+            display.Children.Add(SliderRow("Glass transparency", "How much of the wallpaper shows through glass panels.", store.GlassTransparency, "%", v =>
+            {
+                store.GlassTransparency = Math.Round(v);
+                SaveSettings();
+                Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
+            }, 0, 90));
         display.Children.Add(Ui.T("Currency and period are chosen in the header. Host connections are managed from Vitals.", 12, fg: Ui.MutedBrush, wrap: true));
         var displayBox = Ui.Box(display);
         Grid.SetColumn(displayBox, 1);
@@ -1270,6 +1277,32 @@ public sealed class MainWindow : Window
             else box.Text = current.ToString("0.#", CultureInfo.InvariantCulture);
         };
         return g;
+    }
+
+    Control SliderRow(string title, string detail, double value, string unit, Action<double> set, double min, double max)
+    {
+        var sp = new StackPanel { Spacing = 4 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(Ui.T(title, 13.5, FontWeight.Medium));
+        var val = Ui.T($"{Math.Round(value):0} {unit}", 12, fg: Ui.MutedBrush);
+        Grid.SetColumn(val, 1);
+        head.Children.Add(val);
+        sp.Children.Add(head);
+        var slider = new Slider
+        {
+            Minimum = min, Maximum = max, Value = value, TickFrequency = 0,
+            TickPlacement = TickPlacement.None, IsSnapToTickEnabled = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        slider.ValueChanged += (_, e) =>
+        {
+            var v = Math.Round(e.NewValue);
+            val.Text = $"{v:0} {unit}";
+            set(v);
+        };
+        sp.Children.Add(slider);
+        sp.Children.Add(Ui.T(detail, 12, fg: Ui.MutedBrush, wrap: true));
+        return sp;
     }
 
     // ------------------------------------------------------------------ dialogs

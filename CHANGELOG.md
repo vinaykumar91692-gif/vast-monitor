@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-19
+
+### Added
+- **Native Windows: Glass transparency slider** in Settings → Appearance & format (0–90%, default 62%) for every non-default theme. It updates panel and control opacity live while dragging and is saved in the native settings store. Hidden for the classic Graphite theme.
+- The transparency/blur adjuster now has **no tick marks / middle lines** in any app: macOS uses a continuous SwiftUI slider (no step ticks), native Windows sets `TickPlacement=None` and `TickFrequency=0`, and the web range input stays tick-free.
+
 ## [0.2.15] - 2026-12-19
 
 ### Fixed

@@ -44,6 +44,7 @@ public static class Store
         public double GpuTemp = 85, CpuAlert = 95, RamAlert = 95, DiskAlert = 95, ReliabilityAlert = 98, CooldownHours = 6;
         public bool AlertOffline = true, AlertReports = true;
         public int RefreshMinutes = 1, PollSeconds = 2;
+        public double GlassTransparency = 62;
         public bool AutoUpdate = true;
 
         public AlertRules Rules => new()
@@ -69,6 +70,7 @@ public static class Store
                 AlertsEnabled = o["alertsEnabled"]?.GetValue<bool>() ?? true,
                 Theme = o["theme"]?.GetValue<string>() ?? "dark",
                 ColorTheme = o["colorTheme"]?.GetValue<string>() ?? "graphite",
+                GlassTransparency = D(o, "glassTransparency", 62),
                 GpuTemp = D(o, "gpuTemp", 85), CpuAlert = D(o, "cpuAlert", 95), RamAlert = D(o, "ramAlert", 95),
                 DiskAlert = D(o, "diskAlert", 95), ReliabilityAlert = D(o, "reliabilityAlert", 98),
                 CooldownHours = D(o, "cooldownHours", 6),
@@ -117,7 +119,7 @@ public static class Store
                 ["gpuTemp"] = d.GpuTemp, ["cpuAlert"] = d.CpuAlert, ["ramAlert"] = d.RamAlert, ["diskAlert"] = d.DiskAlert,
                 ["reliabilityAlert"] = d.ReliabilityAlert, ["cooldownHours"] = d.CooldownHours,
                 ["alertOffline"] = d.AlertOffline, ["alertReports"] = d.AlertReports,
-                ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds, ["autoUpdate"] = d.AutoUpdate,
+                ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds, ["autoUpdate"] = d.AutoUpdate, ["glassTransparency"] = d.GlassTransparency,
                 ["hosts"] = new JsonArray(d.Hosts.Select(h => (JsonNode)new JsonObject
                 {
                     ["source"] = h.Source, ["ip"] = h.Ip, ["port"] = h.Port, ["name"] = h.Name,
