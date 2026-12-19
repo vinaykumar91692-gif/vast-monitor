@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-19
+
+### Added
+- **Glass blur slider** in Settings → Appearance on macOS (0–48 pt) and in Settings on the web client. Panels now draw a live blurred copy of the current theme wallpaper clipped to their shape, so changing the slider immediately changes the backdrop blur; setting it to 0 pt leaves crystal-clear tinted glass with the specular highlight and border intact.
+
+### Changed
+- **Full clear wallpapers with no overlays.** Every `bg/<id>-{dark,light}.jpg` is now a full-frame 1440×900 clear image — no colour wash, fade or band edge. The seven non-online themes gained new full-frame 1344×832 wallpapers generated with Z-Image-Turbo (recorded in `prompts.json`), Arc Reactor uses the cleaned 5K Iron Man artwork, and Terminal Green uses a clean 5K Matrix code-rain wallpaper (watermark strip cropped, no person).
+- Light mode keeps the full-colour wallpaper and now places the brand, page title, navigation tabs, title actions and footer on glass capsules; light glass tint is raised so dark text stays readable over any wallpaper.
+- Panel content now anchors to the top-left of stretched cards (fixes the Refresh card sitting low when the Appearance card is taller).
+- Removed the remaining “Community-inspired …” wording from the Themes hint in every app.
+
 ## [0.2.13] - 2026-12-19
 
 ### Added

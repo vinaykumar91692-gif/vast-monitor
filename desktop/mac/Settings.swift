@@ -70,6 +70,7 @@ struct AlertRules {
     @AppStorage(SettingKey.poll) private var pollSeconds = 2.0
     @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
     @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
+    @AppStorage("glassBlur") private var glassBlur = 24.0
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var confirmInstall = false
 
@@ -102,7 +103,7 @@ struct AlertRules {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Themes").font(.title3.bold())
-                Text("Community-inspired palettes and clear header art that becomes the dashboard wallpaper. Glass panels, tabs and charts pick up the theme colour.")
+                Text("Nine palettes with clear header art that becomes the dashboard wallpaper. Glass panels, tabs and charts pick up the theme colour.")
                     .font(.caption).foregroundStyle(.secondary)
                 ThemeGallery(themeID: $themeID)
             }.panel()
@@ -119,6 +120,15 @@ struct AlertRules {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Appearance & format").font(.title3.bold())
                     toggle("Dark appearance", "Switch between light and dark versions of your theme.", isOn: $dark)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Glass blur")
+                            Spacer()
+                            Text("\(Int(glassBlur)) pt").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        Slider(value: $glassBlur, in: 0...48, step: 1).frame(maxWidth: 280)
+                        Text("Blur behind glass panels. 0 pt keeps them crystal clear.").font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("Theme and header art are chosen below.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {

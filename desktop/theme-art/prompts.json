@@ -11,7 +11,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic desktop app header banner, abstract data-dashboard art. On the right, sleek floating graphite glass panels with thin silver bar charts, glowing white line graph, soft frosted arcs, subtle grid lines, tiny light particles. Monochrome charcoal black, slate grey and pearl silver palette, cinematic soft highlights, premium minimal tech product aesthetic. The left 40% is clean near-black empty space fading into charcoal. No text, no numbers, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide desktop wallpaper, abstract data-dashboard artwork filling the whole frame. Sleek floating graphite glass panels with thin silver bar charts, glowing white line graphs, soft frosted arcs, subtle grid lines, tiny light particles layered across a deep charcoal-black background. Monochrome charcoal, slate grey and pearl silver palette, cinematic soft highlights, premium minimal tech product aesthetic. Balanced full-bleed composition with depth from foreground glass cards to distant dark architecture. No text, no numbers, no logos, no watermark."
   },
   {
     "id": "arc-reactor",
@@ -29,7 +31,8 @@
     "source_page": "https://hdqwalls.com/ironman-mark-vii-5k-wallpaper",
     "source_url": "https://images.hdqwalls.com/wallpapers/ironman-mark-vii-5k-ku.jpg",
     "source_credit": "Iron Man Mark VII render by KishanDoni (signature removed)",
-    "source_resolution": "5120x2880"
+    "source_resolution": "5120x2880",
+    "wallpaper": "Full-frame 1440x900 from the cleaned online 5120x2880 Iron Man Mark VII artwork; no overlay."
   },
   {
     "id": "terminal-green",
@@ -46,7 +49,11 @@
     "asset_source": "online",
     "source_page": "https://wallhaven.cc/w/p8dxz3",
     "source_url": "https://w.wallhaven.cc/full/p8/wallhaven-p8dxz3.jpg",
-    "source_resolution": "5120x2880"
+    "source_resolution": "5120x2880",
+    "wallpaper_source": "online",
+    "wallpaper_source_page": "https://wallhaven.cc/w/3zgz2y",
+    "wallpaper_source_url": "https://w.wallhaven.cc/full/3z/wallhaven-3zgz2y.png",
+    "wallpaper": "Full-frame 1440x900 from the clean 5120x2880 Matrix code-rain wallpaper (bottom watermark strip cropped); no overlay; no person."
   },
   {
     "id": "solar-charge",
@@ -60,7 +67,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic anime header banner. On the right, an original hot-blooded shonen anime martial artist with wild spiky golden hair and bright teal eyes, wearing an orange gi, powering up inside a blazing golden flame aura, crackling blue-white lightning, flying rocks and dust, energy sparks, dramatic low-angle hero pose, deep blue and orange sunset sky, stylized clouds. 1990s Dragon Ball-inspired cel animation style with bold outlines, vibrant saturated colors and speed lines. Left 40% is dark indigo negative space with a few glowing embers. No text, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper, full-frame anime illustration. An original hot-blooded shonen anime martial artist with wild spiky golden hair and bright teal eyes wearing an orange gi, powering up at the center of a blazing golden flame aura, crackling blue-white lightning, flying rocks and dust, energy sparks, dramatic low-angle hero pose. Deep blue and orange sunset sky with stylized clouds, distant mountains, speed lines. 1990s Dragon Ball-inspired cel animation style with bold outlines, vibrant saturated colors. Full-bleed composition filling the frame. No text, no logos, no watermark."
   },
   {
     "id": "river-and-stone",
@@ -74,7 +83,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic hand-painted animated film header banner. On the right, a peaceful 1990s animated-feature scene of a timeless river valley at golden dusk: a dark-haired Native American woman in buckskin and turquoise jewelry kneeling in a birchbark canoe, looking toward the horizon; a great blue heron beside her, a waterfall, misty pine forest, towering red-rock bluffs, autumn maple leaves spiralling in the wind, fireflies, warm amber and teal palette, lush painterly brushwork, soft romantic glow. Left 40% is deep forest green-brown negative space blending into shadowed trees. No text, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper, hand-painted animated film scene filling the entire frame. A timeless river valley at golden dusk: a dark-haired Native American woman in buckskin and turquoise jewelry kneeling in a birchbark canoe, looking toward the horizon; a great blue heron beside her, a waterfall, misty pine forest, towering red-rock bluffs, autumn maple leaves spiralling in the wind, fireflies, warm amber and teal palette, lush painterly brushwork, soft romantic glow. Wide cinematic composition. No text, no logos, no watermark."
   },
   {
     "id": "gold-rush",
@@ -88,7 +99,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic retro cartoon header banner. On the right, an original white-feathered duck tycoon wearing a black top hat, round spectacles, red frock coat and spats, grinning proudly on a massive mountain of shiny gold coins inside a huge bank vault, holding a golden coin; treasure map, rope, pickaxe, giant vault door, golden city skyline in the distance. 1980s/90s Saturday-morning cartoon cel animation, thick ink outlines, rich saturated gold and teal shadows, playful adventure mood. Left 40% is dark navy negative space with floating coin sparkles. No text, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper, retro cartoon illustration filling the frame. An original white-feathered duck tycoon wearing a black top hat, round spectacles, red frock coat and spats, grinning proudly on a massive mountain of shiny gold coins inside a huge bank vault, holding a golden coin; treasure map, rope, pickaxe, giant vault door, golden city skyline in the distance. 1980s/90s Saturday-morning cartoon cel animation, thick ink outlines, rich saturated gold and teal shadows, playful adventure mood. Full-bleed composition. No text, no logos, no watermark."
   },
   {
     "id": "campaign-red",
@@ -102,7 +115,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic Americana political-rally header banner. On the right, a stylized dramatic stage of an American presidential campaign rally at night: rippling red and white striped bunting, a large bald eagle with spread wings above a podium, bright beams of white and golden light crossing a navy sky, crowd silhouettes holding blank red signs, stars and stripes confetti, strong red, white and navy palette, bold screen-printed campaign poster texture, energetic patriotic mood. Left 40% is deep navy negative space with faint star sparkles. No legible text, no slogans, no politicians' faces, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper, Americana political-rally illustration filling the frame. A dramatic stage of an American presidential campaign rally at night: rippling red and white striped bunting, a large bald eagle with spread wings above a podium, bright beams of white and golden light crossing a navy sky, crowd silhouettes holding blank red signs, stars and stripes confetti, strong red, white and navy palette, bold screen-printed campaign poster texture, energetic patriotic mood. Full-bleed composition. No legible text, no slogans, no politicians faces, no logos, no watermark."
   },
   {
     "id": "playroom",
@@ -116,7 +131,9 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic bright children's television header banner. On the right, a gentle pastel dream meadow with rolling green hills under a lavender sky, an oversized smiling golden sun with rosy cheeks shining over them, four original round soft plush-like characters in purple, lime green, butter yellow and pink peeking happily from behind a hill, giant daisies, tulips, soap bubbles, butterflies, a whimsical bunny-shaped antenna and daisy windmill. Soft 1990s preschool TV look, warm film grain, toy-like minimalism, cheerful and innocent. Left 40% is soft lavender negative space fading into the sky. No text, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper, bright children's television illustration filling the frame. A gentle pastel dream meadow with rolling green hills under a lavender sky, an oversized smiling golden sun with rosy cheeks shining over them, four original round soft plush-like characters in purple, lime green, butter yellow and pink peeking happily from behind a hill, giant daisies, tulips, soap bubbles, butterflies, a whimsical bunny-shaped antenna and daisy windmill. Soft 1990s preschool TV look, warm film grain, toy-like minimalism, cheerful and innocent. Full-bleed pastel landscape. No text, no logos, no watermark."
   },
   {
     "id": "sakura-pop",
@@ -130,6 +147,8 @@
     "width": 1344,
     "height": 512,
     "prompt": "Wide panoramic desktop app header banner illustration, 2.6:1 aspect. An original anime-style young woman mascot on the right side, shoulder-up portrait, long flowing pastel pink hair with cyan ribbons, bright expressive eyes, stylish white and teal futuristic jacket, gentle smile, surrounded by soft cherry blossom petals, translucent floating holographic UI circles, small heart and star sparkles. Soft pastel pink, powder blue and cream palette with glossy cel shading, clean crisp anime illustration, luminous rim light, dreamy magatama and ribbon motifs, high detail, polished game UI splash art. Left half is calm dark plum negative space fading into glowing pink mist. No text, no letters, no logos, no watermark.",
-    "asset_source": "generated"
+    "asset_source": "generated",
+    "wallpaper": "Full-frame 1440x900 from a locally generated 1344x832 Z-Image-Turbo wallpaper; no overlay.",
+    "wallpaper_prompt": "Wide 16:10 desktop wallpaper illustration. An original anime-style young woman mascot on the right side, shoulder-up portrait, long flowing pastel pink hair with cyan ribbons, bright expressive eyes, stylish white and teal futuristic jacket, gentle smile, surrounded by soft cherry blossom petals, translucent floating holographic UI circles, small heart and star sparkles. Soft pastel pink, powder blue and cream palette with glossy cel shading, clean crisp anime illustration, luminous rim light, dreamy magatama and ribbon motifs, high detail, polished game UI splash art. Full-bleed background with glowing pink mist and cherry blossoms across the left side. No text, no letters, no logos, no watermark."
   }
 ]

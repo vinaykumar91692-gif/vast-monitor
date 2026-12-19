@@ -1144,7 +1144,7 @@ public sealed class MainWindow : Window
     {
         var panel = new StackPanel { Spacing = 11 };
         panel.Children.Add(Ui.T("Themes", 16.5, FontWeight.Bold));
-        panel.Children.Add(Ui.T("Community-inspired palettes and original header art. The chosen theme tints the dashboard background, panels, tabs and charts.", 12, fg: Ui.MutedBrush, wrap: true));
+        panel.Children.Add(Ui.T("Nine palettes with clear header art that becomes the dashboard wallpaper. Glass panels, tabs and charts pick up the theme colour.", 12, fg: Ui.MutedBrush, wrap: true));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
         var themes = ThemeCatalog.All;
         var rows = (themes.Count + 3) / 4;
