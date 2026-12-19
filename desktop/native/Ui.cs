@@ -32,12 +32,21 @@ public static class Ui
     public static IBrush AccentBrush { get; private set; } = Brushes.White;
     public static IBrush WindowBrush { get; private set; } = Brushes.Black;
 
+    static readonly SolidColorBrush BgSolid = new(Colors.Black);
+    static readonly SolidColorBrush PanelSolid = new(Colors.Black);
+    static readonly LinearGradientBrush PanelGradient = new()
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Transparent, 1) }
+    };
+    static readonly SolidColorBrush ControlSolid = new(Colors.Black);
+
     public static readonly FontFamily Font = new("Segoe UI, SF Pro Text, Helvetica Neue, Arial");
 
     static Ui() { ApplyTheme(false); }
 
     /// <summary>Applies the light/dark switch and the selected theme palette. Rebuild the UI afterwards.</summary>
-    public static void ApplyTheme(bool light, ThemeDef? theme = null)
+    public static void ApplyTheme(bool light, ThemeDef? theme = null, double glassTransparency = 62)
     {
         Light = light;
         theme ??= ThemeCatalog.Named("graphite");
@@ -54,16 +63,28 @@ public static class Ui
         GoodColor = Color.Parse(light ? "#2F8A5C" : "#7CC79E");
         BadColor = Color.Parse(light ? "#B4532A" : "#EF9F6C");
         GoodTint = light ? Color.FromArgb(0x30, 0x2F, 0x8A, 0x5C) : Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E);
-        BgBrush = new SolidColorBrush(BgColor);
-        var panelAlpha = light ? (byte)0x78 : (byte)0x60;
+        BgSolid.Color = BgColor;
+        BgBrush = BgSolid;
+        var transparency = Math.Clamp(glassTransparency, 0, 90) / 100.0;
+        var opacity = 1.0 - transparency;
+        var panelAlpha = graphite ? (byte)255 : (byte)Math.Clamp(Math.Round(255 * (opacity + (light ? 0.10 : 0.0))), 32, 255);
         var top = WithAlpha(Mix(PanelColor, Colors.White, light ? 0.22 : 0.12), (byte)Math.Min(255, panelAlpha + 0x12));
         var bottom = WithAlpha(PanelColor, panelAlpha);
-        PanelBrush = graphite ? new SolidColorBrush(PanelColor) : new LinearGradientBrush
+        if (graphite)
         {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) }
-        };
-        ControlBrush = graphite ? new SolidColorBrush(ControlColor) : new SolidColorBrush(WithAlpha(ControlColor, light ? (byte)0xB0 : (byte)0xA0));
+            PanelSolid.Color = PanelColor;
+            PanelBrush = PanelSolid;
+            ControlSolid.Color = ControlColor;
+        }
+        else
+        {
+            PanelGradient.GradientStops[0].Color = top;
+            PanelGradient.GradientStops[1].Color = bottom;
+            PanelBrush = PanelGradient;
+            var controlAlpha = (byte)Math.Clamp(Math.Round(255 * Math.Min(1.0, opacity + 0.28)), 96, 255);
+            ControlSolid.Color = WithAlpha(ControlColor, controlAlpha);
+        }
+        ControlBrush = ControlSolid;
         InkBrush = new SolidColorBrush(InkColor);
         MutedBrush = new SolidColorBrush(MutedColor);
         LineBrush = new SolidColorBrush(LineColor);

@@ -127,7 +127,7 @@ struct AlertRules {
                                 Spacer()
                                 Text("\(Int(glassBlur)) pt").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
-                            Slider(value: $glassBlur, in: 0...48, step: 1).frame(maxWidth: 280)
+                            Slider(value: $glassBlur, in: 0...48).frame(maxWidth: 280)
                             Text("Blur behind glass panels. 0 pt keeps them crystal clear.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
