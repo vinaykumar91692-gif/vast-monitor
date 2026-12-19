@@ -94,38 +94,47 @@ if [ "$mode" = update ]; then
     install -m 755 "$new_binary" "$destination.new"
     mv -f "$destination.new" "$destination"
 
+    restarted=0
     if [ -f "$unit_file" ] && systemctl --user show-environment >/dev/null 2>&1; then
         if [ -n "$bind" ]; then
             printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
         fi
-        systemctl --user restart vast-monitor-agent.service
-        echo "Vast Monitor agent updated and restarted (systemd user service)."
-        exit 0
+        if systemctl --user restart vast-monitor-agent.service; then
+            restarted=1
+            echo "Vast Monitor agent updated and restarted (systemd user service)."
+        else
+            echo "Could not restart the systemd user service. Starting the agent as a background process." >&2
+            systemctl --user stop vast-monitor-agent.service >/dev/null 2>&1 || true
+            rm -f "$unit_file"
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fi
     fi
-    if [ -z "$bind" ]; then
-        echo "The agent binary was updated, but the agent is not running and its settings could not be read." >&2
-        echo "Remove it with --uninstall and run the installer again." >&2
-        exit 1
+    if [ "$restarted" = 0 ]; then
+        if [ -z "$bind" ]; then
+            echo "The agent binary was updated, but the agent is not running and its settings could not be read." >&2
+            echo "Remove it with --uninstall and run the installer again." >&2
+            exit 1
+        fi
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+            tries=0
+            while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 30 ]; do
+                sleep 0.1
+                tries=$((tries + 1))
+            done
+        fi
+        printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
+        VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" \
+            nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
+        new_pid=$!
+        sleep 1
+        if ! kill -0 "$new_pid" 2>/dev/null; then
+            echo "The updated agent could not start. See $config/agent.log." >&2
+            exit 1
+        fi
+        printf '%s\n' "$new_pid" > "$config/agent.pid"
+        echo "Vast Monitor agent updated and restarted (background process)."
     fi
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null || true
-        tries=0
-        while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 30 ]; do
-            sleep 0.1
-            tries=$((tries + 1))
-        done
-    fi
-    printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
-    VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" \
-        nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
-    new_pid=$!
-    sleep 1
-    if ! kill -0 "$new_pid" 2>/dev/null; then
-        echo "The updated agent could not start. See $config/agent.log." >&2
-        exit 1
-    fi
-    printf '%s\n' "$new_pid" > "$config/agent.pid"
-    echo "Vast Monitor agent updated and restarted (background process)."
     exit 0
 fi
 
@@ -231,9 +240,18 @@ UMask=0077
 WantedBy=default.target
 UNIT
 
-    systemctl --user daemon-reload
-    systemctl --user enable --now vast-monitor-agent.service
-else
+    if systemctl --user daemon-reload >/dev/null 2>&1 &&
+        systemctl --user enable --now vast-monitor-agent.service; then
+        :
+    else
+        echo "Could not start the systemd user service. Starting the agent as a background process instead." >&2
+        systemctl --user disable vast-monitor-agent.service >/dev/null 2>&1 || true
+        rm -f "$unit_file"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        service=0
+    fi
+fi
+if [ "$service" = 0 ]; then
     VAST_AGENT_BIND="$ip:$port" VAST_AGENT_DOCKER="$docker" \
         nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
     pid=$!
