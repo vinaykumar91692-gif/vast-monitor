@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.11"
+VERSION = "0.2.12"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -742,6 +742,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     path = base / name
                     if path.is_file():
                         return self.reply(path.read_bytes(), mime="image/png")
+            elif re.fullmatch(r"bg/[a-z0-9-]+-(dark|light)\.jpg", name):
+                for base in (ROOT / "theme-art", ROOT.parent / "theme-art"):
+                    path = base / name
+                    if path.is_file():
+                        return self.reply(path.read_bytes(), mime="image/jpeg")
             return self.reply({}, 404)
         paths = {"/": ("index.html", "text/html"), "/?desktop=1": ("index.html","text/html"), "/app.js": ("app.js","text/javascript"),
                  "/motion.js": ("motion.js","text/javascript"),

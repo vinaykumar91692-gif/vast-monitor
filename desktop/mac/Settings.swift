@@ -101,7 +101,7 @@ struct AlertRules {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Themes").font(.title3.bold())
-                Text("Community-inspired palettes and original header art. The chosen theme also tints the dashboard background, panels, tabs and charts.")
+                Text("Community-inspired palettes and clear header art that becomes the dashboard wallpaper. Glass panels, tabs and charts pick up the theme colour.")
                     .font(.caption).foregroundStyle(.secondary)
                 ThemeGallery(themeID: $themeID)
             }.panel()
@@ -230,21 +230,22 @@ struct AlertRules {
                     withAnimation(reduce ? nil : .easeInOut(duration: 0.25)) { themeID = theme.id }
                 } label: {
                     ZStack(alignment: .bottomLeading) {
-                        if let art = theme.artImage {
-                            Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
-                                .frame(maxWidth: .infinity).frame(height: 94).clipped()
-                        } else {
-                            let c = theme.colors(dark: scheme == .dark)
-                            LinearGradient(colors: [c.background, c.panel, c.accent], startPoint: .leading, endPoint: .trailing)
-                                .frame(height: 94)
-                        }
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 94)
+                            .overlay {
+                                if let art = theme.artImage {
+                                    Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
+                                } else {
+                                    let c = theme.colors(dark: scheme == .dark)
+                                    LinearGradient(colors: [c.background, c.panel, c.accent], startPoint: .leading, endPoint: .trailing)
+                                }
+                            }
+                            .clipped()
                         LinearGradient(colors: [.clear, .black.opacity(0.74)], startPoint: .center, endPoint: .bottom)
                             .frame(height: 94).allowsHitTesting(false)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(theme.name).font(.callout.weight(.semibold)).foregroundStyle(.white)
-                            Text(theme.inspired.map { "Inspired by \($0)" } ?? (theme.tagline ?? "Theme"))
-                                .font(.caption2).foregroundStyle(.white.opacity(0.78)).lineLimit(1)
-                        }.padding(10)
+                        Text(theme.name).font(.callout.weight(.semibold)).foregroundStyle(.white)
+                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                         if selected {
                             Image(systemName: "checkmark.circle.fill").font(.title3)
                                 .foregroundStyle(.white, accent)
@@ -260,7 +261,7 @@ struct AlertRules {
                 }
                 .buttonStyle(.plain)
                 .help(theme.tagline ?? theme.name)
-                .accessibilityLabel("\(theme.name), inspired by \(theme.inspired ?? "Vast Monitor")")
+                .accessibilityLabel(theme.name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

@@ -47,11 +47,22 @@ extension Color {
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         let colors = theme.colors(dark: dark)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let backdrop = inverted ? colors.accent : colors.panel
+        let strength: Double = dark ? (inverted ? 0.52 : 0.14) : (inverted ? 0.66 : 0.22)
         let ink = inverted ? colors.background : colors.ink
         return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-            .foregroundStyle(ink).background(backdrop,in:RoundedRectangle(cornerRadius:20,style:.continuous))
-            .shadow(color:.black.opacity(dark ? 0 : 0.045),radius:7,y:4)
+            .foregroundStyle(ink)
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(backdrop.opacity(strength))
+                    shape.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.11 : 0.30), Color.white.opacity(0)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.34 : 0.80), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: .black.opacity(dark ? 0.22 : 0.07), radius: 18, y: 8)
     }
 }
 extension View {
@@ -118,7 +129,19 @@ enum Login: String, Identifiable {
                 .id(store.page)
             }
         }
-        .foregroundStyle(ink).tint(colors.accent).background(background.ignoresSafeArea())
+        .foregroundStyle(ink).tint(colors.accent)
+        .background {
+            GeometryReader { canvas in
+                ZStack {
+                    background
+                    if let wallpaper = theme.backgroundImage(dark: dark) {
+                        Image(nsImage: wallpaper).resizable().scaledToFill()
+                            .frame(width: canvas.size.width, height: canvas.size.height)
+                            .clipped()
+                    }
+                }
+            }.ignoresSafeArea()
+        }
         .sheet(item:$login) { kind in SignInView(store:store,kind:kind) }
         .sheet(item:$manage) { machine in ManageView(store:store,host:machine) }
         .onOpenURL { url in
@@ -204,7 +227,14 @@ enum Login: String, Identifiable {
                     .accessibilityValue(tab == .alerts && alertCount > 0 ? "\(alertCount) alerts" : "")
                     .accessibilityAddTraits(store.page == tab ? .isSelected : [])
                 }
-            }.padding(4).background(colors.panel,in:Capsule())
+            }.padding(4).background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.24))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }.overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
                 .animation(reduce ? nil : .spring(duration: 0.47, bounce: 0.1), value: store.page)
             HStack(spacing:13) {
                 Button { changeTheme() } label: {
@@ -289,24 +319,36 @@ enum Login: String, Identifiable {
                 }
             }
             Spacer()
-            if store.page == .vitals ? store.connecting : store.busy { ProgressView().controlSize(.small) }
-            Button {
-                Task { await store.refreshCurrentPage() }
-            } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled(store.page == .vitals ? store.connecting : store.busy || store.restoringVast)
-            if store.page != .vitals {
-                Picker("Currency",selection:$store.moneyUnit) {
-                    Text("₹ INR").tag("INR")
-                    Text("$ USD").tag("USD")
-                }.labelsHidden().frame(width:83)
-                Picker("Period",selection:$store.span) {
-                    ForEach([7,14,30,90],id:\.self) { n in Text("Last \(n) days").tag(n) }
-                }.labelsHidden().frame(width:130).disabled(store.busy)
-                .onChange(of:store.span) { _, newValue in
-                    if newValue != s.span { Task { await store.refresh() } }
+            HStack(spacing: 10) {
+                if store.page == .vitals ? store.connecting : store.busy { ProgressView().controlSize(.small) }
+                Button {
+                    Task { await store.refreshCurrentPage() }
+                } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled(store.page == .vitals ? store.connecting : store.busy || store.restoringVast)
+                if store.page != .vitals {
+                    Picker("Currency",selection:$store.moneyUnit) {
+                        Text("₹ INR").tag("INR")
+                        Text("$ USD").tag("USD")
+                    }.labelsHidden().frame(width:83)
+                    Picker("Period",selection:$store.span) {
+                        ForEach([7,14,30,90],id:\.self) { n in Text("Last \(n) days").tag(n) }
+                    }.labelsHidden().frame(width:130).disabled(store.busy)
+                    .onChange(of:store.span) { _, newValue in
+                        if newValue != s.span { Task { await store.refresh() } }
+                    }
+                    Button { store.export() } label: { Label("Export",systemImage:"square.and.arrow.up") }
+                        .disabled(!store.connected)
                 }
-                Button { store.export() } label: { Label("Export",systemImage:"square.and.arrow.up") }
-                    .disabled(!store.connected)
             }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(colors.panel.opacity(dark ? 0.18 : 0.24))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.30 : 0.75), Color.white.opacity(dark ? 0.06 : 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         }.padding(.vertical,14)
     }
     @ViewBuilder private func content(width: CGFloat, chartHeight: CGFloat) -> some View {

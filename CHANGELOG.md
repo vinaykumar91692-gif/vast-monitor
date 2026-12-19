@@ -4,6 +4,20 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-19
+
+### Fixed
+- Theme gallery overflow on macOS: image sizing no longer widens adaptive grid cells; cards stay inside the panel at narrow and wide window sizes.
+- Switching themes (or dark/light) no longer scrolls Settings back to the top in the native Windows and web clients; macOS already preserves position.
+- Removed the “Inspired by …” subtitle from theme cards in every app.
+- Arc Reactor art now uses movie-accurate Iron Man Mark VII artwork; Terminal Green no longer contains a person, using a clean Matrix code-rain wallpaper.
+
+### Changed
+- Theme wallpapers are now sharp clear artwork in the background (no blur), with all dashboard panels rendered as glass surfaces (macOS `.ultraThinMaterial`, Avalonia translucent panels, CSS `backdrop-filter`) and readable text maintained by tinted glass layers.
+- Reworked theme palettes for distinct hues: Arc Reactor steel-blue/cyan, Terminal Green black/neon green, Solar Charge deep violet/tangerine, River & Stone forest/clay, Gold Rush navy/coin-gold, Campaign Red wine/ivory, Playroom deep teal/sun-yellow, Sakura Pop plum/cyan; light variants are separately tinted (ice blue, mint, peach, parchment, butter, ivory, pink, blush).
+- Added high-resolution 1440×900 theme wallpapers under `desktop/theme-art/bg/`; all three apps and the Linux tarball include them.
+- Header filter/actions cluster on macOS now sits in a glass capsule for readability over artwork.
+
 ## [0.2.11] - 2026-12-19
 
 ### Added

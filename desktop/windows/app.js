@@ -71,10 +71,10 @@ function mixHex(a, b, t) {
 }
 function applyThemePalette() {
  const root = document.documentElement.style;
- const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line'];
+ const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim'];
  for (const p of props) root.removeProperty(p);
  const palette = themeList.find(t => t.id === chosenTheme) || themeList[0];
- if (!palette || palette.id === 'graphite') return;
+ if (!palette) return;
  const dark = document.documentElement.dataset.theme === 'dark';
  const values = palette[dark ? 'dark' : 'light'];
  if (!Array.isArray(values) || values.length < 3) return;
@@ -82,10 +82,19 @@ function applyThemePalette() {
  root.setProperty('--bg', '#' + bg);
  root.setProperty('--panel', '#' + panel);
  root.setProperty('--accent', '#' + accent);
- root.setProperty('--control', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.08 : 0.05));
- root.setProperty('--inset', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.12 : 0.08));
- root.setProperty('--muted', '#' + mixHex(panel, dark ? 'dfe0dd' : '161714', 0.56));
- root.setProperty('--line', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.14 : 0.13));
+ if (palette.id === 'graphite') {
+  root.setProperty('--control', dark ? '#1f201c' : '#e9eae7');
+  root.setProperty('--inset', dark ? '#242521' : '#e4e5e2');
+  root.setProperty('--muted', dark ? '#969891' : '#6c6f68');
+  root.setProperty('--line', dark ? 'rgba(223,224,221,.09)' : 'rgba(22,23,20,.12)');
+ } else {
+  root.setProperty('--control', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.08 : 0.05));
+  root.setProperty('--inset', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.12 : 0.08));
+  root.setProperty('--muted', '#' + mixHex(panel, dark ? 'dfe0dd' : '161714', 0.56));
+  root.setProperty('--line', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.14 : 0.13));
+ }
+ root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}-${dark ? 'dark' : 'light'}.jpg")`);
+ root.setProperty('--bg-scrim', dark ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.10)');
 }
 function setTheme(theme) {
  const dark = theme === 'dark', button = $('#theme');
@@ -490,7 +499,7 @@ function themesHtml() {
  if (!themeList.length) return '<h2>Themes</h2><p class="hint">Loading theme previews…</p>';
  const cards = themeList.map(t => {
   const selected = t.id === settings.colorTheme;
-  return `<button type="button" class="themeCard${selected ? ' on' : ''}" data-theme-pick="${esc(t.id)}" aria-pressed="${selected}"><img src="/theme-art/${esc(t.id)}.png" alt="" loading="lazy"><span><b>${esc(t.name)}</b><small>Inspired by ${esc(t.inspired || 'Vast Monitor')}</small></span></button>`;
+  return `<button type="button" class="themeCard${selected ? ' on' : ''}" data-theme-pick="${esc(t.id)}" aria-pressed="${selected}" aria-label="${esc(t.name)}"><img src="/theme-art/${esc(t.id)}.png" alt="" loading="lazy"><span><b>${esc(t.name)}</b></span></button>`;
  }).join('');
  return `<h2>Themes</h2><p class="hint">Community-inspired palettes and original header art. The chosen theme tints the dashboard background, panels, tabs and charts.</p><div class="themeGrid">${cards}</div>`;
 }
@@ -565,9 +574,11 @@ function bindSettings() {
  if (updateBtn) updateBtn.addEventListener('click', () => checkUpdates(true));
  box.querySelectorAll('[data-theme-pick]').forEach(btn => {
   btn.addEventListener('click', () => {
+   const y = window.scrollY;
    settings.colorTheme = btn.dataset.themePick;
    chosenTheme = settings.colorTheme;
    saveSettings(); applyThemePalette(); render();
+   requestAnimationFrame(() => { window.scrollTo(0, y); requestAnimationFrame(() => window.scrollTo(0, y)); });
   });
  });
  if (settings.autoUpdate) checkUpdates(false);

@@ -14,6 +14,8 @@ done
 cp "$desktop/themes.json" "$stage/app/themes.json"
 mkdir -p "$stage/app/theme-art"
 cp "$desktop"/theme-art/art/*.png "$stage/app/theme-art/"
+mkdir -p "$stage/app/theme-art/bg"
+cp "$desktop"/theme-art/bg/*.jpg "$stage/app/theme-art/bg/"
 cp "$desktop/linux/vast-monitor" "$stage/vast-monitor"
 cp "$desktop/linux/install.sh" "$stage/install.sh"
 cp "$desktop/linux/vast-monitor.desktop" "$stage/vast-monitor.desktop"
