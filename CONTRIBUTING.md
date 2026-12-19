@@ -43,7 +43,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full component overview
 
 ## Reporting bugs / requesting features
 
-Use the issue templates. For bugs please include the app version (footer in the desktop app or the release tag), platform and exact steps to reproduce. Do **not** include API keys, passwords or Host IDs in issues.
+Use the issue templates. For bugs please include the app version (Settings → Updates in the desktop app, or the release tag), platform and exact steps to reproduce. Do **not** include API keys, passwords or Host IDs in issues.
 
 ## Security
 

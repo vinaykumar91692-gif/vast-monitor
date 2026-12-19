@@ -33,6 +33,7 @@ button{cursor:pointer}
 a{color:inherit;text-decoration:none}
 svg{flex-shrink:0}
 .wrap{margin-inline:clamp(24px,2.8vw,76px)}
+main.wrap{padding-bottom:30px}
 [hidden]{display:none!important}
 ::selection{background:var(--accent);color:var(--bg)}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -240,12 +241,6 @@ body.vitals #period,body.vitals #export,body.vitals #currency{display:none}
 .alertRow b{font-weight:600}
 .alertRow .sp{flex:1}
 
-/* Footer */
-footer{display:flex;align-items:center;gap:14px;padding:20px 0 30px;font-size:12px;color:var(--muted);flex-wrap:wrap}
-#foot{flex:1}
-footer a{color:var(--muted)}
-footer a:hover{text-decoration:underline}
-
 /* Tooltip */
 #tip{position:fixed;z-index:60;pointer-events:none;background:var(--accent);color:var(--bg);border-radius:12px;padding:11px 13px;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);min-width:190px}
 #tip b{font-weight:600}
@@ -354,7 +349,6 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
  .title{align-items:flex-start;flex-direction:column}
  .title .actions{flex-wrap:wrap}
  .vtiles{grid-template-columns:repeat(2,minmax(0,1fr))}
- footer{display:block}footer>*{display:block;margin-bottom:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 

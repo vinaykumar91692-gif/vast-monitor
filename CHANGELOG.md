@@ -16,6 +16,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 - README and docs corrected: the Settings page row now lists the single **Glass transparency** slider (0–100 % on every app), the Windows build check is `--smoke` (not `--self-test`), the release steps include `desktop/native/VastMonitor.csproj`, and `docs/ARCHITECTURE.md` / `CONTRIBUTING.md` describe the native Windows app, the Linux client and the agent lifecycle accurately.
 - Release notes now show the `CHANGELOG.md` section of the released version instead of a bare compare link.
 
+## [0.2.21] - 2026-12-19
+
+### Removed
+- **Bottom footer bar removed from every page** on all three apps: the exchange-rate line (`₹… per USD`) and the `Vast.ai console` link that sat at the bottom of the macOS, Windows and Linux apps are gone. Windows and Linux also stop showing the version label there — the version stays in Settings → Updates. On the Linux Vitals page, the host source and address remain in the host header (no longer repeated in the footer).
+- Native Windows: exporting a CSV now reports the saved file path in the notice line under the page title instead of the removed footer.
+
 ## [0.2.20] - 2026-12-19
 
 ### Changed

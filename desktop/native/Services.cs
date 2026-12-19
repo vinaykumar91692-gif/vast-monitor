@@ -123,7 +123,6 @@ public static class Money
 
     public static string Hourly(double? usd) => Fmt(usd, Inr ? 2 : 3);
 
-    public static string RateLabel() => Inr ? $"₹{Rate:0.00} per USD · {RateDate}" : "USD";
 }
 
 public sealed class VastApi
