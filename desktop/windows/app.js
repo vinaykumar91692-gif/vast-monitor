@@ -63,12 +63,37 @@ async function updateRate() {
   }
  } catch {}
 }
+let themeList = [], chosenTheme = 'graphite';
+function mixHex(a, b, t) {
+ const p = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+ const [ar, ag, ab] = p(a), [br, bg, bb] = p(b);
+ return [ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+}
+function applyThemePalette() {
+ const root = document.documentElement.style;
+ const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line'];
+ for (const p of props) root.removeProperty(p);
+ const palette = themeList.find(t => t.id === chosenTheme) || themeList[0];
+ if (!palette || palette.id === 'graphite') return;
+ const dark = document.documentElement.dataset.theme === 'dark';
+ const values = palette[dark ? 'dark' : 'light'];
+ if (!Array.isArray(values) || values.length < 3) return;
+ const [bg, panel, accent] = values;
+ root.setProperty('--bg', '#' + bg);
+ root.setProperty('--panel', '#' + panel);
+ root.setProperty('--accent', '#' + accent);
+ root.setProperty('--control', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.08 : 0.05));
+ root.setProperty('--inset', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.12 : 0.08));
+ root.setProperty('--muted', '#' + mixHex(panel, dark ? 'dfe0dd' : '161714', 0.56));
+ root.setProperty('--line', '#' + mixHex(panel, dark ? 'ffffff' : '000000', dark ? 0.14 : 0.13));
+}
 function setTheme(theme) {
  const dark = theme === 'dark', button = $('#theme');
  document.documentElement.dataset.theme = theme;
  button.innerHTML = icon(dark ? 'sun' : 'moon');
  button.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
  button.setAttribute('aria-label', button.title);
+ applyThemePalette();
 }
 setTheme(document.cookie.split('; ').includes('vastMonitorTheme=light') ? 'light' : 'dark');
 $('#theme').onclick = () => {
@@ -457,9 +482,29 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite'};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
+chosenTheme = settings.colorTheme || 'graphite';
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
+function themesHtml() {
+ if (!themeList.length) return '<h2>Themes</h2><p class="hint">Loading theme previews…</p>';
+ const cards = themeList.map(t => {
+  const selected = t.id === settings.colorTheme;
+  return `<button type="button" class="themeCard${selected ? ' on' : ''}" data-theme-pick="${esc(t.id)}" aria-pressed="${selected}"><img src="/theme-art/${esc(t.id)}.png" alt="" loading="lazy"><span><b>${esc(t.name)}</b><small>Inspired by ${esc(t.inspired || 'Vast Monitor')}</small></span></button>`;
+ }).join('');
+ return `<h2>Themes</h2><p class="hint">Community-inspired palettes and original header art. The chosen theme tints the dashboard background, panels, tabs and charts.</p><div class="themeGrid">${cards}</div>`;
+}
+async function loadThemes() {
+ try {
+  const r = await fetch('/themes.json', {cache: 'no-store'});
+  const list = await r.json();
+  if (!Array.isArray(list) || !list.length) return;
+  themeList = list;
+  chosenTheme = settings.colorTheme || themeList[0].id;
+  applyThemePalette();
+  if (page === 'settings') render();
+ } catch {}
+}
 function settingsPage() {
  const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
  const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
@@ -479,11 +524,13 @@ function settingsPage() {
   <h2>Refresh</h2>
   ${row('refreshMinutes', 'Dashboard refresh', 'How often account, machines and earnings reload.', 1, 60, 'min')}
   <div class="divider"></div>
+  ${themesHtml()}
+  <div class="divider"></div>
   <h2>Updates</h2>
   <div class="setRow"><span><b>Vast Monitor <span id="versionNow"></span></b><small class="hint" id="updateStatus">Check whether a newer release is published on GitHub.</small></span><button type="button" class="pill" id="checkUpdates">Check for updates</button></div>
   <div class="setRow" id="updateRow" hidden><span><b id="updateTitle"></b><small class="hint" id="updateDetail"></small></span><a class="pill" id="updateLink" target="_blank" rel="noopener">Download</a></div>
   ${check('autoUpdate', 'Check automatically', 'Look for a newer release when the app starts.')}
-  <p class="hint">Theme, currency and period are set from the header. Host connections are managed from Vitals.</p>
+  <p class="hint">Currency and period are set from the header. Host connections are managed from Vitals.</p>
  </section>`;
 }
 function versionNewer(latest, current) {
@@ -516,6 +563,13 @@ function bindSettings() {
  const box = $('#page');
  const updateBtn = box.querySelector('#checkUpdates');
  if (updateBtn) updateBtn.addEventListener('click', () => checkUpdates(true));
+ box.querySelectorAll('[data-theme-pick]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   settings.colorTheme = btn.dataset.themePick;
+   chosenTheme = settings.colorTheme;
+   saveSettings(); applyThemePalette(); render();
+  });
+ });
  if (settings.autoUpdate) checkUpdates(false);
  box.querySelectorAll('input[data-set]').forEach(input => {
   input.addEventListener('change', () => {
@@ -610,3 +664,4 @@ function applyRefreshTimer() {
  refreshTimer = setInterval(() => { if (data && !document.hidden && !document.querySelector('dialog[open]') && !$('#search:focus')) request(); }, Math.max(1, settings.refreshMinutes) * 60000);
 }
 applyRefreshTimer();
+loadThemes();

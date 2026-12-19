@@ -58,7 +58,7 @@ public sealed class MainWindow : Window
         Background = Ui.BgBrush;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
-        Ui.ApplyTheme(store.Theme == "light");
+        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
         BuildChrome();
         Closed += (_, _) => { pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown(); };
         _ = InitAsync();
@@ -68,7 +68,7 @@ public sealed class MainWindow : Window
     {
         store.Theme = Ui.Light ? "dark" : "light";
         Store.Save(store);
-        Ui.ApplyTheme(store.Theme == "light");
+        Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme));
         BuildChrome();
         Render();
     }
@@ -87,7 +87,7 @@ public sealed class MainWindow : Window
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
         brand.Children.Add(new Border
         {
-            Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Ui.InkBrush,
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Ui.AccentBrush,
             Child = new TextBlock { Text = "V", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = Ui.BgBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         });
         brand.Children.Add(Ui.T("Vast Monitor", 16, FontWeight.SemiBold));
@@ -98,7 +98,7 @@ public sealed class MainWindow : Window
         var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         navPill = new Border
         {
-            Background = Ui.InkBrush, CornerRadius = new CornerRadius(99), HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Ui.AccentBrush, CornerRadius = new CornerRadius(99), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch, IsHitTestVisible = false, Opacity = 0, Width = 0, Margin = new Thickness(0)
         };
         navLayer.Children.Add(navPill);
@@ -867,7 +867,7 @@ public sealed class MainWindow : Window
             Anim.Number(figure, "earn." + key, usd, v => Money.Fmt(v));
             sp.Children.Add(figure);
             sp.Children.Add(Ui.T(detail, 12, fg: lead ? Ui.BgBrush : Ui.MutedBrush));
-            var card = new Border { Background = lead ? Ui.InkBrush : Ui.PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(19), Child = sp, Margin = new Thickness(0, 0, col == 3 ? 0 : 14, 0) };
+            var card = new Border { Background = lead ? Ui.AccentBrush : Ui.PanelBrush, CornerRadius = new CornerRadius(20), Padding = new Thickness(19), Child = sp, Margin = new Thickness(0, 0, col == 3 ? 0 : 14, 0) };
             Grid.SetColumn(card, col);
             figs.Children.Add(card);
         }
@@ -1050,7 +1050,7 @@ public sealed class MainWindow : Window
         {
             store.Theme = v ? "light" : "dark";
             Store.Save(store);
-            Ui.ApplyTheme(v);
+            Ui.ApplyTheme(v, ThemeCatalog.Named(store.ColorTheme));
             BuildChrome();
             Render();
         }));
@@ -1059,6 +1059,8 @@ public sealed class MainWindow : Window
         Grid.SetColumn(displayBox, 1);
         row.Children.Add(displayBox);
         sp.Children.Add(row);
+
+        sp.Children.Add(BuildThemesPanel());
 
         var upd = new StackPanel { Spacing = 11 };
         upd.Children.Add(Ui.T("Updates", 16.5, FontWeight.Bold));
@@ -1102,6 +1104,76 @@ public sealed class MainWindow : Window
         sp.Children.Add(Ui.Box(upd));
 
         pageHost.Children.Add(sp);
+    }
+
+    Control BuildThemesPanel()
+    {
+        var panel = new StackPanel { Spacing = 11 };
+        panel.Children.Add(Ui.T("Themes", 16.5, FontWeight.Bold));
+        panel.Children.Add(Ui.T("Community-inspired palettes and original header art. The chosen theme tints the dashboard background, panels, tabs and charts.", 12, fg: Ui.MutedBrush, wrap: true));
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+        var themes = ThemeCatalog.All;
+        var rows = (themes.Count + 3) / 4;
+        for (var r = 0; r < rows; r++) grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        for (var i = 0; i < themes.Count; i++)
+        {
+            var card = ThemeCard(themes[i]);
+            card.Margin = new Thickness(i % 4 == 0 ? 0 : 6, i >= 4 ? 10 : 0, i % 4 == 3 ? 0 : 6, 0);
+            Grid.SetRow(card, i / 4);
+            Grid.SetColumn(card, i % 4);
+            grid.Children.Add(card);
+        }
+        panel.Children.Add(grid);
+        return Ui.Box(panel);
+    }
+
+    Control ThemeCard(ThemeDef theme)
+    {
+        var selected = theme.Id == store.ColorTheme;
+        var layer = new Grid();
+        if (theme.Art is { } art)
+            layer.Children.Add(new Image { Source = art, Stretch = Stretch.UniformToFill, Height = 92 });
+        else
+            layer.Children.Add(new Border { Height = 92, Background = new SolidColorBrush(theme.Panel(Ui.Light)) });
+        var label = new StackPanel { Spacing = 0 };
+        label.Children.Add(new TextBlock { Text = theme.Name, FontSize = 13.5, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, FontFamily = Ui.Font, TextTrimming = TextTrimming.CharacterEllipsis });
+        label.Children.Add(new TextBlock { Text = $"Inspired by {theme.Inspired ?? "Vast Monitor"}", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), FontFamily = Ui.Font, TextTrimming = TextTrimming.CharacterEllipsis });
+        layer.Children.Add(new Border { VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), Padding = new Thickness(8, 5), Child = label });
+        if (selected)
+        {
+            layer.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 7, 7, 0), CornerRadius = new CornerRadius(99),
+                Background = new SolidColorBrush(theme.Accent(Ui.Light)), Padding = new Thickness(5, 1),
+                Child = new TextBlock { Text = "✓", FontSize = 12, Foreground = Ui.BgBrush, FontFamily = Ui.Font }
+            });
+        }
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(13), ClipToBounds = true, Height = 94,
+            BorderThickness = new Thickness(selected ? 2 : 1),
+            BorderBrush = selected ? new SolidColorBrush(theme.Accent(Ui.Light)) : Ui.LineBrush,
+            Child = layer
+        };
+        var button = new Button
+        {
+            Content = card, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent, CornerRadius = new CornerRadius(14),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Focusable = false
+        };
+        button.Click += (_, _) => SelectTheme(theme);
+        return button;
+    }
+
+    void SelectTheme(ThemeDef theme)
+    {
+        store.ColorTheme = theme.Id;
+        Store.Save(store);
+        Ui.ApplyTheme(Ui.Light, theme);
+        BuildChrome();
+        Render();
     }
 
     void SaveSettings() => Store.Save(store);

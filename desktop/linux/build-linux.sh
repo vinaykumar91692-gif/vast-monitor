@@ -11,6 +11,9 @@ mkdir -p "$stage/app"
 for name in app.js index.html icon.svg style.css motion.js vitals.js monitor.py host_actions.py beszel.py direct_agent.py credentials.py window.py; do
     cp "$desktop/windows/$name" "$stage/app/$name"
 done
+cp "$desktop/themes.json" "$stage/app/themes.json"
+mkdir -p "$stage/app/theme-art"
+cp "$desktop"/theme-art/art/*.png "$stage/app/theme-art/"
 cp "$desktop/linux/vast-monitor" "$stage/vast-monitor"
 cp "$desktop/linux/install.sh" "$stage/install.sh"
 cp "$desktop/linux/vast-monitor.desktop" "$stage/vast-monitor.desktop"
