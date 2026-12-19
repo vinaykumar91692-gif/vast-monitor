@@ -58,19 +58,19 @@ public static class Ui
         var panelAlpha = light ? (byte)0x78 : (byte)0x60;
         var top = WithAlpha(Mix(PanelColor, Colors.White, light ? 0.22 : 0.12), (byte)Math.Min(255, panelAlpha + 0x12));
         var bottom = WithAlpha(PanelColor, panelAlpha);
-        PanelBrush = new LinearGradientBrush
+        PanelBrush = graphite ? new SolidColorBrush(PanelColor) : new LinearGradientBrush
         {
             StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
             GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) }
         };
-        ControlBrush = new SolidColorBrush(WithAlpha(ControlColor, light ? (byte)0xB0 : (byte)0xA0));
+        ControlBrush = graphite ? new SolidColorBrush(ControlColor) : new SolidColorBrush(WithAlpha(ControlColor, light ? (byte)0xB0 : (byte)0xA0));
         InkBrush = new SolidColorBrush(InkColor);
         MutedBrush = new SolidColorBrush(MutedColor);
         LineBrush = new SolidColorBrush(LineColor);
         GoodBrush = new SolidColorBrush(GoodColor);
         BadBrush = new SolidColorBrush(BadColor);
         AccentBrush = new SolidColorBrush(AccentColor);
-        WindowBrush = theme.BackgroundArt(light) is { } wallpaper
+        WindowBrush = !graphite && theme.BackgroundArt(light) is { } wallpaper
             ? new ImageBrush { Source = wallpaper, Stretch = Stretch.UniformToFill }
             : BgBrush;
     }

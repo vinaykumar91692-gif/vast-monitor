@@ -120,14 +120,16 @@ struct AlertRules {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Appearance & format").font(.title3.bold())
                     toggle("Dark appearance", "Switch between light and dark versions of your theme.", isOn: $dark)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Glass blur")
-                            Spacer()
-                            Text("\(Int(glassBlur)) pt").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if themeID != "graphite" {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Glass blur")
+                                Spacer()
+                                Text("\(Int(glassBlur)) pt").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            Slider(value: $glassBlur, in: 0...48, step: 1).frame(maxWidth: 280)
+                            Text("Blur behind glass panels. 0 pt keeps them crystal clear.").font(.caption).foregroundStyle(.secondary)
                         }
-                        Slider(value: $glassBlur, in: 0...48, step: 1).frame(maxWidth: 280)
-                        Text("Blur behind glass panels. 0 pt keeps them crystal clear.").font(.caption).foregroundStyle(.secondary)
                     }
                     Text("Theme and header art are chosen below.").font(.caption).foregroundStyle(.secondary)
                     HStack {

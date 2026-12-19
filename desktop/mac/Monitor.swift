@@ -63,7 +63,7 @@ struct BlurredWallpaper<S: Shape>: View {
     var body: some View {
         GeometryReader { geo in
             let origin = geo.frame(in: .named("vmRoot")).origin
-            if let wallpaper = theme.backgroundImage(dark: scheme == .dark) {
+            if theme.id != "graphite", let wallpaper = theme.backgroundImage(dark: scheme == .dark) {
                 Image(nsImage: wallpaper).resizable().scaledToFill()
                     .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)
                     .blur(radius: max(0, glassBlur), opaque: true)
@@ -71,6 +71,7 @@ struct BlurredWallpaper<S: Shape>: View {
             }
         }
         .clipShape(shape)
+        .allowsHitTesting(false)
     }
 }
 
@@ -83,7 +84,7 @@ struct BlurredWallpaper<S: Shape>: View {
         let colors = theme.colors(dark: dark)
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let backdrop = inverted ? colors.accent : colors.panel
-        let strength: Double = dark ? (inverted ? 0.52 : 0.14) : (inverted ? 0.70 : 0.56)
+        let strength: Double = theme.id == "graphite" ? 1.0 : (dark ? (inverted ? 0.52 : 0.14) : (inverted ? 0.70 : 0.56))
         let ink = inverted ? colors.background : colors.ink
         return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .foregroundStyle(ink)
@@ -92,9 +93,10 @@ struct BlurredWallpaper<S: Shape>: View {
                     shape.fill(backdrop)
                     BlurredWallpaper(shape: shape)
                     shape.fill(backdrop.opacity(strength))
-                    shape.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.11 : 0.30), Color.white.opacity(0)],
+                    shape.fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.11 : 0.30)), Color.white.opacity(0)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                .allowsHitTesting(false)
             }
             .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.34 : 0.80), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .shadow(color: .black.opacity(dark ? 0.22 : 0.07), radius: 18, y: 8)
@@ -171,7 +173,7 @@ enum Login: String, Identifiable {
             GeometryReader { canvas in
                 ZStack {
                     background
-                    if let wallpaper = theme.backgroundImage(dark: dark) {
+                    if theme.id != "graphite", let wallpaper = theme.backgroundImage(dark: dark) {
                         Image(nsImage: wallpaper).resizable().scaledToFill()
                             .frame(width: canvas.size.width, height: canvas.size.height)
                             .clipped()
@@ -237,10 +239,11 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
-                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
-                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                    Capsule().fill(colors.panel.opacity(theme.id == "graphite" ? 1.0 : (dark ? 0.16 : 0.56)))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                .allowsHitTesting(false)
             }
             .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .frame(maxWidth:.infinity,alignment:.leading)
@@ -278,8 +281,8 @@ enum Login: String, Identifiable {
             }.padding(4).background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
-                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
-                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                    Capsule().fill(colors.panel.opacity(theme.id == "graphite" ? 1.0 : (dark ? 0.16 : 0.56)))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
             }.overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
@@ -306,10 +309,11 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
-                    Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
-                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                    Capsule().fill(colors.panel.opacity(theme.id == "graphite" ? 1.0 : (dark ? 0.16 : 0.56)))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                .allowsHitTesting(false)
             }
             .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .frame(maxWidth:.infinity,alignment:.trailing)
@@ -382,9 +386,10 @@ enum Login: String, Identifiable {
                 ZStack {
                     BlurredWallpaper(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     RoundedRectangle(cornerRadius: 18, style: .continuous).fill(colors.panel.opacity(dark ? 0.16 : 0.56))
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                .allowsHitTesting(false)
             }
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             Spacer()
@@ -412,10 +417,11 @@ enum Login: String, Identifiable {
             .background {
                 ZStack {
                     BlurredWallpaper(shape: Capsule())
-                    Capsule().fill(colors.panel.opacity(dark ? 0.18 : 0.56))
-                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                    Capsule().fill(colors.panel.opacity(theme.id == "graphite" ? 1.0 : (dark ? 0.18 : 0.56)))
+                    Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                .allowsHitTesting(false)
             }
             .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.30 : 0.75), Color.white.opacity(dark ? 0.06 : 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         }.padding(.vertical,14)
@@ -707,10 +713,11 @@ enum Login: String, Identifiable {
         .background {
             ZStack {
                 BlurredWallpaper(shape: Capsule())
-                Capsule().fill(colors.panel.opacity(dark ? 0.16 : 0.56))
-                Capsule().fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.10 : 0.26), Color.white.opacity(0)],
+                Capsule().fill(colors.panel.opacity(theme.id == "graphite" ? 1.0 : (dark ? 0.16 : 0.56)))
+                Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.10 : 0.26)), Color.white.opacity(0)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
             }
+            .allowsHitTesting(false)
         }
         .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.25 : 0.70), Color.white.opacity(dark ? 0.06 : 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
     }
