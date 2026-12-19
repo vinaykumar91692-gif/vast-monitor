@@ -4,6 +4,8 @@ umask 077
 
 usage() {
     echo "Usage: ./install-user.sh [PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service]]" >&2
+    echo "       ./install-user.sh --update" >&2
+    echo "       ./install-user.sh --uninstall" >&2
     exit 2
 }
 
@@ -11,7 +13,136 @@ usage() {
 cd "$(dirname "$0")"
 config="$HOME/.config/vast-monitor-agent"
 unit_dir="$HOME/.config/systemd/user"
-[ ! -e "$config" ] || { echo "Agent configuration already exists at $config. See README for updates." >&2; exit 1; }
+unit_file="$unit_dir/vast-monitor-agent.service"
+bin_dir="$HOME/.local/bin"
+destination="$bin_dir/vast-monitor-agent"
+
+mode=install
+case "${1:-}" in
+    --update) mode=update; shift ;;
+    --uninstall) mode=uninstall; shift ;;
+esac
+if [ "$mode" != install ] && [ "$#" -gt 0 ]; then usage; fi
+
+if [ "$mode" = uninstall ]; then
+    if [ ! -e "$config" ] && [ ! -e "$destination" ] && [ ! -e "$unit_file" ]; then
+        echo "No Vast Monitor agent installation was found for this account." >&2
+        exit 1
+    fi
+    if [ -f "$unit_file" ]; then
+        if systemctl --user show-environment >/dev/null 2>&1; then
+            systemctl --user disable --now vast-monitor-agent.service >/dev/null 2>&1 || true
+        fi
+        rm -f "$unit_file"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    if [ -f "$config/agent.pid" ]; then
+        old_pid=$(tr -cd '0-9' < "$config/agent.pid" 2>/dev/null || true)
+        if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+            kill "$old_pid" 2>/dev/null || true
+        fi
+    fi
+    rm -f "$destination" "$destination.new"
+    if [ -n "${HOME:-}" ] && [ "$config" = "$HOME/.config/vast-monitor-agent" ]; then
+        rm -rf "$config"
+    fi
+    echo "Vast Monitor agent removed from this account."
+    exit 0
+fi
+
+if [ "$mode" = update ]; then
+    if [ ! -d "$config" ]; then
+        echo "No installed Vast Monitor agent was found at $config. Run the installer first." >&2
+        exit 1
+    fi
+    new_binary="./vast-monitor-agent"
+    if [ ! -x "$new_binary" ]; then
+        if [ -r "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+        command -v cargo >/dev/null || {
+            echo "This build has no prebuilt agent binary and Cargo is not installed." >&2
+            exit 1
+        }
+        cargo build --release
+        new_binary="target/release/vast-monitor-agent"
+    fi
+
+    # Recover the address, port and Docker setting of the installed agent.
+    bind=""
+    docker=""
+    if [ -r "$config/agent.env" ]; then
+        bind=$(sed -n 's/^VAST_AGENT_BIND=//p' "$config/agent.env" | head -n 1)
+        docker=$(sed -n 's/^VAST_AGENT_DOCKER=//p' "$config/agent.env" | head -n 1)
+    fi
+    if [ -z "$bind" ] && [ -r "$unit_file" ]; then
+        bind=$(sed -n 's/^Environment=VAST_AGENT_BIND=//p' "$unit_file" | head -n 1)
+        docker=$(sed -n 's/^Environment=VAST_AGENT_DOCKER=//p' "$unit_file" | head -n 1)
+    fi
+    pid=""
+    if [ -f "$config/agent.pid" ]; then
+        pid=$(tr -cd '0-9' < "$config/agent.pid" 2>/dev/null || true)
+    fi
+    if [ -z "$bind" ] && [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then
+        bind=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^VAST_AGENT_BIND=//p' | head -n 1)
+        docker=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^VAST_AGENT_DOCKER=//p' | head -n 1)
+    fi
+    if [ -z "$bind" ] && [ -r "$config/agent.log" ]; then
+        bind=$(sed -n 's|^Vast Monitor Agent listening on https://||p' "$config/agent.log" | tail -n 1)
+    fi
+    case "$bind" in ?*:?*) ;; *) bind="" ;; esac
+
+    mkdir -p "$bin_dir"
+    install -m 755 "$new_binary" "$destination.new"
+    mv -f "$destination.new" "$destination"
+
+    restarted=0
+    if [ -f "$unit_file" ] && systemctl --user show-environment >/dev/null 2>&1; then
+        if [ -n "$bind" ]; then
+            printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
+        fi
+        if systemctl --user restart vast-monitor-agent.service; then
+            restarted=1
+            echo "Vast Monitor agent updated and restarted (systemd user service)."
+        else
+            echo "Could not restart the systemd user service. Starting the agent as a background process." >&2
+            systemctl --user stop vast-monitor-agent.service >/dev/null 2>&1 || true
+            rm -f "$unit_file"
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ "$restarted" = 0 ]; then
+        if [ -z "$bind" ]; then
+            echo "The agent binary was updated, but the agent is not running and its settings could not be read." >&2
+            echo "Remove it with --uninstall and run the installer again." >&2
+            exit 1
+        fi
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+            tries=0
+            while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 30 ]; do
+                sleep 0.1
+                tries=$((tries + 1))
+            done
+        fi
+        printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
+        VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" \
+            nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
+        new_pid=$!
+        sleep 1
+        if ! kill -0 "$new_pid" 2>/dev/null; then
+            echo "The updated agent could not start. See $config/agent.log." >&2
+            exit 1
+        fi
+        printf '%s\n' "$new_pid" > "$config/agent.pid"
+        echo "Vast Monitor agent updated and restarted (background process)."
+    fi
+    exit 0
+fi
+
+if [ -e "$config" ]; then
+    echo "A Vast Monitor agent is already installed for this account ($config)." >&2
+    echo "Upgrade the binary with --update or remove it with --uninstall." >&2
+    exit 1
+fi
 
 docker=auto
 service=1
@@ -85,12 +216,13 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -days 365 
     -noenc -subj '/CN=Vast Monitor Agent' \
     -addext "subjectAltName=IP:$ip" -addext 'extendedKeyUsage=serverAuth' \
     -keyout "$setup/key.pem" -out "$setup/cert.pem"
-install -m 755 "$binary" "$HOME/.local/bin/vast-monitor-agent"
+printf 'VAST_AGENT_BIND=%s:%s\nVAST_AGENT_DOCKER=%s\n' "$ip" "$port" "$docker" > "$setup/agent.env"
+install -m 755 "$binary" "$destination"
 mv "$setup" "$config"
 
 if [ "$service" = 1 ]; then
     mkdir -p "$unit_dir"
-    cat > "$unit_dir/vast-monitor-agent.service" <<UNIT
+    cat > "$unit_file" <<UNIT
 [Unit]
 Description=Vast Monitor system telemetry agent
 StartLimitIntervalSec=0
@@ -108,11 +240,20 @@ UMask=0077
 WantedBy=default.target
 UNIT
 
-    systemctl --user daemon-reload
-    systemctl --user enable --now vast-monitor-agent.service
-else
+    if systemctl --user daemon-reload >/dev/null 2>&1 &&
+        systemctl --user enable --now vast-monitor-agent.service; then
+        :
+    else
+        echo "Could not start the systemd user service. Starting the agent as a background process instead." >&2
+        systemctl --user disable vast-monitor-agent.service >/dev/null 2>&1 || true
+        rm -f "$unit_file"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        service=0
+    fi
+fi
+if [ "$service" = 0 ]; then
     VAST_AGENT_BIND="$ip:$port" VAST_AGENT_DOCKER="$docker" \
-        nohup "$HOME/.local/bin/vast-monitor-agent" </dev/null >"$config/agent.log" 2>&1 &
+        nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
     pid=$!
     sleep 1
     if ! kill -0 "$pid" 2>/dev/null; then

@@ -24,19 +24,22 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full component overview
 | --- | --- |
 | macOS app | `desktop/mac/` |
 | macOS widgets | `desktop/widgets/` |
-| Windows / Linux client | `desktop/windows/` |
+| Native Windows app | `desktop/native/` |
+| Linux desktop client + Windows installer scripts | `desktop/windows/` |
 | Linux packaging | `desktop/linux/` |
+| Themes and wallpapers | `desktop/themes.json`, `desktop/theme-art/` |
 | Linux agent | `agent/` |
 | CI & releases | `.github/workflows/build.yml` |
 
 ## Pull requests
 
-- Keep each PR focused on one change and describe the user-visible effect.
-- Match the existing visual style: the three desktop apps share one design — dark/light palette, rounded panels, tabular numerals. If you change shared UI, update both `desktop/mac/` and `desktop/windows/`.
-- Bump the version only in release PRs, in both `desktop/Native.plist` (`CFBundleShortVersionString` / `CFBundleVersion`) and `desktop/windows/monitor.py` (`VERSION`).
-- Add a `CHANGELOG.md` entry under **Unreleased** for user-visible changes.
-- Make sure tests pass (`python -B -m unittest discover -s desktop/windows -v` and `cargo test --manifest-path agent/Cargo.toml`) and that `node --check desktop/windows/*.js` is clean.
-- CI must be green. The workflow builds all four platforms on every PR.
+- Work on a `feat/<topic>` branch and open a pull request; keep each PR focused on one change and describe the user-visible effect.
+- Match the existing visual style: the three desktop apps (`desktop/mac/`, `desktop/native/` and the Linux client in `desktop/windows/`) share one design — dark/light palette, rounded panels, tabular numerals, same pages, labels, controls and formatting. If you change shared UI, change all three in the same PR.
+- Bump the version only in release PRs, in `desktop/Native.plist` (`CFBundleShortVersionString` / `CFBundleVersion`), `desktop/windows/monitor.py` (`VERSION`) and `desktop/native/VastMonitor.csproj` (`<Version>`), and add the matching `CHANGELOG.md` entry. Docs, installer-script and CI-only changes are not app updates — keep them under `Unreleased` and do not bump the version.
+- Add a `CHANGELOG.md` entry for user-visible changes — under **Unreleased** while developing; the release PR moves it into the version section together with the version bump.
+- Make sure tests pass (`python -B -m unittest discover -s desktop/windows -v`, `cargo test --manifest-path agent/Cargo.toml`), the browser scripts pass the shared-scope `node --check` check from the workflow, and the installer scripts pass `sh -n`.
+- CI must be green. The workflow builds every platform and the agent on every PR.
+- Working with an AI coding agent? Point it at [AGENTS.md](AGENTS.md) — it has the exact commands, structure, workflow and boundaries.
 
 ## Reporting bugs / requesting features
 
