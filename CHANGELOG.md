@@ -15,6 +15,7 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 - **Linux client**: the Vitals charts (CPU, RAM, GPU utilization, VRAM, power, temperature, storage, network, Docker) no longer overflow their cards — the plot SVG now keeps the 138 px plot height instead of growing to its 1:1 aspect ratio, so traces, time labels and legends sit inside each card as on macOS and Windows.
 - README and docs corrected: the Settings page row now lists the single **Glass transparency** slider (0–100 % on every app), the Windows build check is `--smoke` (not `--self-test`), the release steps include `desktop/native/VastMonitor.csproj`, and `docs/ARCHITECTURE.md` / `CONTRIBUTING.md` describe the native Windows app, the Linux client and the agent lifecycle accurately.
 - Release notes now show the `CHANGELOG.md` section of the released version instead of a bare compare link.
+- Release workflow: the publish job now checks out `CHANGELOG.md` before building the release notes (it previously ran in an empty workspace and failed before creating the release).
 
 ## [0.2.21] - 2026-12-19
 
