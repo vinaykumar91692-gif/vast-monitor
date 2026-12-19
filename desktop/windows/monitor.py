@@ -5,13 +5,18 @@ from credentials import CredentialError
 from dataclasses import dataclass
 import host_actions
 import datetime as dt
+import hashlib
 import http.client
 import http.server
 import json
 import math
 import random
+import os
 import re
 import secrets
+import shutil
+import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -23,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.12"
+VERSION = "0.2.13"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -524,16 +529,87 @@ def latest_release():
                 with urllib.request.urlopen(request, timeout=8) as response:
                     data = json.loads(response.read(65536))
                 tag = str(data.get("tag_name") or "").strip().lstrip("vV")
-                assets = {a.get("name"): a.get("browser_download_url") for a in data.get("assets") or [] if isinstance(a, dict)}
-                UPDATE.update(latest=tag, page=data.get("html_url"),
-                              asset=assets.get("Vast-Monitor-Linux-x64.tar.gz"), error=None, retry=now + 1800)
+                assets = {a.get("name"): (a.get("browser_download_url"), a.get("digest")) for a in data.get("assets") or [] if isinstance(a, dict)}
+                asset, digest = assets.get("Vast-Monitor-Linux-x64.tar.gz", (None, None))
+                UPDATE.update(latest=tag, page=data.get("html_url"), asset=asset, digest=digest,
+                              error=None, retry=now + 1800)
             except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
                 UPDATE.update(retry=now + 120, error="Could not reach GitHub.")
-        out = {"current": VERSION}
+        out = {"current": VERSION, "installable": linux_packaged() and bool(UPDATE.get("digest"))}
         for key in ("latest", "page", "asset", "error"):
             if UPDATE.get(key):
                 out[key] = UPDATE[key]
         return out
+
+
+def linux_packaged():
+    """True only for an installed Linux tarball build (prefix/app beside the vast-monitor launcher)."""
+    return sys.platform.startswith("linux") and ROOT.name == "app" and (ROOT.parent / "vast-monitor").is_file()
+
+
+def version_newer(latest, current):
+    a = [int(x) if x.isdigit() else 0 for x in str(latest or "").split(".")]
+    b = [int(x) if x.isdigit() else 0 for x in str(current or "").split(".")]
+    for i in range(max(len(a), len(b))):
+        x, y = (a + [0] * len(b))[i], (b + [0] * len(a))[i]
+        if x != y:
+            return x > y
+    return False
+
+
+def install_update():
+    """Download the latest Linux tarball, verify GitHub's sha256 digest, replace the app and relaunch."""
+    if not linux_packaged():
+        return {"error": "In-app install is available in the installed Linux build. Use Download instead."}
+    rel = latest_release()
+    tag = rel.get("latest") or ""
+    if not tag or not version_newer(tag, VERSION):
+        return {"error": "Vast Monitor is already up to date."}
+    asset, digest = UPDATE.get("asset"), UPDATE.get("digest")
+    if not asset or not digest or not str(digest).lower().startswith("sha256:"):
+        return {"error": "This release has no verifiable Linux package yet. Use Download instead."}
+    work = Path(tempfile.mkdtemp(prefix="vast-update-"))
+    try:
+        archive = work / "Vast-Monitor-Linux-x64.tar.gz"
+        request = urllib.request.Request(asset, headers={"User-Agent": "VastMonitor/" + VERSION})
+        with urllib.request.urlopen(request, timeout=120) as response, open(archive, "wb") as output:
+            shutil.copyfileobj(response, output)
+        expected = str(digest).split(":", 1)[1].strip().lower()
+        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ValueError("integrity")
+        stage = work / "stage"
+        stage.mkdir()
+        subprocess.run(["tar", "-xzf", str(archive), "-C", str(stage)], check=True, timeout=120)
+        if not (stage / "app" / "monitor.py").is_file() or not (stage / "app" / "app.js").is_file():
+            raise ValueError("package")
+        prefix = ROOT.parent
+        script = work / "install-update.sh"
+        script.write_text(f"""#!/bin/sh
+set -u
+pid="$1"; stage="$2"; prefix="$3"
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
+rm -rf "$prefix/app.old"
+if mv "$prefix/app" "$prefix/app.old" 2>/dev/null; then
+    if cp -R "$stage/app" "$prefix/app" 2>/dev/null; then
+        cp "$stage/vast-monitor" "$prefix/vast-monitor" 2>/dev/null || true
+        chmod +x "$prefix/vast-monitor" 2>/dev/null || true
+        rm -rf "$prefix/app.old" "$stage"
+        nohup "$prefix/vast-monitor" >/dev/null 2>&1 &
+        exit 0
+    fi
+    rm -rf "$prefix/app" 2>/dev/null || true
+    mv "$prefix/app.old" "$prefix/app" 2>/dev/null || true
+fi
+exit 1
+""")
+        script.chmod(0o700)
+        subprocess.Popen(["/bin/sh", str(script), str(os.getpid()), str(stage), str(prefix)],
+                         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"restarting": True, "version": tag}
+    except Exception:
+        return {"error": "Couldn't install the update. Download it from GitHub Releases instead."}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -774,9 +850,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     and self.headers.get("Content-Type") == "application/json"
                     and self.path in ("/api/connect", "/api/view", "/api/disconnect",
                                           "/api/hub/connect", "/api/hub/view", "/api/hub/disconnect", "/api/hub/discover", "/api/hub/select",
-                                          "/api/review", "/api/confirm", "/api/payouts", "/api/contracts")):
+                                          "/api/review", "/api/confirm", "/api/payouts", "/api/contracts", "/api/update/install")):
                 return self.reply({}, 403)
             body = json.loads(raw)
+            if self.path == "/api/update/install":
+                result = install_update()
+                self.reply(result)
+                if result.get("restarting"):
+                    threading.Timer(1.2, lambda: os._exit(0)).start()
+                return
             if self.path.startswith("/api/hub/"):
                 return self.hub(body)
             span = body.get("span")

@@ -537,7 +537,7 @@ function settingsPage() {
   <div class="divider"></div>
   <h2>Updates</h2>
   <div class="setRow"><span><b>Vast Monitor <span id="versionNow"></span></b><small class="hint" id="updateStatus">Check whether a newer release is published on GitHub.</small></span><button type="button" class="pill" id="checkUpdates">Check for updates</button></div>
-  <div class="setRow" id="updateRow" hidden><span><b id="updateTitle"></b><small class="hint" id="updateDetail"></small></span><a class="pill" id="updateLink" target="_blank" rel="noopener">Download</a></div>
+  <div class="setRow" id="updateRow" hidden><span><b id="updateTitle"></b><small class="hint" id="updateDetail"></small></span><button type="button" class="pill primary" id="updateInstall" hidden>Install &amp; restart</button><a class="pill" id="updateLink" target="_blank" rel="noopener">Download</a></div>
   ${check('autoUpdate', 'Check automatically', 'Look for a newer release when the app starts.')}
   <p class="hint">Currency and period are set from the header. Host connections are managed from Vitals.</p>
  </section>`;
@@ -559,6 +559,8 @@ async function checkUpdates(manual) {
    $('#updateTitle').textContent = 'Version ' + info.latest + ' is available';
    $('#updateDetail').textContent = 'You are on ' + info.current + '.';
    $('#updateLink').href = info.asset || info.page || '#';
+   const install = $('#updateInstall');
+   if (install) { install.hidden = !info.installable; install.disabled = false; install.textContent = 'Install & restart'; }
    row.hidden = false;
    status.textContent = 'Update available.';
   } else {
@@ -572,6 +574,23 @@ function bindSettings() {
  const box = $('#page');
  const updateBtn = box.querySelector('#checkUpdates');
  if (updateBtn) updateBtn.addEventListener('click', () => checkUpdates(true));
+ const installBtn = box.querySelector('#updateInstall');
+ if (installBtn) installBtn.addEventListener('click', async () => {
+  const status = $('#updateStatus');
+  installBtn.disabled = true; installBtn.textContent = 'Installing…';
+  if (status) status.textContent = 'Downloading update…';
+  try {
+   const response = await fetch('/api/update/install', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+   const info = await response.json();
+   if (info.restarting) {
+    if (status) status.textContent = 'Installing ' + info.version + ' — Vast Monitor will restart…';
+    installBtn.textContent = 'Restarting…';
+   } else {
+    if (status) status.textContent = info.error || 'Could not install the update.';
+    installBtn.disabled = false; installBtn.textContent = 'Install & restart';
+   }
+  } catch { if (status) status.textContent = 'Could not install the update.'; installBtn.disabled = false; installBtn.textContent = 'Install & restart'; }
+ });
  box.querySelectorAll('[data-theme-pick]').forEach(btn => {
   btn.addEventListener('click', () => {
    const y = window.scrollY;

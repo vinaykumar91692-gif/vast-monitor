@@ -71,6 +71,7 @@ struct AlertRules {
     @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
     @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
     @ObservedObject private var updates = UpdateChecker.shared
+    @State private var confirmInstall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -153,23 +154,32 @@ struct AlertRules {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 12)
-                    if updates.checking { ProgressView().controlSize(.small) }
+                    if updates.checking || updates.installing { ProgressView().controlSize(.small) }
                     Button(updates.checking ? "Checking…" : "Check for updates") {
                         Task { await updates.check() }
-                    }.disabled(updates.checking)
+                    }.disabled(updates.checking || updates.installing)
                 }
                 if let update = updates.update {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.down.circle")
                         Text("Version \(update.version) is available.").font(.callout.weight(.medium))
                         Spacer()
-                        Link("Download", destination: update.url).buttonStyle(.borderedProminent)
+                        if update.canInstall {
+                            Button(updates.installing ? "Installing…" : "Download & install…") {
+                                confirmInstall = true
+                            }.buttonStyle(.borderedProminent).disabled(updates.installing || updates.checking)
+                        } else {
+                            Link("Download", destination: update.url).buttonStyle(.borderedProminent)
+                        }
                         Link("Release notes", destination: update.page).foregroundStyle(.secondary)
                     }
                 }
                 Divider()
                 toggle("Check automatically", "Look for a newer release when Vast Monitor starts.", isOn: $autoUpdate)
             }.panel()
+            .confirmationDialog("Install the update and restart Vast Monitor?", isPresented: $confirmInstall) {
+                Button("Download, install & restart") { Task { await updates.install() } }
+            }
         }
     }
 
