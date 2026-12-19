@@ -4,6 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-19
+
+### Changed
+- **Sharp, crystal-clear theme wallpapers at 2880×1800** (retina-ready, one file per theme `bg/<id>.jpg` shared by dark and light):
+  - the six generated wallpapers (Sakura Pop, Solar Charge, River & Stone, Gold Rush, Campaign Red, Playroom) were 1344×832 upscales; they are now super-resolved 4× with Real-ESRGAN (`realesrgan-x4plus-anime`, ncnn-vulkan) and downsampled to 2880×1800 — crisp line art instead of soft edges;
+  - Terminal Green is rebuilt from the clean 5120×2880 Matrix code-rain original (bottom watermark strip cropped); Arc Reactor from the 5120×2880 Iron Man Mark VII artwork with the corner signature patched out;
+  - the 1440×900 per-appearance duplicates were removed, so the apps only ship one sharp wallpaper per theme.
+- Theme `glass` strengths recomputed against the new wallpapers (unchanged except +0.01 for Solar Charge, Gold Rush, Campaign Red).
+
+
 ## [0.2.17] - 2026-12-19
 
 ### Fixed

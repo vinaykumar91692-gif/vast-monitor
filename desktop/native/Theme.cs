@@ -33,8 +33,8 @@ public sealed class ThemeDef
         return Math.Clamp(light ? Glass.Light : Glass.Dark, 0.2, 1);
     }
 
-    Bitmap? art, bgDark, bgLight;
-    bool artLoaded, bgDarkLoaded, bgLightLoaded;
+    Bitmap? art, bg;
+    bool artLoaded, bgLoaded;
 
     [JsonIgnore]
     public Bitmap? Art
@@ -46,15 +46,11 @@ public sealed class ThemeDef
         }
     }
 
+    /// One sharp 2880×1800 wallpaper per theme, shared by light and dark.
     public Bitmap? BackgroundArt(bool light)
     {
-        if (light)
-        {
-            if (!bgLightLoaded) { bgLightLoaded = true; bgLight = LoadBitmap($"avares://VastMonitor/ThemeBg/{Id}-light.jpg"); }
-            return bgLight;
-        }
-        if (!bgDarkLoaded) { bgDarkLoaded = true; bgDark = LoadBitmap($"avares://VastMonitor/ThemeBg/{Id}-dark.jpg"); }
-        return bgDark;
+        if (!bgLoaded) { bgLoaded = true; bg = LoadBitmap($"avares://VastMonitor/ThemeBg/{Id}.jpg"); }
+        return bg;
     }
 
     public bool IsLightInk(bool light) => light;

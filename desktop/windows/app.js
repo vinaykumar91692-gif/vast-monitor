@@ -99,7 +99,7 @@ function applyThemePalette() {
  }
  html.dataset.vastTheme = palette.id;
  if (palette.id === 'graphite') root.setProperty('--bg-image', 'none');
- else root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}-${dark ? 'dark' : 'light'}.jpg")`);
+ else root.setProperty('--bg-image', `url("/theme-art/bg/${palette.id}.jpg")`);
  root.setProperty('--bg-scrim', 'transparent');
 }
 function setTheme(theme) {
