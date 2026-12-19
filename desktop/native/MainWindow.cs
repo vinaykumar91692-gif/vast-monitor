@@ -1083,22 +1083,49 @@ public sealed class MainWindow : Window
             await updates.CheckAsync();
             if (page == "settings") Render();
         }, false, 12);
+        checkBtn.IsEnabled = !updates.Installing;
         checkBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(checkBtn, 1);
         upRow.Children.Add(checkBtn);
         upd.Children.Add(upRow);
         if (updates.Update is { } found)
         {
-            var linkRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+            var linkRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto") };
             linkRow.Children.Add(Ui.T($"Version {found.Version} is available.", 13.5, FontWeight.Medium));
-            var download = Ui.Btn("Download", () => OpenLink(found.Url), true, 12);
-            download.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(download, 1);
-            linkRow.Children.Add(download);
+            var column = 1;
+            if (found.CanInstall)
+            {
+                Button? install = null;
+                install = Ui.Btn(updates.Installing ? "Installing…" : "Download & install", async () =>
+                {
+                    if (install == null || updates.Installing) return;
+                    install.Content = "Installing…";
+                    install.IsEnabled = false;
+                    var started = await updates.InstallAsync();
+                    if (started)
+                    {
+                        await Task.Delay(700);
+                        if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
+                            lifetime.Shutdown();
+                    }
+                    else if (page == "settings") Render();
+                }, true, 12);
+                install.IsEnabled = !updates.Installing;
+                install.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(install, column++);
+                linkRow.Children.Add(install);
+            }
+            else
+            {
+                var download = Ui.Btn("Download", () => OpenLink(found.Url), true, 12);
+                download.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(download, column++);
+                linkRow.Children.Add(download);
+            }
             var notes = Ui.Btn("Release notes", () => OpenLink(found.Page), false, 12);
             notes.Margin = new Thickness(8, 0, 0, 8);
             notes.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(notes, 2);
+            Grid.SetColumn(notes, column);
             linkRow.Children.Add(notes);
             upd.Children.Add(linkRow);
         }

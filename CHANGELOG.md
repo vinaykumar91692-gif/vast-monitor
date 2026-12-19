@@ -4,6 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-19
+
+### Added
+- **In-app updates** in Settings → Updates across macOS, Windows and Linux.
+  - Checks the latest GitHub release, shows the new version and offers **Download & install…** (macOS/Windows) or **Install & restart** (Linux) alongside the manual download and release-notes links.
+  - Downloads the platform asset from GitHub and verifies its published `sha256:` digest before touching the installed files.
+  - macOS verifies the extracted bundle identifier and version, swaps the `.app` through a detached helper after exit, clears quarantine and relaunches. Windows checks the `Setup.exe` digest, starts the Inno Setup installer silently (`/SILENT /CLOSEAPPLICATIONS`), waits for it and relaunches Vast Monitor; Linux extracts the tarball, verifies its digest, swaps the installed `app/` directory and relaunches.
+  - Install actions are disabled while an update is downloading/installing and show clear progress or failure messages.
+- macOS in-app update was verified end-to-end against the published v0.2.12 zip: a 0.2.11 build downloaded it, passed digest and bundle validation, replaced itself and relaunched as 0.2.12.
+
 ## [0.2.12] - 2026-12-19
 
 ### Fixed
