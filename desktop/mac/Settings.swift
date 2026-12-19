@@ -70,7 +70,7 @@ struct AlertRules {
     @AppStorage(SettingKey.poll) private var pollSeconds = 2.0
     @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
     @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
-    @AppStorage("glassBlur") private var glassBlur = 24.0
+    @AppStorage("glassBlur") private var glassBlur = 16.0
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var confirmInstall = false
 

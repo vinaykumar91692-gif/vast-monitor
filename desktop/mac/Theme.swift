@@ -9,10 +9,21 @@ struct MonitorTheme: Decodable, Identifiable, Equatable {
     let credit: String?
     let dark: [String]
     let light: [String]
+    /// Panel fill strength per appearance, computed from the wallpaper's luminance so ink stays readable.
+    let glass: Glass?
+
+    struct Glass: Decodable, Equatable { let dark: Double; let light: Double }
 
     static let storageKey = "colorTheme"
     static let standard = MonitorTheme(id: "graphite", name: "Graphite", tagline: nil, inspired: nil, credit: nil,
-        dark: ["000000", "161714", "DFE0DD"], light: ["E6E6E4", "F3F4F2", "161714"])
+        dark: ["000000", "161714", "DFE0DD"], light: ["E6E6E4", "F3F4F2", "161714"], glass: nil)
+
+    /// Fill opacity for glass panels/capsules (1 = solid, graphite default).
+    func glassStrength(dark: Bool) -> Double {
+        if id == "graphite" { return 1 }
+        guard let glass else { return dark ? 0.55 : 0.62 }
+        return min(1, max(0, dark ? glass.dark : glass.light))
+    }
     static let all: [MonitorTheme] = {
         guard let url = Bundle.main.url(forResource: "themes", withExtension: "json"),
               let data = try? Data(contentsOf: url),

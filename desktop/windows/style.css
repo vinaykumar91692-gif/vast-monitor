@@ -11,7 +11,7 @@
  --c-bandwidth:color-mix(in srgb,var(--ink) 24%,transparent);
  --radius:20px;--pad:19px;--gap:15px;
  --bg-image:none;--bg-scrim:transparent;
- --glass-bg:color-mix(in srgb,var(--panel) var(--glass-mix),transparent);--glass-line:color-mix(in srgb,var(--ink) 16%,transparent);--glass-mix:56%;--glass-blur:24px;
+ --glass-bg:color-mix(in srgb,var(--panel) var(--glass-mix),transparent);--glass-line:color-mix(in srgb,var(--ink) 16%,transparent);--glass-mix:56%;--glass-blur:16px;
 }
 :root[data-theme=dark]{
  color-scheme:dark;

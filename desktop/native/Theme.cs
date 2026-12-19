@@ -17,6 +17,21 @@ public sealed class ThemeDef
     public string? Credit { get; set; }
     public string[] Dark { get; set; } = Array.Empty<string>();
     public string[] Light { get; set; } = Array.Empty<string>();
+    /// <summary>Panel fill strength per appearance (from themes.json, derived from the wallpaper's luminance).</summary>
+    public GlassPair? Glass { get; set; }
+
+    public sealed class GlassPair
+    {
+        public double Dark { get; set; } = 0.55;
+        public double Light { get; set; } = 0.62;
+    }
+
+    public double GlassStrength(bool light)
+    {
+        if (Id == "graphite") return 1;
+        if (Glass == null) return light ? 0.62 : 0.55;
+        return Math.Clamp(light ? Glass.Light : Glass.Dark, 0.2, 1);
+    }
 
     Bitmap? art, bgDark, bgLight;
     bool artLoaded, bgDarkLoaded, bgLightLoaded;

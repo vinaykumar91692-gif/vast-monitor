@@ -65,9 +65,12 @@ public static class Ui
         GoodTint = light ? Color.FromArgb(0x30, 0x2F, 0x8A, 0x5C) : Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E);
         BgSolid.Color = BgColor;
         BgBrush = BgSolid;
+        // Theme fill strength is the readable baseline; the Glass transparency slider moves from it
+        // toward nearly clear (never below 20% so text stays legible).
         var transparency = Math.Clamp(glassTransparency, 0, 90) / 100.0;
-        var opacity = 1.0 - transparency;
-        var panelAlpha = graphite ? (byte)255 : (byte)Math.Clamp(Math.Round(255 * (opacity + (light ? 0.10 : 0.0))), 32, 255);
+        var baseline = theme.GlassStrength(light);
+        var opacity = Math.Clamp(baseline - transparency * Math.Max(0, baseline - 0.20), 0.20, 1.0);
+        var panelAlpha = graphite ? (byte)255 : (byte)Math.Clamp(Math.Round(255 * opacity), 32, 255);
         var top = WithAlpha(Mix(PanelColor, Colors.White, light ? 0.22 : 0.12), (byte)Math.Min(255, panelAlpha + 0x12));
         var bottom = WithAlpha(PanelColor, panelAlpha);
         if (graphite)

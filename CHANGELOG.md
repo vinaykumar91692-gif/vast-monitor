@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-19
+
+### Fixed
+- **Theme glass readability (macOS, native Windows, Linux).** Panel and capsule fill strength is now per theme and per appearance (`glass.dark` / `glass.light` in `desktop/themes.json`), derived from the wallpaper's brightest and darkest regions so text keeps a readable contrast over every wallpaper. Previously a flat fill (0.14 dark / 0.56 light) left light text nearly invisible on bright themes in dark mode (Sakura Pop, Playroom, Solar Charge, Gold Rush, Campaign Red, River & Stone) and made light mode look milky. Now e.g. Sakura Pop dark 0.82, Playroom dark 0.91, Solar Charge dark 0.87, Arc Reactor 0.72; light 0.60–0.68 except the bright pastel themes (0.34) which need no tint.
+- Lead (inverted) figure cards use the solid accent colour so their text always passes contrast.
+- **macOS wallpaper alignment.** The glass backdrop is drawn from the window wallpaper's own canvas geometry in window-global coordinates instead of the safe-area content size, so the picture behind every panel, capsule and headline lines up exactly with the crisp wallpaper around it (it was ~3% larger and vertically offset before).
+- Default Glass blur is now 16 pt (was 24) on macOS and the web client.
+- Native Windows app: panel opacity = the theme's glass strength reduced by the Glass transparency slider (default 0; the old default 62 migrates to 0).
+- Linux client: `--glass-mix` follows the selected theme's glass strength; the Glass blur default is 16 px.
+
+
 ## [0.2.16] - 2026-12-19
 
 ### Added

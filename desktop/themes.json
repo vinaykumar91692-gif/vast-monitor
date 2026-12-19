@@ -31,7 +31,11 @@
       "E6F4F9",
       "F5FBFE",
       "B01E28"
-    ]
+    ],
+    "glass": {
+      "dark": 0.72,
+      "light": 0.68
+    }
   },
   {
     "id": "terminal-green",
@@ -48,7 +52,11 @@
       "E1F3E5",
       "F2FFF5",
       "007A3D"
-    ]
+    ],
+    "glass": {
+      "dark": 0.34,
+      "light": 0.66
+    }
   },
   {
     "id": "solar-charge",
@@ -65,7 +73,11 @@
       "FFE9C7",
       "FFF7E8",
       "C2410C"
-    ]
+    ],
+    "glass": {
+      "dark": 0.87,
+      "light": 0.6
+    }
   },
   {
     "id": "river-and-stone",
@@ -82,7 +94,11 @@
       "EFE4D2",
       "FAF3E5",
       "1E6B58"
-    ]
+    ],
+    "glass": {
+      "dark": 0.78,
+      "light": 0.64
+    }
   },
   {
     "id": "gold-rush",
@@ -99,7 +115,11 @@
       "F5E5B5",
       "FFF8DE",
       "7C5200"
-    ]
+    ],
+    "glass": {
+      "dark": 0.84,
+      "light": 0.62
+    }
   },
   {
     "id": "campaign-red",
@@ -116,7 +136,11 @@
       "F5F0EA",
       "FFFDF8",
       "B22234"
-    ]
+    ],
+    "glass": {
+      "dark": 0.79,
+      "light": 0.66
+    }
   },
   {
     "id": "playroom",
@@ -133,7 +157,11 @@
       "FCE9F3",
       "FFF8FD",
       "6A3AB2"
-    ]
+    ],
+    "glass": {
+      "dark": 0.91,
+      "light": 0.34
+    }
   },
   {
     "id": "sakura-pop",
@@ -150,6 +178,10 @@
       "FFE6F1",
       "FFF7FB",
       "C0257A"
-    ]
+    ],
+    "glass": {
+      "dark": 0.82,
+      "light": 0.34
+    }
   }
 ]

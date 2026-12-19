@@ -72,7 +72,7 @@ function mixHex(a, b, t) {
 function applyThemePalette() {
  const html = document.documentElement;
  const root = html.style;
- const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim'];
+ const props = ['--bg', '--panel', '--accent', '--control', '--inset', '--muted', '--line', '--bg-image', '--bg-scrim', '--glass-mix'];
  for (const p of props) root.removeProperty(p);
  const palette = themeList.find(t => t.id === chosenTheme) || themeList[0];
  if (!palette) return;
@@ -83,6 +83,9 @@ function applyThemePalette() {
  root.setProperty('--bg', '#' + bg);
  root.setProperty('--panel', '#' + panel);
  root.setProperty('--accent', '#' + accent);
+ // Fill strength from the theme file (computed from the wallpaper's luminance so text stays readable).
+ const glassValue = palette.glass ? (dark ? palette.glass.dark : palette.glass.light) : 0.6;
+ root.setProperty('--glass-mix', Math.round(Math.min(1, Math.max(0.2, Number(glassValue) || 0.6)) * 100) + '%');
  if (palette.id === 'graphite') {
   root.setProperty('--control', dark ? '#1f201c' : '#e9eae7');
   root.setProperty('--inset', dark ? '#242521' : '#e4e5e2');
@@ -494,10 +497,10 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 24};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
-document.documentElement.style.setProperty('--glass-blur', Math.max(0, Number(settings.glassBlur ?? 24)) + 'px');
+document.documentElement.style.setProperty('--glass-blur', Math.max(0, Number(settings.glassBlur ?? 16)) + 'px');
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
 function themesHtml() {
  if (!themeList.length) return '<h2>Themes</h2><p class="hint">Loading theme previews…</p>';
@@ -520,7 +523,7 @@ async function loadThemes() {
 }
 function settingsPage() {
  const row = (key, title, hint, min, max, unit) => `<label class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><span class="setVal"><input type="number" data-set="${key}" min="${min}" max="${max}" step="1" value="${settings[key]}"><em>${unit}</em></span></label>`;
- const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 24)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 24)} px</em></span></div>`;
+ const blurRow = settings.colorTheme === 'graphite' ? '' : `<div class="setRow"><span><b>Glass blur</b><small class="hint">Blur behind glass panels. 0 px keeps them crystal clear.</small></span><span class="setVal"><input type="range" id="glassBlurRange" min="0" max="48" step="1" value="${Number(settings.glassBlur ?? 16)}" style="width:170px"><em id="glassBlurVal">${Number(settings.glassBlur ?? 16)} px</em></span></div>`;
  const check = (key, title, hint) => `<div class="setRow"><span><b>${title}</b><small class="hint">${hint}</small></span><button type="button" class="pill setToggle" data-toggle="${key}" aria-pressed="${settings[key]}">${settings[key] ? 'On' : 'Off'}</button></div>`;
  return `<section class="panel settings"><h2>Alerts</h2>
   ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
