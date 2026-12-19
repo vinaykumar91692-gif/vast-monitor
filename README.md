@@ -16,6 +16,43 @@
 
 ---
 
+## Install
+
+### Desktop app
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| **macOS** 14+ | [Vast-Monitor-macOS.dmg](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.dmg) · [ZIP](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.zip) | Universal (Apple silicon + Intel), includes widgets |
+| **Windows** 10/11 x64 | [Vast-Monitor-Setup-Windows-x64.exe](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe) | Native app (C# / .NET 8, self-contained — no browser needed); installer with Start-menu shortcut and uninstaller |
+| **Linux** x86_64 | [Vast-Monitor-Linux-x64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz) | Extract, then `./install.sh`; needs `python3` and Chromium / Chrome / Brave |
+
+Linux desktop app in one go — installs to `~/.local/share/vast-monitor` and adds **Vast Monitor** to the app menu:
+
+```sh
+mkdir -p /tmp/vast-monitor
+curl -fsSL https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz | tar -xz -C /tmp/vast-monitor
+/tmp/vast-monitor/install.sh
+```
+
+### Telemetry agent — on each Linux host you want to monitor
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
+```
+
+The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release binary for x86_64 or ARM64, checks its SHA-256 and falls back to building from source (Rust) when no release binary matches.
+
+```sh
+# update to the latest release — keeps the address, certificate and Host ID
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
+# stop the agent and remove its service, binary and configuration
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
+```
+
+Every release also attaches `Vast-Monitor-Agent-linux-x86_64.tar.gz` and `Vast-Monitor-Agent-linux-aarch64.tar.gz` with `.sha256` files, plus `SHA256-*.txt` checksums for all desktop assets. Full guide, options and diagnostics: [Linux-Agent-Setup.md](Linux-Agent-Setup.md).
+
+The macOS app is ad-hoc signed and the Windows installer is unsigned — on first launch choose **Open** (macOS) or **More info → Run anyway** (Windows).
+
 ## Screenshots
 
 | macOS Overview | macOS Earnings |
@@ -34,25 +71,15 @@
 | --- | --- |
 | ![Windows vitals](docs/screenshots/windows-vitals.png) | ![Windows light theme](docs/screenshots/windows-light.png) |
 
+| Linux Overview | Linux Vitals |
+| --- | --- |
+| ![Linux overview](docs/screenshots/linux-overview.png) | ![Linux vitals](docs/screenshots/linux-vitals.png) |
+
 | macOS Settings | Windows Settings |
 | --- | --- |
 | ![macOS settings](docs/screenshots/mac-settings.png) | ![Windows settings](docs/screenshots/windows-settings.png) |
 
 The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop app (Avalonia) — both share the same design. The Linux desktop app uses the shared Python + HTML client and matches the same layout.
-
-## Download
-
-| Platform | Download | Notes |
-| --- | --- | --- |
-| **macOS** 14+ | [Vast-Monitor-macOS.dmg](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.dmg) · [ZIP](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-macOS.zip) | Universal (Apple silicon + Intel), includes widgets |
-| **Windows** 10/11 x64 | [Vast-Monitor-Setup-Windows-x64.exe](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Setup-Windows-x64.exe) | Native Windows app (C# / .NET 8, self-contained — no browser needed); installer with Start-menu shortcut and uninstaller |
-| **Linux** desktop (x86_64) | [Vast-Monitor-Linux-x64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz) | Extract, then `./install.sh`; needs `python3` and Chromium/Chrome/Brave |
-| **Linux agent** x86_64 | [Vast-Monitor-Agent-linux-x86_64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-x86_64.tar.gz) | Telemetry agent for hosts; see [Linux agent setup](Linux-Agent-Setup.md) |
-| **Linux agent** ARM64 | [Vast-Monitor-Agent-linux-aarch64.tar.gz](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Agent-linux-aarch64.tar.gz) | Same agent, ARM64 build |
-
-SHA-256 checksums for every asset are attached to each [release](https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest).
-
-The macOS app is signed with a local ad-hoc identity and the Windows installer is unsigned — on first launch choose **Open** (macOS) or **More info → Run anyway** (Windows).
 
 ## Features
 
@@ -65,12 +92,12 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon, a Settings page and the same motion as the macOS build (sliding tab pill, fading/sliding page blocks, growing bars, counting figures).
 - **Community themes** — nine selectable looks in **Settings → Themes** across macOS, Windows and Linux: Graphite plus eight community suggestions (Arc Reactor, Terminal Green, Solar Charge, River & Stone, Gold Rush, Campaign Red, Playroom and Sakura Pop), each with its own palette, accent, chart colours, sharp full-screen wallpaper and glass info panels.
 - **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
-- **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
+- **Linux telemetry agent** — single release binary (x86_64 and ARM64) speaking the direct agent protocol or connecting through a [Beszel](https://beszel.dev) Hub; one-line install, update and uninstall.
 
 ## Quick start
 
 1. **Connect Vast.ai** — open the app and choose **Connect Vast.ai**. Paste a Vast.ai API key. Read access covers the fleet, earnings and alerts; `billing_read` is needed for payout history and `machine_write` for confirmed host changes (start/stop, price edits and listing changes).
-2. **Install the agent on each host** — follow [Linux-Agent-Setup.md](Linux-Agent-Setup.md), or point the app at an existing Beszel Hub.
+2. **Install the agent on each host** — run the one-line installer from [Install](#telemetry-agent--on-each-linux-host-you-want-to-monitor) on the Linux host ([Linux-Agent-Setup.md](Linux-Agent-Setup.md) has the options), or point the app at an existing Beszel Hub.
 3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
 4. **Notifications** — macOS asks for notification permission on first launch; the native Windows app raises desktop notifications (a tray notification from Vast Monitor) — switch them with **Alerts on / Alerts off** in the header; the Linux client uses browser notifications (**Enable alerts** in the header).
 
@@ -85,8 +112,8 @@ macOS stores saved connections in a private file (`~/Library/Application Support
 | **Vitals** | Live host telemetry: CPU, memory, GPU, disk, network, sensors and Docker charts, latest GPU and container tables, source details and host switcher. |
 | **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
 | **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
-| **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, appearance / currency / period controls the **Themes** gallery (eight image themes with glass panels + full-frame clear wallpapers; default Graphite stays classic solid with no image/blur) and a **Glass blur** slider (0–48 pt, macOS/web) or **Glass transparency** slider (0–90%, native Windows) for non-default themes. Saved on each device. |
-| **Updates** | Installed version, **Check for updates** against the latest GitHub release and a one-click **Download & install** / **Install & restart** flow: the app downloads the release asset, verifies GitHub’s SHA-256 digest, replaces itself and reopens. macOS swaps the `.app` bundle via a detached helper; Windows runs the setup silently and relaunches; Linux swaps the installed app and reopens it. Includes release-notes link and a **Check automatically** toggle (on by default). |
+| **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, appearance (dark / light), currency, period, the **Themes** gallery (nine themes: default Graphite stays solid; the eight image themes have full-frame wallpapers and glass panels) and one **Glass transparency** slider (0–100 %, hidden on Graphite) on every app. Saved on each device. |
+| **Settings → Updates** | Installed version, **Check for updates** against the latest GitHub release and a one-click **Download & install** / **Install & restart** flow: the app downloads the release asset, verifies GitHub's SHA-256 digest, replaces itself and reopens. macOS swaps the `.app` bundle via a detached helper; Windows runs the setup silently and relaunches; Linux swaps the installed app and reopens it. Includes a release-notes link and a **Check automatically** toggle (on by default). |
 
 ### System vitals in the Overview
 
@@ -107,57 +134,65 @@ Notifications are deduplicated per condition and repeat at most every 6 hours wh
 ## Repository layout
 
 ```
-agent/                    Rust telemetry agent (protocol, metrics, installer UI)
+agent/                    Rust telemetry agent (protocol, metrics, installer)
 desktop/
-  mac/                    macOS app (SwiftUI): Overview, Machines, Vitals, Earnings, Alerts, menus, keychain
+  mac/                    macOS app (SwiftUI): Overview, Machines, Vitals, Earnings, Alerts, Settings, widgets publishing
   widgets/                macOS WidgetKit extension: Overview, GPU fleet, Earnings, Host vitals
   native/                 Native Windows desktop app (C# .NET 8 + Avalonia) — also builds for Linux/macOS
-  windows/                Linux desktop client (Python backend + HTML/CSS/JS) and the Windows build/installer scripts
+  windows/                Linux desktop client (Python backend + HTML/CSS/JS) and the Windows installer scripts
   linux/                  Linux desktop packaging (launcher, install.sh, .desktop, build-linux.sh)
+  themes.json             Theme palettes
+  theme-art/              Theme banners and wallpapers
   Native.plist            shared macOS bundle metadata and version
-  build-native             compiles and signs the macOS app + widget
+  build-native            compiles and signs the macOS app + widget
   release-mac.sh          builds the universal macOS DMG/ZIP
 .github/workflows/        CI: tests, builds all apps and publishes versioned releases
 docs/                     screenshots and architecture notes
-Linux-Agent-Setup.md      agent install and host setup guide
+AGENTS.md                 guide for AI coding agents (commands, structure, workflow, boundaries)
+Linux-Agent-Setup.md      agent install, update, uninstall and diagnostics guide
 install-agent.sh          one-line agent installer
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components, data flow, API surface and the security model.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components, data flow, API surface and the security model. Working with an AI coding agent? Point it at [AGENTS.md](AGENTS.md).
 
 ## Build from source
 
 | Target | Requirements | Command |
 | --- | --- | --- |
 | macOS app + widgets | Xcode or current Apple Command Line Tools | `sh desktop/release-mac.sh` |
-| Windows native app + installer | .NET 8 SDK, Python 3.12 (for the build script), [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `dotnet publish desktop/native/VastMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/Vast-Monitor-Windows-x64` then `python desktop/windows/build.py` |
+| Windows native app + installer | .NET 8 SDK, Python 3.12 (build script), [Inno Setup 6](https://jrsoftware.org/isinfo.php) | `python desktop/windows/build.py` |
 | Linux desktop app | `python3` (packaging only) | `sh desktop/linux/build-linux.sh` |
 | Linux agent | stable Rust and a C toolchain | `cargo build --release --manifest-path agent/Cargo.toml` |
 
-Packages are written to `dist/`.
+Packages are written to `dist/`. `desktop/windows/build.py` publishes the native app with `dotnet publish`, smoke-tests the executable (`--smoke`), then compiles the Inno Setup installer.
 
 ### Tests
 
 ```sh
 python -B -m unittest discover -s desktop/windows -v      # backend + Vitals data
 cargo test --manifest-path agent/Cargo.toml                # agent
-node --check desktop/windows/app.js                        # client syntax
+cat desktop/windows/motion.js desktop/windows/app.js desktop/windows/vitals.js | node --check   # shared-scope JS check
+sh -n install-agent.sh && sh -n agent/install-user.sh      # installer scripts
 ```
 
-The Windows build script also runs the app's `--self-test` before packaging the installer.
+CI also runs `python3 agent/test-install.py` on the Linux agent tarball: it installs the agent through a pseudo-terminal, checks it answers HTTPS, runs `--update` and `--uninstall`.
 
 ## Releasing
 
-Releases use a small incremental `0.x.y` scheme starting at `v0.1.0` — features bump the minor version, fixes bump the patch version.
+Releases use a small incremental `0.x.y` scheme, one step at a time (0.2.20 → 0.2.21).
+
+1. Bump the version in `desktop/Native.plist` (`CFBundleShortVersionString` and `CFBundleVersion`), `desktop/windows/monitor.py` (`VERSION`) and `desktop/native/VastMonitor.csproj` (`<Version>`), and add the `CHANGELOG.md` entry.
+2. Open a PR from a `feat/<topic>` branch and wait for CI to be green; squash-merge it.
+3. Tag the merge commit and push the tag:
 
 ```sh
-# bump the version in desktop/Native.plist and desktop/windows/monitor.py
-git commit -am "0.x.y: summary"
 git tag v0.x.y
-git push origin main v0.x.y
+git push origin v0.x.y
 ```
 
-Pushing a `v*` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums and publishes a GitHub release. Tag pushes matching `vX.Y.Z` only.
+Pushing a `vX.Y.Z` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums and publishes a GitHub release with the version's `CHANGELOG.md` section as its notes. Tag pushes matching `vX.Y.Z` only.
+
+Docs, installer-script and CI-only changes are not app updates: keep them under `## [Unreleased]` in the changelog and merge without bumping the version or tagging a release.
 
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -165,13 +200,15 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 - **macOS asks for Keychain access after upgrading** — builds up to 0.2.1 kept the saved connection in Keychain. Approve the prompt once; 0.2.2 copies it into the app's private file and never touches Keychain again.
 - **Linux window does not open** — install a Chromium-based browser (Chromium, Chrome or Brave); the Linux client opens in a dedicated app window powered by it.
-- **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC.
+- **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC. `ss -ltn | grep 9455` on the host shows whether the agent is listening.
+- **Agent install fails** — the installer needs `curl`, `tar`, `sha256sum`, `python3`, `openssl` and `timeout` on the host and an interactive terminal for the password prompt; rebuilding from source also needs Rust and a C compiler. Run it as the account that will own the agent.
+- **Update an existing agent** — `curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update` replaces the binary and restarts the service; the connection and Host ID stay the same.
 - **Payout history missing** — the Vast.ai key needs `billing_read`.
 - **A machine shows `—` for specs** — the Vast.ai API omits fields for machines that never reported them; the app shows what is available.
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and pull request checklist. Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and pull request checklist, and [AGENTS.md](AGENTS.md) for the repository guide used by AI coding agents. Please report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

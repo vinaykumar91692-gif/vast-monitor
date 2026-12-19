@@ -6,33 +6,52 @@ The agent reports CPU, RAM, swap, load, disk, network and readable hardware sens
 
 ## Install on Linux
 
-On the Linux host, run the GitHub installer as the account that will own the agent. It uses an available release binary or builds from source. Python 3, OpenSSL 3, and GNU coreutils are required for setup. The source build also requires a [current stable Rust toolchain](https://rust-lang.org/install/), a C compiler, and Cargo registry access.
+Run this on the Linux host, as the account that will own the agent:
 
 ```sh
-curl -fsSLo install-vast-agent.sh https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh
-sh install-vast-agent.sh
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 ```
 
-To install from a checkout of this repository, open its root directory and run:
+The installer downloads the latest release binary for the machine’s architecture (x86_64 or aarch64), verifies its SHA-256 checksum and runs the setup wizard. If no release binary matches, it builds from source — that path needs a [current stable Rust toolchain](https://rust-lang.org/install/), a C compiler and Cargo registry access. Either way, setup needs Python 3, OpenSSL 3 and GNU coreutils on the host.
 
-```sh
-cd agent
-./install-user.sh
-```
+The terminal wizard lists private IPv4 addresses on active interfaces. Pick the LAN address your desktop can reach or enter it manually, choose a port (default `9455`), then set a password of at least 12 characters. The installer hides password input. Docker monitoring uses the current account’s existing Docker access when available.
 
-The terminal wizard lists private IPv4 addresses on active interfaces. Pick the LAN address your desktop can reach or enter it manually, choose a port (default `9455`), then set a password. The installer hides password input. Docker monitoring uses the current account’s existing Docker access when available.
-
-The installer starts a systemd user service when available. Otherwise it starts a background process and writes its log to `~/.config/vast-monitor-agent/agent.log`. On hosts without systemd, arrange for your service manager to start the agent after reboot if you need it to remain available. To skip systemd explicitly, supply your address and port with `--no-service`. To keep a systemd user service running after logout or start it before login, the host administrator can enable lingering for that user with `loginctl enable-linger USER`.
+The installer starts a systemd user service when available. Otherwise it starts a background process and writes its log to `~/.config/vast-monitor-agent/agent.log`. On hosts without systemd, arrange for your service manager to start the agent after reboot if you need it to remain available. To keep a systemd user service running after logout or start it before login, the host administrator can enable lingering for that user with `loginctl enable-linger USER`.
 
 In Vast Monitor, open **Vitals → Connect host → Direct agent** and enter the host IP, port, and password. Compare the **Host ID** shown in Vast Monitor with the one the installer displays on that host, then select **Code matches**. If the host uses a firewall, allow the chosen TCP port from your desktop or its trusted LAN subnet.
 
-To supply the address and port on the command line, run `./install-user.sh 192.168.1.50 9455` with the actual host address. Use `--no-docker` to skip Docker metrics.
+To skip the address and port prompts, pass them on the command line — the password is still asked in the terminal:
 
-## Update or diagnose
+```sh
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- 192.168.1.50 9455
+```
 
-To update the binary while keeping your connection, run `cargo build --release`, install `target/release/vast-monitor-agent` to `~/.local/bin/vast-monitor-agent`, then run `systemctl --user restart vast-monitor-agent`. View service output with `journalctl --user -u vast-monitor-agent`.
+Add `--no-docker` to skip Docker metrics and `--no-service` to skip the systemd user service. From a checkout of this repository, run `cd agent && ./install-user.sh` with the same arguments.
 
-The TLS certificate created by the installer lasts one year. When replacing it, generate it with an IP Subject Alternative Name matching the listen address. To look up the Host ID on an existing installation, run the following in a terminal on the host. Match the ID displayed in Vast Monitor when reconnecting.
+## Update
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
+```
+
+This downloads the latest release binary, verifies the checksum, replaces `~/.local/bin/vast-monitor-agent` and restarts the service (or the background process) with the same address, port and Docker setting. The certificate, password and Host ID stay the same, so the desktop app keeps working without reconnecting. From a checkout run `cd agent && ./install-user.sh --update` — it rebuilds with Cargo when there is no release binary next to the script.
+
+## Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
+```
+
+Stops and disables the systemd user service (or kills the background process), removes the unit file, `~/.local/bin/vast-monitor-agent` and `~/.config/vast-monitor-agent` (password, certificate, settings, log). From a checkout: `cd agent && ./install-user.sh --uninstall`.
+
+## Diagnose
+
+- Service status: `systemctl --user status vast-monitor-agent` · logs: `journalctl --user -u vast-monitor-agent --since today`.
+- Background process (no systemd user session): log at `~/.config/vast-monitor-agent/agent.log`, PID at `~/.config/vast-monitor-agent/agent.pid`.
+- Is it listening? `ss -ltn | grep 9455` (replace the port if you chose another).
+- Firewall: allow the chosen TCP port from your desktop or its trusted LAN subnet.
+
+The TLS certificate created by the installer lasts one year. When replacing it, generate it with an IP Subject Alternative Name matching the listen address and restart the agent. To look up the Host ID of an existing installation, run this on the host and match it in Vast Monitor when reconnecting:
 
 ```sh
 openssl x509 -in ~/.config/vast-monitor-agent/cert.pem -noout -sha256 -fingerprint |

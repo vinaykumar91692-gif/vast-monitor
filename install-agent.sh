@@ -1,4 +1,8 @@
 #!/bin/sh
+# Vast Monitor Linux agent installer.
+#   Install:   curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
+#   Update:    curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
+#   Uninstall: curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
 set -eu
 umask 077
 
@@ -10,6 +14,16 @@ fi
 for program in curl tar sha256sum; do
     command -v "$program" >/dev/null || { echo "Required on the host: $program" >&2; exit 1; }
 done
+
+mode=install
+case "${1:-}" in
+    --update) mode=update; shift ;;
+    --uninstall) mode=uninstall; shift ;;
+esac
+if [ "$mode" != install ] && [ "$#" -gt 0 ]; then
+    echo "Usage: install-agent.sh [--update | --uninstall]" >&2
+    exit 2
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -30,13 +44,29 @@ if case "$arch" in x86_64|aarch64) true ;; *) false ;; esac &&
     sha256sum --check "$asset.sha256"
     tar -xzf "$asset"
 else
-    echo "Using the source installer. This path needs stable Rust, Cargo and a C toolchain." >&2
+    if [ "$mode" = update ]; then
+        echo "No prebuilt agent release is available for this machine; building from source (needs stable Rust, Cargo and a C toolchain)." >&2
+    else
+        echo "Using the source installer. This path needs stable Rust, Cargo and a C toolchain." >&2
+    fi
     download "https://github.com/$repo/archive/refs/heads/main.tar.gz" source.tar.gz
     tar -xzf source.tar.gz --strip-components=1 vast-monitor-main/agent
 fi
+
+# Always run the installer scripts from main, so installer fixes do not need a new release.
+for name in install-user.sh setup-ui.py; do
+    if download "https://raw.githubusercontent.com/$repo/main/agent/$name" "$name"; then
+        mv -f "$name" "agent/$name"
+    fi
+done
+
 cd agent
-if [ ! -r /dev/tty ]; then
-    echo "Run this installer from an interactive Linux terminal." >&2
-    exit 1
+if [ "$mode" = install ]; then
+    if [ ! -r /dev/tty ]; then
+        echo "Run this installer from an interactive Linux terminal." >&2
+        exit 1
+    fi
+    /bin/sh ./install-user.sh "$@" </dev/tty
+else
+    /bin/sh ./install-user.sh "--$mode"
 fi
-/bin/sh ./install-user.sh "$@" </dev/tty

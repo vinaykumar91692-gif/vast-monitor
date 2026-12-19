@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+- **One-line agent install** on the host, shown right in the README, `agent/README.md` and [Linux-Agent-Setup.md](Linux-Agent-Setup.md): `curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh`.
+- **Agent update and uninstall commands**: the installer now accepts `--update` (downloads the latest release binary, verifies its checksum, replaces `~/.local/bin/vast-monitor-agent` and restarts the systemd user service or background process with the saved address, port and Docker setting — certificate, password and Host ID stay the same) and `--uninstall` (stops the agent and removes the service, binary and `~/.config/vast-monitor-agent`). Use `… | sh -s -- --update` / `… | sh -s -- --uninstall`, or `./install-user.sh --update` / `--uninstall` from a checkout.
+- **`AGENTS.md`** — a repository guide for AI coding agents: commands, testing, project structure, the one-UI rule, code pitfalls, git workflow and boundaries.
+- **Linux desktop app** gets a copy-paste install command and **Linux Overview / Vitals screenshots** in the README.
+
+### Fixed
+- **Linux client**: the Vitals charts (CPU, RAM, GPU utilization, VRAM, power, temperature, storage, network, Docker) no longer overflow their cards — the plot SVG now keeps the 138 px plot height instead of growing to its 1:1 aspect ratio, so traces, time labels and legends sit inside each card as on macOS and Windows.
+- README and docs corrected: the Settings page row now lists the single **Glass transparency** slider (0–100 % on every app), the Windows build check is `--smoke` (not `--self-test`), the release steps include `desktop/native/VastMonitor.csproj`, and `docs/ARCHITECTURE.md` / `CONTRIBUTING.md` describe the native Windows app, the Linux client and the agent lifecycle accurately.
+- Release notes now show the `CHANGELOG.md` section of the released version instead of a bare compare link.
+
 ## [0.2.20] - 2026-12-19
 
 ### Changed

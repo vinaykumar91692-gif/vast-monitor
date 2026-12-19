@@ -1,32 +1,21 @@
 # Architecture
 
-Vast Monitor has four parts: the macOS native app, the shared Windows/Linux desktop client, the Linux telemetry agent, and the Vast.ai API it reads. There is no backend server — every desktop app talks directly to Vast.ai and to the hosts you connect.
+Vast Monitor has three desktop apps (macOS, Windows and Linux), the Linux telemetry agent, and the Vast.ai API they read. There is no backend server — every desktop app talks directly to Vast.ai and to the hosts you connect.
 
 ```
-                     ┌──────────────────────────────┐
-                     │  console.vast.ai  (REST API) │
-                     └──────────────┬───────────────┘
-                                    │ Vast API key
-        ┌───────────────────────────┴────────────────────────────┐
-        │                                                        │
-┌───────┴──────────┐                                  ┌──────────┴───────────────┐
-│  macOS app        │                                  │  Windows / Linux app     │
-│  SwiftUI + WidgetKit                                │  Python stdlib + web UI  │
-└───────┬──────────┘                                  └──────────┬───────────────┘
-        │ HTTPS: live readings + history                        │
-        │                                                       │
-        └───────────────┬───────────────────────────────────────┘
-                        │  private network, agent port (default 9455)
-              ┌─────────┴──────────┐
-              │  vast-monitor-agent │  Rust binary on each Linux host
-              └────────────────────┘  (or Beszel Hub, HTTP)
+        console.vast.ai (REST API) ── Vast API key ──┬── macOS app      (SwiftUI + WidgetKit)
+                                                     ├── Windows app    (C# / .NET 8 + Avalonia)
+                                                     └── Linux app      (Python + HTML/CSS/JS)
+
+        desktop apps ── HTTPS, private network, port 9455 ── vast-monitor-agent (Rust) on each Linux host
+                                                             or a Beszel Hub (HTTP)
 ```
 
 ## Components
 
 | Component | Location | Technology | Notes |
 | --- | --- | --- | --- |
-| macOS app | `desktop/mac/` | SwiftUI (macOS 14+, universal) | Native window, menus, `UserNotifications`, Keychain, widgets |
+| macOS app | `desktop/mac/` | SwiftUI (macOS 14+, universal) | Native window, menus, `UserNotifications`, widgets |
 | macOS widgets | `desktop/widgets/` | WidgetKit extension | Reads JSON snapshots written by the app |
 | Native Windows desktop app | `desktop/native/` | C# / .NET 8 + Avalonia 11 | Native window, self-contained single exe, same design as macOS |
 | Linux desktop app | `desktop/windows/` + `desktop/linux/` | Python 3 standard library + HTML/CSS/JS | Local HTTP server + Chromium app window; no third-party packages |
@@ -51,7 +40,7 @@ The app is normally ad-hoc signed. For local development a stable signing identi
 
 ## Native Windows app
 
-`desktop/native/` is a C# .NET 8 application (Avalonia UI) that renders natively on Windows — no browser, WebView or Python on the user's machine. `dotnet publish -r win-x64 --self-contained` produces a single self-contained `VastMonitor.exe`, wrapped by the same Inno Setup installer script (`desktop/windows/installer.iss`).
+`desktop/native/` is a C# .NET 8 application (Avalonia UI) that renders natively on Windows — no browser, WebView or Python on the user's machine. `desktop/windows/build.py` publishes it (`dotnet publish -r win-x64 --self-contained` → a single self-contained `VastMonitor.exe`), smoke-tests the executable (`--smoke`) and wraps it with the Inno Setup installer script (`desktop/windows/installer.iss`) into `Vast-Monitor-Setup-Windows-x64.exe`.
 
 - `Services.cs` — Vast.ai client and snapshot: account, machines, daily + per-machine earnings, payout history, next payout, contracts.
 - `Host.cs` — host telemetry: direct Linux agent (HTTPS, certificate fingerprint, PBKDF2 token, latest/history) and Beszel Hub (PocketBase auth + system_stats).
@@ -65,10 +54,9 @@ The same project also builds for Linux and macOS (`dotnet publish -r linux-x64`)
 
 ## Linux desktop app
 
-- `window.py` starts a small local server on `127.0.0.1` (random port, desktop launch-token cookie) and opens a Chromium app window (`--app=...`) using Edge, Chrome, Brave or Chromium. Without a Chromium browser the app explains what to install.
-- `monitor.py` implements the local `/api/*` endpoints and the Vast.ai client. The API key is saved through `credentials.py`: DPAPI on Windows, owner-only files under `$XDG_DATA_HOME/Vast Monitor` on Linux; both are wiped by **Disconnect**.
+- `window.py` starts a small local server on `127.0.0.1` (random port, desktop launch-token cookie) and opens a Chromium app window (`--app=...`) using Chromium, Chrome, Brave or Edge. Without a Chromium browser the app explains what to install.
+- `monitor.py` implements the local `/api/*` endpoints and the Vast.ai client. The API key is saved through `credentials.py` as owner-only files under `$XDG_DATA_HOME/Vast Monitor` and is wiped by **Disconnect**.
 - `app.js`, `vitals.js`, `motion.js`, `style.css`, `index.html` are the shared client. `app.js` renders Overview / Machines / Earnings / Alerts, `vitals.js` renders the Vitals page and its charts.
-- `build.py` builds the Windows app folder (embedded CPython 3.12 runtime + `Vast Monitor.exe` launcher + `app/`) and compiles `installer.iss` with Inno Setup 6 into `Vast-Monitor-Setup-Windows-x64.exe`.
 - `desktop/linux/build-linux.sh` packages the same client with a launcher, `.desktop` entry and `install.sh` into `Vast-Monitor-Linux-x64.tar.gz`.
 
 ### Local API surface (desktop client)
@@ -94,7 +82,7 @@ A reading contains CPU %, memory %, per-GPU entries (`u` utilization, `mu`/`mt` 
 
 ## Linux agent
 
-`agent/` is a single Rust binary (`vast-monitor-agent`). It serves HTTPS (self-signed certificate created by the installer) on a private interface. `install-user.sh` / `setup-ui.py` configure the listen address, port (default 9455) and password, print the **Host ID** (first 20 hex characters of the certificate SHA-256 fingerprint) and register a systemd user service. Metrics come from `/proc`, `/sys`, `nvidia-smi` and `docker stats`. See [Linux-Agent-Setup.md](../Linux-Agent-Setup.md).
+`agent/` is a single Rust binary (`vast-monitor-agent`). It serves HTTPS (self-signed certificate created by the installer) on a private interface. `install-agent.sh` is the one-line entry point: it downloads and checksum-verifies the release tarball for the host architecture (or falls back to the source tarball), refreshes `install-user.sh` / `setup-ui.py` from `main` and runs `install-user.sh`. `install-user.sh` / `setup-ui.py` configure the listen address, port (default 9455) and password, record the settings in `~/.config/vast-monitor-agent/agent.env`, print the **Host ID** (first 20 hex characters of the certificate SHA-256 fingerprint) and register a systemd user service (or start a background process). `install-user.sh --update` swaps the binary and restarts with the saved settings; `install-user.sh --uninstall` stops the agent and removes the service, binary and configuration. `agent/test-install.py` smoke-tests install → update → uninstall on Linux in CI. Metrics come from `/proc`, `/sys`, `nvidia-smi` and `docker stats`. See [Linux-Agent-Setup.md](../Linux-Agent-Setup.md).
 
 ## Vast.ai API calls
 
@@ -116,7 +104,7 @@ The key is sent as `Authorization: Bearer <key>`. A read-only key is enough for 
 | Host credentials | Same container file (account `vitals`) | Same DPAPI store | Same owner-only files |
 | Widget snapshots | `~/Library/Application Support/Vast Monitor Widgets/*.json` (0600) | n/a | n/a |
 
-Secrets never appear in logs or the repository. The desktop apps talk only to `console.vast.ai`, the configured host/agent address and the local loopback server. macOS notifications are local `UNUserNotificationCenter` notifications; Windows/Linux notifications use the browser `Notification` API from the local page.
+Secrets never appear in logs or the repository. The desktop apps talk only to `console.vast.ai`, the configured host/agent address and the local loopback server. macOS notifications are local `UNUserNotificationCenter` notifications; the native Windows app uses tray balloons; the Linux client uses the browser `Notification` API from the local page.
 
 ## Release pipeline
 
@@ -124,6 +112,6 @@ Secrets never appear in logs or the repository. The desktop apps talk only to `c
 
 1. `macos` — builds the universal app + widgets, verifies signatures and writes `SHA256-macOS.txt`.
 2. `windows` — runs the unittest suite, publishes the native app (`dotnet publish`), smoke-tests it (`--smoke`), builds the Inno Setup installer and writes `SHA256-Windows.txt`.
-3. `linux-desktop` — runs the tests and builds `Vast-Monitor-Linux-x64.tar.gz` with `SHA256-Linux.txt`.
-4. `agent` — builds x86_64 and aarch64 agent tarballs with checksums.
-5. On `vX.Y.Z` tags only, `publish` downloads all artifacts and creates a GitHub release with notes and checksums.
+3. `linux-desktop` — runs the tests, syntax-checks the shell scripts and builds `Vast-Monitor-Linux-x64.tar.gz` with `SHA256-Linux.txt`.
+4. `agent` — builds x86_64 and aarch64 agent tarballs with checksums; on x86_64 it runs `agent/test-install.py`, which installs the tarball through a pseudo-terminal, checks HTTPS, updates and uninstalls it.
+5. On `vX.Y.Z` tags only, `publish` downloads all artifacts and creates a GitHub release whose notes are the version's `CHANGELOG.md` section, with checksums attached.

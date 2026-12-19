@@ -72,6 +72,12 @@ jobs:
           python-version: '3.12'
       - name: Test the backend and Vitals data
         run: python -B -m unittest discover -s desktop/windows -v
+      - name: Check the installer scripts
+        run: |
+          sh -n install-agent.sh
+          sh -n agent/install-user.sh
+          sh -n desktop/linux/install.sh
+          sh -n desktop/linux/vast-monitor
       - name: Build the Linux desktop app
         run: sh desktop/linux/build-linux.sh
       - name: Write checksum
@@ -111,6 +117,9 @@ jobs:
           asset="Vast-Monitor-Agent-linux-$AGENT_ARCH.tar.gz"
           tar -C ../package -czf "$asset" agent
           sha256sum "$asset" > "$asset.sha256"
+      - name: Smoke-test the installer (install, update, uninstall)
+        if: matrix.arch == 'x86_64'
+        run: python3 agent/test-install.py "dist/Vast-Monitor-Agent-linux-${{ matrix.arch }}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: agent-${{ matrix.arch }}
@@ -128,6 +137,17 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      - name: Build release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          awk -v heading="## [$version]" 'index($0, heading) == 1 { found = 1; next } found && /^## \[/ { exit } found { print }' CHANGELOG.md > release-notes.md
+          if grep -q '[^[:space:]]' release-notes.md; then
+            echo "notes=release-notes.md" >> "$GITHUB_ENV"
+          else
+            echo "notes=" >> "$GITHUB_ENV"
+          fi
       - name: Publish the desktop apps and Linux agent
         env:
           GH_TOKEN: ${{ github.token }}
@@ -136,5 +156,10 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mapfile -t files < <(find dist -maxdepth 1 -type f | sort)
           printf '%s\n' "${files[@]}"
-          gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --generate-notes
+          if [ -n "$notes" ]; then
+            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --notes-file "$notes"
+          else
+            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --generate-notes
+          fi
