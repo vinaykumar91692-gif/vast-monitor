@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-19
+
+### Added
+- **Community themes in every app** (`Settings → Themes` on macOS, native Windows and Linux): a responsive gallery of preview cards with original header art.
+  - Eight community-picked themes beyond Graphite: **Arc Reactor** (Avengers, by sw2), **Terminal Green** (The Matrix, by sw2), **Solar Charge** (Dragon Ball Z, by sw2), **River & Stone** (Pocahontas, by Unrented), **Gold Rush** (DuckTales, by SHSWMSataDenter), **Campaign Red** (MAGA, by shang), **Playroom** (Teletubbies, by shang) and **Sakura Pop** (waifu, by shang — referenced against CrystalDiskMark's mascot-edition layouts).
+  - Each theme carries its own dark and light palette (`desktop/themes.json`): tinted background, panel, accent and chart colours, plus a wide header illustration (`desktop/theme-art/art/<id>.png`, 1080×300). Art was generated locally with Z-Image-Turbo via `mflux`; prompts and seeds are recorded in `desktop/theme-art/prompts.json`. No stock or third-party artwork is bundled.
+  - macOS: `desktop/mac/Theme.swift`, `ThemeGallery` in `Settings.swift`; theme applied through the `monitorTheme` environment value (root tint, tab pill, cards, chart accent, background and panels). `colorTheme` is stored in `UserDefaults` and the art/themes JSON are copied into the app bundle by `desktop/build-native`.
+  - Native Windows: `desktop/native/Theme.cs`, embedded `themes.json` and Avalonia resources; `Store.Data.ColorTheme` persisted as `colorTheme`; `Ui.ApplyTheme(light, theme)` derives control and line colours from the panel and applies the accent; Settings gallery cards show the art.
+  - Linux/web client: `GET /themes.json` and `/theme-art/<id>.png`; `app.js` loads the catalogue, applies palette variables (`--bg`, `--panel`, `--accent`, etc.) and renders the theme cards in Settings; `settings.colorTheme` persisted in `localStorage`. The Linux tarball now includes the themes and art.
+- README: community themes listed under features and Settings.
+
 ## [0.2.10] - 2026-12-18
 
 ### Added

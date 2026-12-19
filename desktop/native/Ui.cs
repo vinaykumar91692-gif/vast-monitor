@@ -19,6 +19,7 @@ public static class Ui
     public static Color GoodColor { get; private set; }
     public static Color BadColor { get; private set; }
     public static Color GoodTint { get; private set; }
+    public static Color AccentColor { get; private set; }
 
     public static IBrush BgBrush { get; private set; } = Brushes.Black;
     public static IBrush PanelBrush { get; private set; } = Brushes.Black;
@@ -28,21 +29,27 @@ public static class Ui
     public static IBrush LineBrush { get; private set; } = Brushes.DimGray;
     public static IBrush GoodBrush { get; private set; } = Brushes.ForestGreen;
     public static IBrush BadBrush { get; private set; } = Brushes.OrangeRed;
+    public static IBrush AccentBrush { get; private set; } = Brushes.White;
 
     public static readonly FontFamily Font = new("Segoe UI, SF Pro Text, Helvetica Neue, Arial");
 
     static Ui() { ApplyTheme(false); }
 
-    /// <summary>Graphite dark (default) or the light house style — call before building UI, then rebuild it.</summary>
-    public static void ApplyTheme(bool light)
+    /// <summary>Applies the light/dark switch and the selected theme palette. Rebuild the UI afterwards.</summary>
+    public static void ApplyTheme(bool light, ThemeDef? theme = null)
     {
         Light = light;
-        BgColor = Color.Parse(light ? "#E6E6E4" : "#000000");
-        PanelColor = Color.Parse(light ? "#F3F4F2" : "#161714");
-        ControlColor = Color.Parse(light ? "#E5E6E1" : "#1F201C");
+        theme ??= ThemeCatalog.Named("graphite");
+        var graphite = theme.Id == "graphite";
+        BgColor = graphite ? Color.Parse(light ? "#E6E6E4" : "#000000") : theme.Background(light);
+        PanelColor = graphite ? Color.Parse(light ? "#F3F4F2" : "#161714") : theme.Panel(light);
+        ControlColor = graphite ? Color.Parse(light ? "#E5E6E1" : "#1F201C")
+            : Mix(PanelColor, light ? Colors.Black : Colors.White, light ? 0.05 : 0.08);
         InkColor = Color.Parse(light ? "#161714" : "#DFE0DD");
-        MutedColor = Color.Parse(light ? "#6C6E67" : "#969891");
-        LineColor = Color.Parse(light ? "#D5D6D0" : "#2A2B27");
+        MutedColor = graphite ? Color.Parse(light ? "#6C6E67" : "#969891") : Mix(PanelColor, InkColor, 0.56);
+        LineColor = graphite ? Color.Parse(light ? "#D5D6D0" : "#2A2B27")
+            : Mix(PanelColor, light ? Colors.Black : Colors.White, light ? 0.13 : 0.14);
+        AccentColor = theme.Accent(light);
         GoodColor = Color.Parse(light ? "#2F8A5C" : "#7CC79E");
         BadColor = Color.Parse(light ? "#B4532A" : "#EF9F6C");
         GoodTint = light ? Color.FromArgb(0x30, 0x2F, 0x8A, 0x5C) : Color.FromArgb(0x26, 0x7C, 0xC7, 0x9E);
@@ -54,6 +61,16 @@ public static class Ui
         LineBrush = new SolidColorBrush(LineColor);
         GoodBrush = new SolidColorBrush(GoodColor);
         BadBrush = new SolidColorBrush(BadColor);
+        AccentBrush = new SolidColorBrush(AccentColor);
+    }
+
+    static Color Mix(Color a, Color b, double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return Color.FromArgb(255,
+            (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t),
+            (byte)Math.Round(a.B + (b.B - a.B) * t));
     }
 
     public static TextBlock T(string text, double size = 14, FontWeight? weight = null, IBrush? fg = null, bool wrap = false)
@@ -80,7 +97,7 @@ public static class Ui
             FontSize = fontSize,
             FontFamily = Font,
             FontWeight = FontWeight.Medium,
-            Background = primary ? InkBrush : ControlBrush,
+            Background = primary ? AccentBrush : ControlBrush,
             Foreground = primary ? BgBrush : InkBrush,
             Padding = new Thickness(12, 5),
             CornerRadius = new CornerRadius(8),
@@ -194,7 +211,7 @@ public sealed class BarChart : Control
             var bh = Math.Max(0, Values[i]) / topValue * ph * progress;
             var x = left + slot * i + (slot - barW) / 2;
             var rect = new Rect(x, top + ph - bh, barW, bh);
-            context.DrawRectangle(i == n - 1 ? Ui.InkBrush : new SolidColorBrush(Ui.InkColor, 0.62), null, rect, 4, 4);
+            context.DrawRectangle(i == n - 1 ? Ui.AccentBrush : new SolidColorBrush(Ui.AccentColor, 0.62), null, rect, 4, 4);
             if (Labels.Length > i && i % LabelStep == 0)
             {
                 var ft = new FormattedText(Labels[i], CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 11, Ui.MutedBrush);
@@ -282,10 +299,10 @@ public sealed class LineChart : Control
             }
             context.DrawGeometry(new SolidColorBrush(Ui.InkColor, Ui.Light ? 0.10 : 0.14), null, geo);
         }
-        var pen = new Pen(Ui.InkBrush, 1.8);
+        var pen = new Pen(Ui.AccentBrush, 1.8);
         foreach (var pts in segments)
             for (var i = 1; i < pts.Count; i++) context.DrawLine(pen, pts[i - 1], pts[i]);
         var last = segments[^1][^1];
-        context.DrawEllipse(Ui.InkBrush, null, last, 3, 3);
+        context.DrawEllipse(Ui.AccentBrush, null, last, 3, 3);
     }
 }

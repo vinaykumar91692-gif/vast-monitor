@@ -63,6 +63,7 @@ The macOS app is signed with a local ad-hoc identity and the Windows installer i
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %. Trigger levels, switches, repeat cooldown and refresh cadence live in the **Settings** page of every app.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
 - **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon, a Settings page and the same motion as the macOS build (sliding tab pill, fading/sliding page blocks, growing bars, counting figures).
+- **Community themes** — nine selectable looks in **Settings → Themes** across macOS, Windows and Linux: Graphite plus eight community suggestions (Arc Reactor, Terminal Green, Solar Charge, River & Stone, Gold Rush, Campaign Red, Playroom and Sakura Pop), each with its own palette, accent, chart colours and original header art.
 - **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
 - **Linux telemetry agent** — single static binary, direct agent protocol or [Beszel](https://beszel.dev) Hub.
 
@@ -84,7 +85,7 @@ macOS stores saved connections in a private file (`~/Library/Application Support
 | **Vitals** | Live host telemetry: CPU, memory, GPU, disk, network, sensors and Docker charts, latest GPU and container tables, source details and host switcher. |
 | **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
 | **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
-| **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, and appearance / currency / period controls. Saved on each device. |
+| **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, appearance / currency / period controls and the **Themes** gallery (palette + header art). Saved on each device. |
 | **Updates** | Installed version, **Check for updates** against the latest GitHub release, Download / release-notes links when a newer version exists, and a **Check automatically** toggle (on by default). Present in the macOS, Windows and Linux apps. |
 
 ### System vitals in the Overview

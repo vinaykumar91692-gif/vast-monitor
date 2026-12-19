@@ -1,0 +1,155 @@
+[
+  {
+    "id": "graphite",
+    "name": "Graphite",
+    "tagline": "The original graphite & pearl house look.",
+    "inspired": "Vast Monitor",
+    "credit": "Default",
+    "dark": [
+      "000000",
+      "161714",
+      "DFE0DD"
+    ],
+    "light": [
+      "E6E6E4",
+      "F3F4F2",
+      "161714"
+    ]
+  },
+  {
+    "id": "arc-reactor",
+    "name": "Arc Reactor",
+    "tagline": "Arc-reactor cyan on armored crimson.",
+    "inspired": "Avengers",
+    "credit": "sw2",
+    "dark": [
+      "0D0B12",
+      "1A1423",
+      "5FE7FF"
+    ],
+    "light": [
+      "F1E9E8",
+      "FFF9F8",
+      "A21C3B"
+    ]
+  },
+  {
+    "id": "terminal-green",
+    "name": "Terminal Green",
+    "tagline": "Phosphor-green code in the dark.",
+    "inspired": "The Matrix",
+    "credit": "sw2",
+    "dark": [
+      "020B06",
+      "08160E",
+      "59F58B"
+    ],
+    "light": [
+      "E3EFE4",
+      "F4FAF3",
+      "0E6B3B"
+    ]
+  },
+  {
+    "id": "solar-charge",
+    "name": "Solar Charge",
+    "tagline": "Golden aura on indigo night.",
+    "inspired": "Dragon Ball Z",
+    "credit": "sw2",
+    "dark": [
+      "120F22",
+      "211932",
+      "FFB938"
+    ],
+    "light": [
+      "F7E9D7",
+      "FFF8EF",
+      "A64600"
+    ]
+  },
+  {
+    "id": "river-and-stone",
+    "name": "River & Stone",
+    "tagline": "Hand-painted river dusk.",
+    "inspired": "Pocahontas",
+    "credit": "Unrented",
+    "dark": [
+      "0A1716",
+      "152825",
+      "7AD9BC"
+    ],
+    "light": [
+      "E5E9DC",
+      "F4F7ED",
+      "1C6A58"
+    ]
+  },
+  {
+    "id": "gold-rush",
+    "name": "Gold Rush",
+    "tagline": "Coin-gold treasure vault.",
+    "inspired": "DuckTales",
+    "credit": "SHSWMSataDenter",
+    "dark": [
+      "0A1221",
+      "15233A",
+      "FFD05A"
+    ],
+    "light": [
+      "EAEBF0",
+      "FAFBFF",
+      "6A4900"
+    ]
+  },
+  {
+    "id": "campaign-red",
+    "name": "Campaign Red",
+    "tagline": "Stars, stripes and rally red.",
+    "inspired": "MAGA",
+    "credit": "shang",
+    "dark": [
+      "0D1121",
+      "1A233C",
+      "FF8A90"
+    ],
+    "light": [
+      "EDEDF2",
+      "FEFEFF",
+      "A8202F"
+    ]
+  },
+  {
+    "id": "playroom",
+    "name": "Playroom",
+    "tagline": "Pastel dream meadow.",
+    "inspired": "Teletubbies",
+    "credit": "shang",
+    "dark": [
+      "181224",
+      "2A2042",
+      "B899FF"
+    ],
+    "light": [
+      "F2E7F7",
+      "FFF7FF",
+      "6C2F9A"
+    ]
+  },
+  {
+    "id": "sakura-pop",
+    "name": "Sakura Pop",
+    "tagline": "Cherry-blossom pop princess.",
+    "inspired": "Waifu",
+    "credit": "shang",
+    "dark": [
+      "170D1B",
+      "2A1A31",
+      "FF9FD4"
+    ],
+    "light": [
+      "F7E7F0",
+      "FFF7FC",
+      "A02D6C"
+    ]
+  }
+]

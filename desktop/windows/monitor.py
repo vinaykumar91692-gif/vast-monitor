@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.10"
+VERSION = "0.2.11"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -729,6 +729,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             samples.close()
 
     def do_GET(self):
+        if self.valid_host() and self.path == "/themes.json":
+            for base in (ROOT, ROOT.parent):
+                path = base / "themes.json"
+                if path.is_file():
+                    return self.reply(path.read_bytes(), mime="application/json")
+            return self.reply([], mime="application/json")
+        if self.valid_host() and self.path.startswith("/theme-art/"):
+            name = self.path[len("/theme-art/"):]
+            if re.fullmatch(r"[a-z0-9-]+\.png", name):
+                for base in (ROOT / "theme-art", ROOT.parent / "theme-art" / "art"):
+                    path = base / name
+                    if path.is_file():
+                        return self.reply(path.read_bytes(), mime="image/png")
+            return self.reply({}, 404)
         paths = {"/": ("index.html", "text/html"), "/?desktop=1": ("index.html","text/html"), "/app.js": ("app.js","text/javascript"),
                  "/motion.js": ("motion.js","text/javascript"),
                  "/vitals.js": ("vitals.js","text/javascript"),

@@ -29,10 +29,13 @@ struct IncomeComponent: Identifiable {
     private var axisDays: [Double] {
         stride(from: s.first, through: s.last, by: step).map { Double($0) }
     }
+    @Environment(\.monitorTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+    private var chartAccent: Color { theme.id == "graphite" ? .primary : theme.colors(dark: scheme == .dark).accent }
     private var components: [IncomeComponent] {
-        [IncomeComponent(id: "gpu", name: "GPU rental", color: .primary.opacity(0.92), value: { $0.gpu }),
-         IncomeComponent(id: "storage", name: "Storage", color: .primary.opacity(0.52), value: { $0.storage }),
-         IncomeComponent(id: "network", name: "Bandwidth", color: .primary.opacity(0.24), value: { $0.network })]
+        [IncomeComponent(id: "gpu", name: "GPU rental", color: chartAccent.opacity(0.92), value: { $0.gpu }),
+         IncomeComponent(id: "storage", name: "Storage", color: chartAccent.opacity(0.52), value: { $0.storage }),
+         IncomeComponent(id: "network", name: "Bandwidth", color: chartAccent.opacity(0.24), value: { $0.network })]
     }
     private var totals: Income {
         if let summary = s.summary { return summary }
@@ -101,7 +104,7 @@ struct IncomeComponent: Identifiable {
                         yEnd: .value("Earnings", store.convert(record.total) * (reduce ? 1 : progress))
                     )
                     .cornerRadius(s.span > 30 ? 2 : 4)
-                    .foregroundStyle(Color.primary.opacity(
+                    .foregroundStyle(chartAccent.opacity(
                         selectedDay == day || (selectedDay == nil && day == s.last) ? 0.98 : 0.62
                     ))
                     .accessibilityLabel(utcDate(dayDate(day)))

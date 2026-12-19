@@ -69,6 +69,7 @@ struct AlertRules {
     @AppStorage(SettingKey.refresh) private var refreshMinutes = 1.0
     @AppStorage(SettingKey.poll) private var pollSeconds = 2.0
     @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
+    @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
     @ObservedObject private var updates = UpdateChecker.shared
 
     var body: some View {
@@ -98,6 +99,13 @@ struct AlertRules {
                 }
             }.panel()
 
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Themes").font(.title3.bold())
+                Text("Community-inspired palettes and original header art. The chosen theme also tints the dashboard background, panels, tabs and charts.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ThemeGallery(themeID: $themeID)
+            }.panel()
+
             HStack(alignment: .top, spacing: 15) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Refresh").font(.title3.bold())
@@ -109,7 +117,8 @@ struct AlertRules {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Appearance & format").font(.title3.bold())
-                    toggle("Dark appearance", "Switch between the dark and light house style.", isOn: $dark)
+                    toggle("Dark appearance", "Switch between light and dark versions of your theme.", isOn: $dark)
+                    Text("Theme and header art are chosen below.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Currency")
@@ -201,6 +210,59 @@ struct AlertRules {
                 .frame(width: 54)
             Text(unit).foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
             Stepper("", value: value, in: range, step: step).labelsHidden()
+        }
+    }
+}
+
+/// Horizontal-looking responsive grid of theme preview cards for Settings → Themes.
+@MainActor struct ThemeGallery: View {
+    @Binding var themeID: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    private let columns = [GridItem(.adaptive(minimum: 190, maximum: 340), spacing: 12)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(MonitorTheme.all) { theme in
+                let selected = theme.id == themeID
+                let accent = theme.colors(dark: scheme == .dark).accent
+                Button {
+                    withAnimation(reduce ? nil : .easeInOut(duration: 0.25)) { themeID = theme.id }
+                } label: {
+                    ZStack(alignment: .bottomLeading) {
+                        if let art = theme.artImage {
+                            Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
+                                .frame(maxWidth: .infinity).frame(height: 94).clipped()
+                        } else {
+                            let c = theme.colors(dark: scheme == .dark)
+                            LinearGradient(colors: [c.background, c.panel, c.accent], startPoint: .leading, endPoint: .trailing)
+                                .frame(height: 94)
+                        }
+                        LinearGradient(colors: [.clear, .black.opacity(0.74)], startPoint: .center, endPoint: .bottom)
+                            .frame(height: 94).allowsHitTesting(false)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(theme.name).font(.callout.weight(.semibold)).foregroundStyle(.white)
+                            Text(theme.inspired.map { "Inspired by \($0)" } ?? (theme.tagline ?? "Theme"))
+                                .font(.caption2).foregroundStyle(.white.opacity(0.78)).lineLimit(1)
+                        }.padding(10)
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill").font(.title3)
+                                .foregroundStyle(.white, accent)
+                                .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        }
+                    }
+                    .frame(height: 94)
+                    .background(theme.colors(dark: scheme == .dark).panel)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(selected ? accent : Color.primary.opacity(0.12), lineWidth: selected ? 2 : 1))
+                    .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.06), radius: 5, y: 2)
+                }
+                .buttonStyle(.plain)
+                .help(theme.tagline ?? theme.name)
+                .accessibilityLabel("\(theme.name), inspired by \(theme.inspired ?? "Vast Monitor")")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
     }
 }

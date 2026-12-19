@@ -6,9 +6,11 @@ import QuartzCore
 @MainActor struct VastMonitor: App {
     @StateObject private var store = Dashboard()
     @AppStorage("dark") private var dark = true
+    @AppStorage(MonitorTheme.storageKey) private var themeID = "graphite"
     var body: some Scene {
         Window("Vast Monitor", id:"main") {
             Console(store:store,dark:$dark)
+                .environment(\.monitorTheme, MonitorTheme.named(themeID))
                 .preferredColorScheme(dark ? .dark : .light)
                 .frame(minWidth:930,minHeight:650)
         }
@@ -40,11 +42,13 @@ extension Color {
 
 @MainActor struct Surface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.monitorTheme) private var theme
     var inverted: Bool
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        let backdrop: Color = inverted ? (dark ? .smoke : .graphite) : (dark ? .graphite : .pearl)
-        let ink: Color = dark != inverted ? .smoke : .graphite
+        let colors = theme.colors(dark: dark)
+        let backdrop = inverted ? colors.accent : colors.panel
+        let ink = inverted ? colors.background : colors.ink
         return content.padding(19).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
             .foregroundStyle(ink).background(backdrop,in:RoundedRectangle(cornerRadius:20,style:.continuous))
             .shadow(color:.black.opacity(dark ? 0 : 0.045),radius:7,y:4)
@@ -81,8 +85,10 @@ enum Login: String, Identifiable {
     @State private var login: Login?
     @State private var manage: Machine?
     @AppStorage("vitalsRange") private var vitalsRange = VitalsRange.live
-    private var ink: Color { dark ? .smoke : .graphite }
-    private var background: Color { dark ? .black : Color(white:0.90) }
+    @Environment(\.monitorTheme) private var theme
+    private var colors: (background: Color, panel: Color, accent: Color, ink: Color) { theme.colors(dark: dark) }
+    private var ink: Color { colors.ink }
+    private var background: Color { colors.background }
     private var s: Snapshot { store.snapshot }
     private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } }
     var body: some View {
@@ -112,7 +118,7 @@ enum Login: String, Identifiable {
                 .id(store.page)
             }
         }
-        .foregroundStyle(ink).tint(ink).background(background.ignoresSafeArea())
+        .foregroundStyle(ink).tint(colors.accent).background(background.ignoresSafeArea())
         .sheet(item:$login) { kind in SignInView(store:store,kind:kind) }
         .sheet(item:$manage) { machine in ManageView(store:store,host:machine) }
         .onOpenURL { url in
@@ -129,7 +135,7 @@ enum Login: String, Identifiable {
             WidgetPublishing.refreshCatalog()
             AnomalyNotifier.shared.request()
             await store.restoreConnections()
-            if UpdateChecker.autoCheck { await UpdateChecker.shared.check() }
+            if !DemoData.enabled && UpdateChecker.autoCheck { await UpdateChecker.shared.check() }
         }
         .task {
             await store.updateRate()
@@ -189,7 +195,7 @@ enum Login: String, Identifiable {
                         .font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(height:35)
                         .foregroundStyle(store.page == tab ? background : ink)
                         .background {
-                            if store.page == tab { Capsule().fill(ink).matchedGeometryEffect(id:"tab",in:tabs) }
+                            if store.page == tab { Capsule().fill(colors.accent).matchedGeometryEffect(id:"tab",in:tabs) }
                         }.contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -198,7 +204,7 @@ enum Login: String, Identifiable {
                     .accessibilityValue(tab == .alerts && alertCount > 0 ? "\(alertCount) alerts" : "")
                     .accessibilityAddTraits(store.page == tab ? .isSelected : [])
                 }
-            }.padding(4).background(dark ? Color.graphite : Color.pearl,in:Capsule())
+            }.padding(4).background(colors.panel,in:Capsule())
                 .animation(reduce ? nil : .spring(duration: 0.47, bounce: 0.1), value: store.page)
             HStack(spacing:13) {
                 Button { changeTheme() } label: {
