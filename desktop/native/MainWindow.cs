@@ -30,11 +30,10 @@ public sealed partial class MainWindow : Window
     readonly List<Reading> vitalsHistory = new();
     Button notifyBtn = null!, themeBtn = null!;
     ScrollViewer? scrollHost;
-    static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     DispatcherTimer? pollTimer;
     DispatcherTimer? refreshTimer;
 
-    TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!, footerText = null!, buildText = null!;
+    TextBlock titleBlock = null!, statusText = null!, timeText = null!, noticeText = null!;
     readonly StackPanel pageHost = new() { Spacing = 15 };
     readonly Dictionary<string, Button> navButtons = new();
     readonly Dictionary<string, (TextBlock text, Control icon)> navParts = new();
@@ -112,7 +111,7 @@ public sealed partial class MainWindow : Window
         navParts.Clear();
         if (scrollHost != null) scrollHost.Content = null; // pageHost must be detached before it moves to the new tree
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = new Thickness(34, 0, 34, 0) };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Margin = new Thickness(34, 0, 34, 0) };
 
         // ---- header (macOS-matched: brand capsule, icon tabs, capsule tool cluster) ----
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), Height = 67 };
@@ -255,20 +254,10 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(noticeText, 2);
         root.Children.Add(noticeText);
 
-        var scroll = new ScrollViewer { Content = pageHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var scroll = new ScrollViewer { Content = pageHost, Margin = new Thickness(0, 0, 0, 16), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         scrollHost = scroll;
         Grid.SetRow(scroll, 3);
         root.Children.Add(scroll);
-
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 14, 0, 16) };
-        buildText = Ui.T("", 12, fg: Ui.MutedBrush);
-        footerText = Ui.T("", 12, fg: Ui.MutedBrush);
-        var link = Ui.T("Vast.ai console ↗", 12, fg: Ui.MutedBrush);
-        footer.Children.Add(buildText);
-        footer.Children.Add(footerText);
-        footer.Children.Add(link);
-        Grid.SetRow(footer, 4);
-        root.Children.Add(footer);
 
         Content = root;
     }
@@ -317,7 +306,6 @@ public sealed partial class MainWindow : Window
 
     async Task InitAsync()
     {
-        buildText.Text = "v" + AppVersion + " · native";
         await LoadRateAsync();
         if (demo)
         {
@@ -442,10 +430,9 @@ public sealed partial class MainWindow : Window
             var notes = new List<string>();
             if (error != null) notes.Add(error);
             if (snap != null) notes.AddRange(snap.Errors);
+            noticeText.Foreground = Ui.BadBrush;
             noticeText.Text = string.Join("   ·   ", notes);
             noticeText.IsVisible = notes.Count > 0;
-            footerText.Text = Money.RateLabel();
-            buildText.Text = "v" + AppVersion;
 
             var hasData = snap != null || reading != null;
             var enter = animatePage || page != lastRenderedPage || (!hadData && hasData);
@@ -1478,8 +1465,15 @@ public sealed partial class MainWindow : Window
             Directory.CreateDirectory(Store.Dir);
             var path = Path.Combine(Store.Dir, $"vast-{page}-{DateTime.Now:yyyyMMdd}.csv");
             File.WriteAllText(path, sb.ToString());
-            footerText.Text = "Saved " + path;
+            noticeText.Text = "Saved " + path;
+            noticeText.Foreground = Ui.GoodBrush;
+            noticeText.IsVisible = true;
         }
-        catch (Exception ex) { footerText.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            noticeText.Text = ex.Message;
+            noticeText.Foreground = Ui.BadBrush;
+            noticeText.IsVisible = true;
+        }
     }
 }

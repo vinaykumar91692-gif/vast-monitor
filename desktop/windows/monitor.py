@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.20"
+VERSION = "0.2.21"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()

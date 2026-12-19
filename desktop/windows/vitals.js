@@ -291,7 +291,6 @@ function drawVitals(advance = 0) {
  $('#mode').innerHTML = label;
  $('#time').textContent = reading ? timeText(reading.updated) : '';
  $('#notice').innerHTML = warning ? '<div>' + esc(warning) + '</div>' : '';
- $('#foot').textContent = hub ? hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port : '';
  const retry = savedHost && !hub ? '<button data-hub="view">Retry</button>' : '';
  const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
  updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${

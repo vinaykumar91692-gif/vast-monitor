@@ -48,7 +48,6 @@ const utcDate = ts => new Date(ts * 1000).toLocaleDateString('en-GB', {day: 'num
 const dateTime = ts => { const d = new Date(ts * 1000); return d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) + ' at ' + d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}); };
 const pct = (v, digits = 2) => v == null ? '—' : Number(v).toFixed(digits) + '%';
 const titleCase = s => s ? s[0].toUpperCase() + s.slice(1) : '';
-function rateLabel() { return inr() ? '₹' + quote.rate.toFixed(2) + ' per USD · ' + quote.date : 'USD'; }
 
 currency.onchange = () => {
  document.cookie = 'vastUnit=' + currency.value + '; Path=/; Max-Age=31536000; SameSite=Strict';
@@ -128,7 +127,7 @@ $('#theme').onclick = () => {
 };
 
 const access = $('#access'), detail = $('#detail'), period = $('#period'), tip = $('#tip');
-let data, page = 'overview', rows = [], days = [], parts = null, issues = [], counts = {}, busy = false, err = '', serverVersion = '';
+let data, page = 'overview', rows = [], days = [], parts = null, issues = [], counts = {}, busy = false, err = '';
 let query = '', listingFilter = 'All', gpuModel = '', statusFilter = 'All', verifyFilter = '', sortBy = 'Name';
 
 $('#refresh').innerHTML = icon('refresh', 15);
@@ -416,8 +415,6 @@ function render(animate = false) {
  $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
  if (page === 'machines') bindMachineControls();
  if (page === 'settings') bindSettings();
- $('#foot').textContent = rateLabel();
- $('#build').textContent = serverVersion ? 'v' + serverVersion : '';
  if (typeof drawVitals === 'function') drawVitals();
  if (animate || previous !== page) revealPage(previous !== page, Boolean(previous));
  evaluateAlerts();
@@ -436,7 +433,6 @@ async function request(action = 'view', animate = false) {
  if (!isForm) $('#time').textContent = 'Refreshing…';
  try {
   const res = await fetch('/api/' + action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload), signal: AbortSignal.timeout(50000)});
-  serverVersion = res.headers.get('X-Vast-Monitor-Version') || '';
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || 'Connection failed. Reopen the dashboard.');
   data = result; err = result.connectionError || ''; prepare();

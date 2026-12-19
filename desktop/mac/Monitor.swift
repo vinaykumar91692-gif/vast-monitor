@@ -188,7 +188,6 @@ enum Login: String, Identifiable {
                             ForEach(s.errors, id: \.self) { Text($0).foregroundStyle(.orange) }
                         }
                         content(width: width - 2 * gutter, chartHeight: chartHeight)
-                        footer
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, gutter)
@@ -738,26 +737,5 @@ enum Login: String, Identifiable {
     }
     private var vitalsSummary: some View {
         VitalsSummary(store: store, connect: { login = .vitals }, openVitals: { store.page = .vitals })
-    }
-    private var footer: some View {
-        HStack {
-            if store.moneyUnit == "INR" {
-                Text("₹"+measure(store.rate,"",digits:2)+" per USD  ·  "+store.rateDate)
-            }
-            Spacer()
-            Link("Vast.ai console ↗",destination:URL(string:"https://cloud.vast.ai/")!)
-        }.font(.caption).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .background {
-            ZStack {
-                BlurredWallpaper(shape: Capsule())
-                Capsule().fill((dark ? Color.black : Color.white).opacity(scrim))
-                    Capsule().fill(colors.panel.opacity(glass))
-                Capsule().fill(LinearGradient(colors: [Color.white.opacity(theme.id == "graphite" ? 0.0 : (dark ? 0.09 : 0.16)), Color.white.opacity(0)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .allowsHitTesting(false)
-        }
-        .overlay(Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.25 : 0.70), Color.white.opacity(dark ? 0.06 : 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
     }
 }
