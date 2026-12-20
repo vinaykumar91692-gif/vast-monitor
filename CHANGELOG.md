@@ -4,6 +4,17 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.27] - 2026-12-20
+
+### Fixed
+- Motherboard fans now show their controller channel (for example “Nuvoton NCT6798 · PWM 1”) on every app, the fan type menu shows the detected type next to Automatic, and the Fans card explains how naming works.
+- Every control is disabled while a change is being applied, so a click on another row can no longer be silently dropped.
+- The Linux client keeps the Controls page in place during background refreshes (slider drags are no longer dropped), and its power slider rounds to the same 5 W steps as macOS and Windows.
+- A failed Controls refresh no longer shifts the macOS page while a slider is being dragged.
+- The Vast Monitor agent confirms PWM fan changes from the hwmon read-back and omits GPUs that do not report a complete power limit range.
+- The agent update script now refreshes the setuid control helper when it runs as the desktop user instead of leaving the previous version installed.
+
+
 ## [0.2.26] - 2026-12-20
 
 ### Fixed

@@ -39,9 +39,10 @@ function ctrlRoleTaken(code, id) {
 }
 function ctrlRolePicker(fan, busy) {
  const saved = fan.role_saved || '';
+ const autoLabel = ctrlRoleLabel(fan.role_auto || '');
  const option = (value, label, selected, taken = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}${taken ? ' disabled' : ''}>${esc(taken ? label + ' (in use)' : label)}</option>`;
  return `<span class="ctrl-role-wrap"><b aria-hidden="true">${esc(fan.title)}</b><select class="ctrl-role" data-fan-role="${esc(fan.id)}" aria-label="Identify ${esc(fan.title)}"${busy ? ' disabled' : ''}>` +
-  option('', 'Automatic', saved === '', ctrlRoleTaken(fan.role_auto, fan.id)) +
+  option('', autoLabel ? `Automatic (${autoLabel})` : 'Automatic', saved === '', ctrlRoleTaken(fan.role_auto, fan.id)) +
   CTRL_ROLES.map(([code, label]) => option(code, label, saved === code, ctrlRoleTaken(code, fan.id))).join('') + '</select></span>';
 }
 
@@ -201,10 +202,10 @@ function ctrlSampleFans() {
   {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1450, mode: 'auto'},
   {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1430, mode: 'auto'},
   {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 4090', percent: 54, min: 30, max: 100, rpm: 1180, mode: 'auto'},
-  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'CPU fan', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto', role: 'cpu', role_auto: 'cpu', role_saved: null},
-  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Chassis fan 1', detail: 'Nuvoton NCT6798', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto', role: 'chassis1', role_auto: 'chassis1', role_saved: null},
-  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Chassis fan 2', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto', role: 'chassis2', role_auto: 'chassis2', role_saved: null},
-  {id: 'hwmon3/fan1', kind: 'rpm', title: 'Chipset fan', detail: 'ASUS EC', percent: null, min: null, max: null, rpm: 2210, mode: 'read', role: 'chipset', role_auto: 'chipset', role_saved: null},
+  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'CPU fan', detail: 'Nuvoton NCT6798 · PWM 1', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto', role: 'cpu', role_auto: 'cpu', role_saved: null},
+  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Chassis fan 1', detail: 'Nuvoton NCT6798 · PWM 2', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto', role: 'chassis1', role_auto: 'chassis1', role_saved: null},
+  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Chassis fan 2', detail: 'Nuvoton NCT6798 · PWM 3', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto', role: 'chassis2', role_auto: 'chassis2', role_saved: null},
+  {id: 'hwmon3/fan1', kind: 'rpm', title: 'Chipset fan', detail: 'ASUS EC · Fan 1', percent: null, min: null, max: null, rpm: 2210, mode: 'read', role: 'chipset', role_auto: 'chipset', role_saved: null},
  ]};
 }
 async function ctrlLoad(force = false) {
@@ -331,13 +332,14 @@ function ctrlPowerCard() {
  else {
   const control = ctrlPower.control;
   const rows = [...ctrlPower.gpus].sort((a, b) => a.index - b.index).map(g => {
+   const low = Math.min(g.min, g.max), high = Math.max(g.min, g.max);
    const value = ctrlPowerDraft[g.index] ?? g.limit;
    const changed = Math.abs(value - g.limit) >= 0.5;
    const atDefault = Math.abs(g.limit - g.default) < 0.5;
    const busy = ctrlBusyKey === 'p' + g.index;
-   const info = `<div class="ctrl-info"><b>${esc('GPU ' + g.index + ' · ' + g.name)}</b><small>Limit ${Math.round(g.limit)} W · Default ${Math.round(g.default)} W · Range ${Math.round(g.min)}–${Math.round(g.max)} W</small></div>`;
+   const info = `<div class="ctrl-info"><b>${esc('GPU ' + g.index + ' · ' + g.name)}</b><small>Limit ${Math.round(g.limit)} W · Default ${Math.round(g.default)} W · Range ${Math.round(low)}–${Math.round(high)} W</small></div>`;
    const ctl = control
-    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" value="${value}" aria-label="GPU ${g.index} power limit"${busy ? ' disabled' : ''}><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !busy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !busy ? '' : ' disabled'}>Reset</button></div>`
+    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${low}" max="${high}" value="${value}" aria-label="GPU ${g.index} power limit"${busy ? ' disabled' : ''}><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !busy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !busy ? '' : ' disabled'}>Reset</button></div>`
     : `<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(g.limit)} W</b></div>`;
    return `<div class="ctrl-row" data-power-row="${g.index}">${info}${ctl}</div>`;
   }).join('');
@@ -414,6 +416,7 @@ function ctrlFanCard() {
   }
   otherFans.forEach(fan => parts.push(ctrlFanRow(fan, control)));
   if (otherFans.length && ctrlFans.exclusive_fan_roles !== true) parts.push('<p class="hint ctrl-note">Update the Vast Monitor agent to change fan types.</p>');
+  if (otherFans.length && ctrlFans.exclusive_fan_roles === true) parts.push('<p class="hint ctrl-note">Choose a fan name to set its type. Each fan type can be used once per host.</p>');
   body = parts.join('') + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
    (ctrlError ? `<p class="hint ctrl-note ctrl-error">${esc(ctrlError)}</p>` : '');
  }
@@ -472,7 +475,7 @@ function drawControls() {
   if (control) { control.value = [...control.options].some(option => option.value === value) ? value : ''; control.disabled = hubBusy; }
  }
  box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
- if (hubSwitching) box.querySelectorAll('.ctrl-card button:not([data-fan-rpm-toggle]), .ctrl-card input, .ctrl-role').forEach(el => el.disabled = true);
+ if (hubSwitching || ctrlBusyKey) box.querySelectorAll('.ctrl-card button:not([data-fan-rpm-toggle]), .ctrl-card input, .ctrl-role').forEach(el => el.disabled = true);
 }
 
 function vitalBody(reading) {
@@ -818,13 +821,16 @@ $('#page').addEventListener('change', event => {
 $('#page').addEventListener('input', event => {
  const powerRange = event.target.closest?.('[data-power-range]');
  if (powerRange) {
-  const index = Number(powerRange.dataset.powerRange), value = Number(powerRange.value);
-  ctrlPowerDraft[index] = value;
+  const index = Number(powerRange.dataset.powerRange);
   const row = powerRange.closest('.ctrl-row'), gpu = ctrlPower?.gpus?.find(g => g.index === index);
+  const low = gpu ? Math.min(gpu.min, gpu.max) : 0, high = gpu ? Math.max(gpu.min, gpu.max) : 100;
+  const value = Math.min(high, Math.max(low, Math.round(Number(powerRange.value) / 5) * 5));
+  if (Number(powerRange.value) !== value) powerRange.value = value;
+  ctrlPowerDraft[index] = value;
   const readout = row?.querySelector('.ctrl-val');
   if (readout) readout.textContent = Math.round(value) + ' W';
   const apply = row?.querySelector('[data-power-apply]');
-  if (apply && gpu) apply.disabled = Math.abs(value - gpu.limit) < 0.5 || ctrlBusyKey === 'p' + index;
+  if (apply && gpu) apply.disabled = Math.abs(value - gpu.limit) < 0.5 || !!ctrlBusyKey;
   return;
  }
  const fanRange = event.target.closest?.('[data-fan-range]');

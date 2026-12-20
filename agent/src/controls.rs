@@ -309,6 +309,10 @@ fn read_number(path: impl AsRef<Path>) -> Option<f64> {
 
 /// Applies one validated control operation. Shared by the helper (as root) and the agent (when root).
 pub fn apply_control(args: &[String]) -> Result<(), String> {
+    apply_control_at(Path::new("/sys/class/hwmon"), args)
+}
+
+fn apply_control_at(root: &Path, args: &[String]) -> Result<(), String> {
     let arg = |index: usize| args.get(index).map(String::as_str).unwrap_or_default();
     match arg(0) {
         "power" => {
@@ -322,9 +326,9 @@ pub fn apply_control(args: &[String]) -> Result<(), String> {
             let hwmon = parse_hwmon(arg(1)).ok_or_else(|| "Invalid sensor name.".to_string())?;
             let pwm = parse_bounded(arg(2), 16).filter(|n| *n > 0).ok_or_else(|| "Invalid fan channel.".to_string())?;
             let percent = parse_percent(arg(3)).ok_or_else(|| "Enter a fan speed between 0 % and 100 %.".to_string())?;
-            let directory = format!("/sys/class/hwmon/{hwmon}");
-            let enable = format!("{directory}/pwm{pwm}_enable");
-            let value = format!("{directory}/pwm{pwm}");
+            let directory = root.join(&hwmon);
+            let enable = directory.join(format!("pwm{pwm}_enable"));
+            let value = directory.join(format!("pwm{pwm}"));
             // Manual mode first, then the duty value, as documented for hwmon pwm attributes.
             fs::write(&enable, "1\n").map_err(|error| format!("Couldn’t switch the fan to manual mode: {error}"))?;
             let duty = ((percent as f64) * 255.0 / 100.0).round().clamp(0.0, 255.0) as u32;
@@ -340,7 +344,7 @@ pub fn apply_control(args: &[String]) -> Result<(), String> {
                 2..=5 => mode,
                 _ => return Err("Invalid automatic fan mode.".to_string()),
             };
-            fs::write(format!("/sys/class/hwmon/{hwmon}/pwm{pwm}_enable"), format!("{mode}\n"))
+            fs::write(root.join(&hwmon).join(format!("pwm{pwm}_enable")), format!("{mode}\n"))
                 .map_err(|error| format!("Couldn’t restore automatic fan control: {error}"))
         }
         "fan-gpu" => {
@@ -450,6 +454,8 @@ pub fn power_state() -> Value {
     let control = can_control();
     let gpus: Vec<Value> = gpu_rows()
         .into_iter()
+        // A GPU without a reported limit range cannot be shown or edited; never emit nulls.
+        .filter(|gpu| gpu.limit.is_some() && gpu.default.is_some() && gpu.min.is_some() && gpu.max.is_some())
         .map(|gpu| {
             json!({
                 "index": gpu.index, "name": gpu.name,
@@ -743,10 +749,6 @@ fn chip_display(name: &str) -> String {
     }
 }
 
-fn hwmon_directory(name: &str) -> PathBuf {
-    Path::new("/sys/class/hwmon").join(name)
-}
-
 fn hwmon_index(name: &str) -> u32 {
     name.strip_prefix("hwmon").and_then(|digits| digits.parse().ok()).unwrap_or(u32::MAX)
 }
@@ -803,7 +805,7 @@ fn hwmon_fans_at(fans: &mut Vec<FanRecord>, root: &Path, saved: &serde_json::Map
                 id,
                 kind: "pwm",
                 title,
-                detail: Some(chip.clone()),
+                detail: Some(format!("{chip} · PWM {pwm}")),
                 percent,
                 min: Some(0),
                 max: Some(100),
@@ -855,7 +857,7 @@ fn hwmon_fans_at(fans: &mut Vec<FanRecord>, root: &Path, saved: &serde_json::Map
                 id,
                 kind: "rpm",
                 title,
-                detail: Some(chip.clone()),
+                detail: Some(format!("{chip} · Fan {index}")),
                 percent: None,
                 min: None,
                 max: None,
@@ -1004,14 +1006,57 @@ fn automatic_pwm_mode(saved: Option<u64>, peers: &[u32]) -> u32 {
     best
 }
 
-fn hwmon_auto_modes(hwmon: &str, pwm: u32) -> Vec<u32> {
-    let directory = hwmon_directory(hwmon);
+fn hwmon_auto_modes_at(root: &Path, hwmon: &str, pwm: u32) -> Vec<u32> {
+    let directory = root.join(hwmon);
     (1..=16u32)
         .filter(|channel| *channel != pwm)
         .filter_map(|channel| read_number(directory.join(format!("pwm{channel}_enable"))))
         .map(|value| value.round() as u32)
         .filter(|mode| (2..=5).contains(mode))
         .collect()
+}
+
+fn pwm_mode_at(root: &Path, hwmon: &str, pwm: u32) -> Option<u32> {
+    read_number(root.join(hwmon).join(format!("pwm{pwm}_enable"))).map(|value| value.round() as u32)
+}
+
+/// The duty a manual write should produce, and whether the read-back matches the request
+/// (rounding through the 0–255 duty register allows ±1 %).
+fn pwm_manual_confirmed(mode: Option<u32>, duty: Option<f64>, percent: u32) -> bool {
+    let observed = duty.map(|value| (value.clamp(0.0, 255.0) * 100.0 / 255.0).round() as u32);
+    mode == Some(1) && observed.is_some_and(|value| value.abs_diff(percent) <= 1)
+}
+
+/// 0 is full speed and 1 is manual — only 2–5 are automatic modes (nct6775 ABI).
+fn pwm_auto_confirmed(mode: Option<u32>) -> bool {
+    mode.is_some_and(|mode| (2..=5).contains(&mode))
+}
+
+fn confirm_pwm_manual(root: &Path, hwmon: &str, pwm: u32, percent: u32) -> Result<(), String> {
+    let directory = root.join(hwmon);
+    for attempt in 0..2 {
+        let mode = pwm_mode_at(root, hwmon, pwm);
+        let duty = read_number(directory.join(format!("pwm{pwm}")));
+        if pwm_manual_confirmed(mode, duty, percent) {
+            return Ok(());
+        }
+        if attempt == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    Err(format!("The fan did not confirm the {percent} % manual setting."))
+}
+
+fn confirm_pwm_auto(root: &Path, hwmon: &str, pwm: u32) -> Result<(), String> {
+    for attempt in 0..2 {
+        if pwm_auto_confirmed(pwm_mode_at(root, hwmon, pwm)) {
+            return Ok(());
+        }
+        if attempt == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    Err("The fan did not confirm automatic control.".to_string())
 }
 
 fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
@@ -1146,18 +1191,21 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
             let hwmon = parse_hwmon(parts.first().copied().unwrap_or_default()).ok_or_else(|| "Invalid fan sensor.".to_string())?;
             let pwm = parts.get(1).and_then(|part| part.strip_prefix("pwm")).and_then(|digits| digits.parse::<u32>().ok())
                 .ok_or_else(|| "Invalid fan channel.".to_string())?;
+            let root = Path::new("/sys/class/hwmon");
             match percent {
                 Some(value) => {
-                    let current = read_number(hwmon_directory(&hwmon).join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
+                    let current = pwm_mode_at(root, &hwmon, pwm).unwrap_or(1);
                     if (2..=5).contains(&current) {
                         remember_mode(&fan.id, current);
                     }
-                    run_control(&["fan-pwm", &hwmon, &pwm.to_string(), &value.to_string()])?
+                    run_control(&["fan-pwm", &hwmon, &pwm.to_string(), &value.to_string()])?;
+                    confirm_pwm_manual(root, &hwmon, pwm, value)?;
                 }
                 None => {
                     let saved = saved_modes().get(&fan.id).and_then(Value::as_u64);
-                    let restored = automatic_pwm_mode(saved, &hwmon_auto_modes(&hwmon, pwm));
-                    run_control(&["fan-pwm-auto", &hwmon, &pwm.to_string(), &restored.to_string()])?
+                    let restored = automatic_pwm_mode(saved, &hwmon_auto_modes_at(root, &hwmon, pwm));
+                    run_control(&["fan-pwm-auto", &hwmon, &pwm.to_string(), &restored.to_string()])?;
+                    confirm_pwm_auto(root, &hwmon, pwm)?;
                 }
             }
         }
@@ -1246,6 +1294,68 @@ mod tests {
         assert_eq!(apply_control(&args), Err("Enter a fan speed between 0 % and 100 %.".to_string()));
         let args = vec!["fan-pwm-auto".to_string(), "hwmon6".to_string(), "1".to_string(), "0".to_string()];
         assert_eq!(apply_control(&args), Err("Invalid automatic fan mode.".to_string()));
+    }
+
+    #[test]
+    fn pwm_readback_matches_manual_duty_and_auto_modes() {
+        assert!(pwm_manual_confirmed(Some(1), Some(153.0), 60));
+        assert!(pwm_manual_confirmed(Some(1), Some(255.0), 100));
+        assert!(pwm_manual_confirmed(Some(1), Some(0.0), 0));
+        assert!(!pwm_manual_confirmed(Some(1), Some(140.0), 60));
+        assert!(!pwm_manual_confirmed(Some(2), Some(153.0), 60));
+        assert!(!pwm_manual_confirmed(Some(1), None, 60));
+        assert!(pwm_auto_confirmed(Some(2)));
+        assert!(pwm_auto_confirmed(Some(5)));
+        assert!(!pwm_auto_confirmed(Some(0)));
+        assert!(!pwm_auto_confirmed(Some(1)));
+        assert!(!pwm_auto_confirmed(None));
+    }
+
+    #[test]
+    fn pwm_control_writes_duty_and_auto_mode() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("pwm-fixture-{}", std::process::id()));
+        let dir = root.join("hwmon6");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pwm1"), "0\n").unwrap();
+        fs::write(dir.join("pwm1_enable"), "5\n").unwrap();
+        let args = |items: &[&str]| items.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+        assert_eq!(apply_control_at(&root, &args(&["fan-pwm", "hwmon6", "1", "60"])), Ok(()));
+        assert_eq!(read_trimmed(dir.join("pwm1_enable")).as_deref(), Some("1"));
+        assert_eq!(read_trimmed(dir.join("pwm1")).as_deref(), Some("153"));
+        assert_eq!(apply_control_at(&root, &args(&["fan-pwm-auto", "hwmon6", "1", "5"])), Ok(()));
+        assert_eq!(read_trimmed(dir.join("pwm1_enable")).as_deref(), Some("5"));
+        assert_eq!(apply_control_at(&root, &args(&["fan-pwm-auto", "hwmon6", "1", "0"])),
+                   Err("Invalid automatic fan mode.".to_string()));
+        assert_eq!(read_trimmed(dir.join("pwm1_enable")).as_deref(), Some("5"));
+        assert_eq!(apply_control_at(&root, &args(&["fan-pwm-auto", "hwmon6", "1", "1"])), Ok(()));
+        assert_eq!(read_trimmed(dir.join("pwm1_enable")).as_deref(), Some("2"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hwmon_fans_show_controller_channel_and_auto_mode() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("hwmon-fixture-{}", std::process::id()));
+        let dir = root.join("hwmon6");
+        fs::create_dir_all(&dir).unwrap();
+        for (file, value) in [("name", "vast-pwm-fixture"), ("pwm1", "153"), ("pwm1_enable", "1"), ("fan1_input", "1200"),
+            ("pwm2", "160"), ("pwm2_enable", "5"), ("fan2_input", "1440"),
+            ("pwm3", "255"), ("pwm3_enable", "0"), ("fan3_input", "0"), ("fan4_input", "0")] {
+            fs::write(dir.join(file), value).unwrap();
+        }
+        let mut fans = Vec::new();
+        hwmon_fans_at(&mut fans, &root, &serde_json::Map::new());
+        assert_eq!(hwmon_auto_modes_at(&root, "hwmon6", 1), vec![5]);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(fans.len(), 2);
+        assert_eq!(fans[0].id, "hwmon6/pwm1");
+        assert_eq!(fans[0].title, "Fan 1");
+        assert_eq!(fans[0].detail.as_deref(), Some("Vast-pwm-fixture · PWM 1"));
+        assert_eq!(fans[0].mode, "manual");
+        assert_eq!(fans[0].percent, Some(60));
+        assert_eq!(fans[1].id, "hwmon6/pwm2");
+        assert_eq!(fans[1].detail.as_deref(), Some("Vast-pwm-fixture · PWM 2"));
+        assert_eq!(fans[1].mode, "auto");
+        assert_eq!(fans[1].percent, Some(63));
     }
 
     #[test]
