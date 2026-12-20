@@ -548,13 +548,9 @@ private struct ControlsStatusChip: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
-            }
+            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(store.controlsBusyKey == fan.id || store.controlsBusyKey == "role:\(fan.id)")
         .help("Identify fan")
