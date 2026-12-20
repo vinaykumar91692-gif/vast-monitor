@@ -486,7 +486,7 @@ private struct ControlsStatusChip: View {
                 Text("\(Int(percent.rounded())) %").font(.callout.weight(.semibold)).monospacedDigit()
             }
             if showRpm, let rpm = fan.rpm {
-                Text("\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
@@ -533,7 +533,7 @@ private struct ControlsStatusChip: View {
             Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
             if showRpm, let rpm = fan.rpm {
-                Text("\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
@@ -545,7 +545,7 @@ private struct ControlsStatusChip: View {
             Spacer(minLength: 8)
             Text("Read only").font(.caption).foregroundStyle(.secondary)
             if let rpm = fan.rpm {
-                Text("\(Int(rpm.rounded())) RPM").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
