@@ -107,6 +107,8 @@ class LiveTests(unittest.TestCase):
                                           {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60})
             conn.control("fans", {"id": "gpu0/fan0", "mode": "auto"})
             write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"id": "gpu0/fan0", "mode": "auto"})
+            conn.control("fans", {"gpu": 0, "mode": "manual", "percent": 55})
+            write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"gpu": 0, "mode": "manual", "percent": 55})
         hub = monitor.HostConnection("beszel", ("127.0.0.1", 1), "sample-host", "token")
         with self.assertRaises(beszel.HubError):
             hub.control("power", {})

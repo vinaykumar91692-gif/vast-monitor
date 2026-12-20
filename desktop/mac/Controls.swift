@@ -84,9 +84,9 @@ extension Dashboard {
         await changeFans(body)
     }
 
-    /// One slider drives every GPU fan; the agent applies the speed to all of them.
-    func setGpuFans(mode: String, percent: Double? = nil) async {
-        var body: Row = ["group": "gpu", "mode": mode]
+    /// One slider per GPU drives every fan of that GPU; the agent applies the speed to all of them.
+    func setGpuFans(gpu: Int, mode: String, percent: Double? = nil) async {
+        var body: Row = ["gpu": gpu, "mode": mode]
         if let percent { body["percent"] = percent.rounded() }
         await changeFans(body)
     }
@@ -95,12 +95,13 @@ extension Dashboard {
         guard !controlsBusy else { return }
         if case .demo = vitalsSource, var state = fansState {
             let target = text(body["id"])
-            let group = (body["group"] as? String) == "gpu"
+            let group = integer(body["gpu"])
             let mode = text(body["mode"])
             let percent = number(body["percent"])
             for position in state.fans.indices {
                 let fan = state.fans[position]
-                guard group ? fan.kind == "gpu" : fan.id == target else { continue }
+                let matches = group.map { fan.kind == "gpu" && fanGPUIndex(fan) == $0 } ?? (fan.id == target)
+                guard matches else { continue }
                 state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: fan.title, detail: fan.detail,
                                                   percent: mode == "manual" ? (percent ?? fan.percent) : fan.percent,
                                                   min: fan.min, max: fan.max, rpm: fan.rpm, mode: mode)
@@ -124,6 +125,12 @@ extension Dashboard {
 }
 
 private func wattsText(_ value: Double) -> String { "\(Int(value.rounded())) W" }
+
+/// GPU index of a GPU fan ("gpu0/fan1" → 0).
+func fanGPUIndex(_ fan: FanControl) -> Int? {
+    guard fan.id.hasPrefix("gpu"), let head = fan.id.split(separator: "/").first else { return nil }
+    return Int(head.dropFirst(3))
+}
 
 @MainActor struct ControlsPage: View {
     @ObservedObject var store: Dashboard
@@ -318,7 +325,7 @@ private struct ControlsStatusChip: View {
                     Slider(value: Binding(
                         get: { drafts[gpu.index] ?? gpu.limit },
                         set: { drafts[gpu.index] = ($0 / 5).rounded() * 5 }
-                    ), in: lower...upper, step: 5) { Text("Power limit") }
+                    ), in: lower...upper) { Text("Power limit") }
                         .labelsHidden().controlSize(.small)
                     Button("Apply") {
                         let watts = drafts[gpu.index] ?? gpu.limit
@@ -345,7 +352,11 @@ private struct ControlsStatusChip: View {
 
 @MainActor struct FansCard: View {
     @ObservedObject var store: Dashboard
+    @Environment(\.monitorTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("controls.showRpm") private var showRpm = true
+
+    private var accent: Color { theme.colors(dark: colorScheme == .dark).accent }
     @State private var drafts: [String: Double] = [:]
 
     var body: some View {
@@ -357,7 +368,7 @@ private struct ControlsStatusChip: View {
                 Text("Show RPM").font(.caption).foregroundStyle(.secondary)
                 Button(showRpm ? "On" : "Off") { showRpm.toggle() }
                     .buttonStyle(.borderedProminent).controlSize(.small)
-                    .tint(showRpm ? Color.accentColor : Color.secondary.opacity(0.55))
+                    .tint(showRpm ? accent : Color.secondary.opacity(0.55))
                     .accessibilityLabel("Show RPM")
             }
             if case .beszel = store.vitalsSource {
@@ -366,17 +377,23 @@ private struct ControlsStatusChip: View {
             } else if let state = store.fansState {
                 let gpuFans = state.fans.filter { $0.kind == "gpu" }
                 let otherFans = state.fans.filter { $0.kind != "gpu" }
+                let grouped = Dictionary(grouping: gpuFans) { fanGPUIndex($0) ?? 0 }
+                let gpuKeys = grouped.keys.sorted()
                 if state.fans.isEmpty {
                     Text("No fan sensors reported.").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    if !gpuFans.isEmpty {
-                        if state.control {
-                            gpuGroup(gpuFans)
-                            Divider()
-                        }
-                        ForEach(Array(gpuFans.enumerated()), id: \.element.id) { index, fan in
-                            if index > 0 { Divider() }
-                            readoutRow(fan)
+                    if !gpuKeys.isEmpty {
+                        ForEach(Array(gpuKeys.enumerated()), id: \.element) { position, key in
+                            let fans = grouped[key] ?? []
+                            if position > 0 { Divider() }
+                            if state.control {
+                                gpuGroup(key, fans)
+                                Divider()
+                            }
+                            ForEach(Array(fans.enumerated()), id: \.element.id) { index, fan in
+                                if index > 0 { Divider() }
+                                readoutRow(fan)
+                            }
                         }
                         if !otherFans.isEmpty { Divider() }
                     }
@@ -406,18 +423,19 @@ private struct ControlsStatusChip: View {
         .panel()
     }
 
-    @ViewBuilder private func gpuGroup(_ fans: [FanControl]) -> some View {
+    @ViewBuilder private func gpuGroup(_ index: Int, _ fans: [FanControl]) -> some View {
         let manual = fans.contains { $0.mode == "manual" }
         let lower = min(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
         let upper = max(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
         let percents = fans.compactMap(\.percent)
         let mean = percents.isEmpty ? lower : percents.reduce(0, +) / Double(percents.count)
-        let value = min(upper, max(lower, drafts["gpu"] ?? mean))
-        let gpuCount = Set(fans.map { $0.title.components(separatedBy: " · ").first ?? $0.title }).count
+        let draftKey = "gpu\(index)"
+        let value = min(upper, max(lower, drafts[draftKey] ?? mean))
+        let model = fans.first?.detail ?? ""
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("GPU fans").font(.callout.weight(.medium))
-                Text("\(fans.count) fan\(fans.count == 1 ? "" : "s") · \(gpuCount) GPU\(gpuCount == 1 ? "" : "s")")
+                Text("GPU \(index) fans").font(.callout.weight(.medium))
+                Text("\(fans.count) fan\(fans.count == 1 ? "" : "s")" + (model.isEmpty ? "" : " · \(model)"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
@@ -427,9 +445,9 @@ private struct ControlsStatusChip: View {
                     guard mode != (manual ? "manual" : "auto") else { return }
                     Task {
                         var percent: Double?
-                        if mode == "manual" { percent = min(upper, max(lower, (drafts["gpu"] ?? mean).rounded())) }
-                        await store.setGpuFans(mode: mode, percent: percent)
-                        drafts["gpu"] = nil
+                        if mode == "manual" { percent = min(upper, max(lower, (drafts[draftKey] ?? mean).rounded())) }
+                        await store.setGpuFans(gpu: index, mode: mode, percent: percent)
+                        drafts[draftKey] = nil
                     }
                 }
             )) {
@@ -438,14 +456,14 @@ private struct ControlsStatusChip: View {
             }
             .pickerStyle(.segmented).labelsHidden().frame(width: 116)
             Slider(value: Binding(
-                get: { min(upper, max(lower, drafts["gpu"] ?? mean)) },
-                set: { drafts["gpu"] = ($0 / 5).rounded() * 5 }
-            ), in: lower...upper, step: 5, onEditingChanged: { editing in
+                get: { min(upper, max(lower, drafts[draftKey] ?? mean)) },
+                set: { drafts[draftKey] = ($0 / 5).rounded() * 5 }
+            ), in: lower...upper, onEditingChanged: { editing in
                 guard !editing, manual else { return }
-                let percent = min(upper, max(lower, (drafts["gpu"] ?? mean).rounded()))
+                let percent = min(upper, max(lower, (drafts[draftKey] ?? mean).rounded()))
                 Task {
-                    await store.setGpuFans(mode: "manual", percent: percent)
-                    drafts["gpu"] = nil
+                    await store.setGpuFans(gpu: index, mode: "manual", percent: percent)
+                    drafts[draftKey] = nil
                 }
             }, label: { Text("GPU fan speed") })
                 .labelsHidden().frame(width: 130).controlSize(.small)
@@ -502,7 +520,7 @@ private struct ControlsStatusChip: View {
             Slider(value: Binding(
                 get: { min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower)) },
                 set: { drafts[fan.id] = ($0 / 5).rounded() * 5 }
-            ), in: lower...upper, step: 5, onEditingChanged: { editing in
+            ), in: lower...upper, onEditingChanged: { editing in
                 guard !editing, manual else { return }
                 let percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded()))
                 Task {

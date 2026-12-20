@@ -633,6 +633,10 @@ fn requested_percent(body: &Value, low: u32, high: u32) -> Result<Option<u32>, S
     Ok(Some(value.round().clamp(0.0, 100.0) as u32))
 }
 
+fn gpu_index_of(id: &str) -> Option<u32> {
+    id.split('/').next()?.strip_prefix("gpu")?.parse::<u32>().ok()
+}
+
 fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
     let parts: Vec<&str> = id.split('/').collect();
     let gpu = parts.first().and_then(|part| part.strip_prefix("gpu")).and_then(|digits| digits.parse::<u32>().ok())
@@ -665,11 +669,15 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         return Err("Choose automatic or manual fan control.".to_string());
     }
     let fans = collect_fans();
-    // All GPU fans are controlled together through one slider on the Controls page.
-    if body.get("group").and_then(Value::as_str) == Some("gpu") {
-        let group: Vec<FanRecord> = fans.into_iter().filter(|fan| fan.kind == "gpu").collect();
+    // One slider per GPU: {"gpu": 0, "mode": …} drives every fan of that GPU together.
+    if let Some(index) = body.get("gpu") {
+        let index = index.as_u64().filter(|value| *value <= 63)
+            .ok_or_else(|| "Choose a GPU.".to_string())? as u32;
+        let group: Vec<FanRecord> = fans.into_iter()
+            .filter(|fan| fan.kind == "gpu" && gpu_index_of(&fan.id) == Some(index))
+            .collect();
         if group.is_empty() {
-            return Err("No GPU fans are available to control on this host.".to_string());
+            return Err(format!("No GPU fans were found for GPU {index}."));
         }
         if !can_control() {
             return Err(control_reason().to_string());

@@ -79,28 +79,35 @@ public sealed partial class MainWindow
         await ChangeFansAsync(body);
     }
 
-    /// <summary>One slider drives every GPU fan; the agent applies the speed to all of them.</summary>
-    async Task SetGpuFansAsync(string mode, double? percent = null)
+    /// <summary>One slider per GPU drives every fan of that GPU; the agent applies the speed to all of them.</summary>
+    async Task SetGpuFansAsync(int gpu, string mode, double? percent = null)
     {
-        var body = new JsonObject { ["group"] = "gpu", ["mode"] = mode };
+        var body = new JsonObject { ["gpu"] = gpu, ["mode"] = mode };
         if (percent is { } value) body["percent"] = Math.Round(value);
         await ChangeFansAsync(body);
+    }
+
+    static int? FanGpu(FanInfo fan)
+    {
+        if (!fan.Id.StartsWith("gpu", StringComparison.Ordinal)) return null;
+        var head = fan.Id.Split('/')[0];
+        return int.TryParse(head.AsSpan(3), out var index) ? index : null;
     }
 
     async Task ChangeFansAsync(JsonObject body)
     {
         if (controlsBusy) return;
         controlsError = "";
-        var group = body["group"]?.GetValue<string>() == "gpu";
+        int? group = body["gpu"] is JsonValue gv && gv.TryGetValue<double>(out var gd) ? (int)Math.Round(gd) : null;
         var id = body["id"]?.GetValue<string>() ?? "";
-        var draftKey = group ? "gpu" : id;
+        var draftKey = group is { } g ? $"gpu{g}" : id;
         if (demo && fansInfo != null)
         {
             var mode = body["mode"]?.GetValue<string>() ?? "manual";
             var percent = body["percent"]?.GetValue<double>();
             foreach (var fan in fansInfo.Fans)
             {
-                if (group ? fan.Kind != "gpu" : fan.Id != id) continue;
+                if (group is { } index ? fan.Kind != "gpu" || FanGpu(fan) != index : fan.Id != id) continue;
                 fan.Mode = mode;
                 if (mode == "manual" && percent is { } p) fan.Percent = p;
             }
@@ -226,20 +233,27 @@ public sealed partial class MainWindow
         {
             var gpuFans = info.Fans.Where(f => f.Kind == "gpu").ToList();
             var otherFans = info.Fans.Where(f => f.Kind != "gpu").ToList();
+            var gpuKeys = gpuFans.Select(f => FanGpu(f) ?? 0).Distinct().OrderBy(k => k).ToList();
             if (info.Fans.Count == 0) sp.Children.Add(Ui.T("No fan sensors reported.", 12.5, fg: Ui.MutedBrush));
             else
             {
-                if (gpuFans.Count > 0)
+                if (gpuKeys.Count > 0)
                 {
-                    if (info.Control)
+                    for (var g = 0; g < gpuKeys.Count; g++)
                     {
-                        sp.Children.Add(GpuFanGroupRow(gpuFans));
-                        sp.Children.Add(Ui.Divider());
-                    }
-                    for (var i = 0; i < gpuFans.Count; i++)
-                    {
-                        if (i > 0) sp.Children.Add(Ui.Divider());
-                        sp.Children.Add(FanReadoutRow(gpuFans[i]));
+                        var key = gpuKeys[g];
+                        var fans = gpuFans.Where(f => (FanGpu(f) ?? 0) == key).ToList();
+                        if (g > 0) sp.Children.Add(Ui.Divider());
+                        if (info.Control)
+                        {
+                            sp.Children.Add(GpuFanGroupRow(key, fans));
+                            sp.Children.Add(Ui.Divider());
+                        }
+                        for (var i = 0; i < fans.Count; i++)
+                        {
+                            if (i > 0) sp.Children.Add(Ui.Divider());
+                            sp.Children.Add(FanReadoutRow(fans[i]));
+                        }
                     }
                     if (otherFans.Count > 0) sp.Children.Add(Ui.Divider());
                 }
@@ -266,20 +280,21 @@ public sealed partial class MainWindow
         return (info, fan.Title, fan.Detail);
     }
 
-    Control GpuFanGroupRow(List<FanInfo> fans)
+    Control GpuFanGroupRow(int gpuIndex, List<FanInfo> fans)
     {
         var manual = fans.Any(f => f.Mode == "manual");
         var lower = Math.Min(fans.Max(f => f.Min ?? 0), fans.Min(f => f.Max ?? 100));
         var upper = Math.Max(fans.Max(f => f.Min ?? 0), fans.Min(f => f.Max ?? 100));
         var percents = fans.Where(f => f.Percent.HasValue).Select(f => f.Percent!.Value).ToList();
         var mean = percents.Count > 0 ? percents.Average() : lower;
-        var value = Math.Clamp(fanDraft.TryGetValue("gpu", out var draft) ? draft : mean, lower, upper);
-        var gpuCount = fans.Select(f => f.Title.Split(" · ")[0]).Distinct().Count();
+        var draftKey = $"gpu{gpuIndex}";
+        var value = Math.Clamp(fanDraft.TryGetValue(draftKey, out var draft) ? draft : mean, lower, upper);
+        var model = fans.Select(f => f.Detail).FirstOrDefault(d => d.Length > 0) ?? "";
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(Ui.T("GPU fans", 13, FontWeight.Medium));
-        info.Children.Add(Ui.T($"{fans.Count} fan{(fans.Count == 1 ? "" : "s")} · {gpuCount} GPU{(gpuCount == 1 ? "" : "s")}", 11.5, fg: Ui.MutedBrush));
+        info.Children.Add(Ui.T($"GPU {gpuIndex} fans", 13, FontWeight.Medium));
+        info.Children.Add(Ui.T($"{fans.Count} fan{(fans.Count == 1 ? "" : "s")}" + (model.Length > 0 ? $" · {model}" : ""), 11.5, fg: Ui.MutedBrush));
         row.Children.Add(info);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var autoBtn = Ui.Btn("Auto", () => { }, !manual, 11.5);
@@ -298,22 +313,22 @@ public sealed partial class MainWindow
         {
             var rounded = Math.Round(v / 5) * 5;
             slider.Value = rounded;
-            fanDraft["gpu"] = rounded;
+            fanDraft[draftKey] = rounded;
             readout.Text = $"{rounded:0} %";
         };
         slider.DragStart = () => { controlDragging = true; };
         slider.DragEnd = () =>
         {
             controlDragging = false;
-            var percent = Math.Round(fanDraft.TryGetValue("gpu", out var kept) ? kept : mean);
-            _ = SetGpuFansAsync("manual", Math.Clamp(percent, lower, upper));
+            var percent = Math.Round(fanDraft.TryGetValue(draftKey, out var kept) ? kept : mean);
+            _ = SetGpuFansAsync(gpuIndex, "manual", Math.Clamp(percent, lower, upper));
         };
-        autoBtn.Click += (_, _) => { if (manual) _ = SetGpuFansAsync("auto"); };
+        autoBtn.Click += (_, _) => { if (manual) _ = SetGpuFansAsync(gpuIndex, "auto"); };
         manualBtn.Click += (_, _) =>
         {
             if (manual) return;
-            var percent = Math.Round(fanDraft.TryGetValue("gpu", out var kept) ? kept : mean);
-            _ = SetGpuFansAsync("manual", Math.Clamp(percent, lower, upper));
+            var percent = Math.Round(fanDraft.TryGetValue(draftKey, out var kept) ? kept : mean);
+            _ = SetGpuFansAsync(gpuIndex, "manual", Math.Clamp(percent, lower, upper));
         };
         right.Children.Add(autoBtn);
         right.Children.Add(manualBtn);

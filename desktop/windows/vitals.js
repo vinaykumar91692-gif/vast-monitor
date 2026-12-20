@@ -207,13 +207,25 @@ function ctrlRefreshViews() {
  if ($('#vitals') || $('#miniVitals')) drawVitals();
  if ($('#controls')) drawControls();
 }
+function ctrlFanGpu(fan) {
+ const match = /^gpu(\d+)\//.exec(String(fan.id));
+ return match ? Number(match[1]) : null;
+}
+function ctrlGpuFans(index) {
+ return (ctrlFans?.fans || []).filter(f => f.kind === 'gpu' && ctrlFanGpu(f) === index);
+}
+function ctrlGpuMean(fans) {
+ const percents = fans.map(f => f.percent).filter(Number.isFinite);
+ const lower = Math.min(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
+ return percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
+}
 function ctrlApplySample(action, body) {
  if (action === 'power' && ctrlPower) {
   const gpu = ctrlPower.gpus.find(g => g.index === body.index);
   if (gpu) gpu.limit = body.default ? gpu.default : body.watts;
  } else if (action === 'fans' && ctrlFans) {
   ctrlFans.fans.forEach(fan => {
-   if (body.group === 'gpu' ? fan.kind === 'gpu' : fan.id === body.id) {
+   if (body.gpu != null ? fan.kind === 'gpu' && ctrlFanGpu(fan) === body.gpu : fan.id === body.id) {
     fan.mode = body.mode;
     if (body.mode === 'manual') fan.percent = body.percent;
    }
@@ -221,7 +233,7 @@ function ctrlApplySample(action, body) {
  }
 }
 function ctrlDraftKey(body) {
- return body.group === 'gpu' ? 'gpu' : body.id;
+ return body.gpu != null ? 'gpu' + body.gpu : body.id;
 }
 async function ctrlSend(action, body) {
  if (ctrlBusy) return;
@@ -298,21 +310,20 @@ function ctrlFanRow(fan, control) {
  }
  return `<div class="ctrl-row">${info}${ctl}</div>`;
 }
-function ctrlGpuGroupRow(fans) {
+function ctrlGpuGroupRow(index, fans) {
  const manual = fans.some(f => f.mode === 'manual');
  const lower = Math.min(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
  const upper = Math.max(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
- const percents = fans.map(f => f.percent).filter(Number.isFinite);
- const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
- const value = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
- const gpuCount = new Set(fans.map(f => String(f.title).split(' · ')[0])).size;
- const info = `<div class="ctrl-info"><b>GPU fans</b><small>${fans.length} fan${fans.length === 1 ? '' : 's'} · ${gpuCount} GPU${gpuCount === 1 ? '' : 's'}</small></div>`;
- const ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="GPU fan mode">` +
-  `<button type="button" data-gpu-fan-mode="auto" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
-  `<button type="button" data-gpu-fan-mode="manual" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
-  `<input type="range" class="ctrl-range" data-gpu-fan-range min="${lower}" max="${upper}" step="5" value="${value}" aria-label="GPU fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
+ const mean = ctrlGpuMean(fans);
+ const value = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft['gpu' + index] ?? mean)));
+ const model = fans.map(f => f.detail).find(d => d) || '';
+ const info = `<div class="ctrl-info"><b>GPU ${index} fans</b><small>${fans.length} fan${fans.length === 1 ? '' : 's'}${model ? ' · ' + esc(model) : ''}</small></div>`;
+ const ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="GPU ${index} fan mode">` +
+  `<button type="button" data-gpu-fan-mode="auto" data-gpu-index="${index}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
+  `<button type="button" data-gpu-fan-mode="manual" data-gpu-index="${index}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
+  `<input type="range" class="ctrl-range" data-gpu-fan-range="${index}" min="${lower}" max="${upper}" step="5" value="${value}" aria-label="GPU ${index} fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
   `<b class="ctrl-val">${value} %</b></div>`;
- return `<div class="ctrl-row" data-gpu-fans>${info}${ctl}</div>`;
+ return `<div class="ctrl-row" data-gpu-fans="${index}">${info}${ctl}</div>`;
 }
 function ctrlFanCard() {
  const beszel = !preview && hub && hub.source !== 'agent';
@@ -328,8 +339,17 @@ function ctrlFanCard() {
   const otherFans = ctrlFans.fans.filter(f => f.kind !== 'gpu');
   const parts = [];
   if (gpuFans.length) {
-   if (control) parts.push(ctrlGpuGroupRow(gpuFans));
-   gpuFans.forEach(fan => parts.push(ctrlFanReadout(fan)));
+   const groups = new Map();
+   gpuFans.forEach(fan => {
+    const key = ctrlFanGpu(fan) ?? 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(fan);
+   });
+   [...groups.keys()].sort((a, b) => a - b).forEach(key => {
+    const fans = groups.get(key);
+    if (control) parts.push(ctrlGpuGroupRow(key, fans));
+    fans.forEach(fan => parts.push(ctrlFanReadout(fan)));
+   });
   }
   otherFans.forEach(fan => parts.push(ctrlFanRow(fan, control)));
   body = parts.join('') + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
@@ -346,15 +366,13 @@ function ctrlSyncRanges(box) {
   const fan = ctrlFans?.fans?.find(f => f.id === el.dataset.fanRange);
   if (fan) el.value = String(Math.round(ctrlFanDraft[fan.id] ?? fan.percent ?? fan.min ?? 0));
  });
- const group = box.querySelector('input[data-gpu-fan-range]');
- if (group && ctrlFans) {
-  const fans = ctrlFans.fans.filter(f => f.kind === 'gpu');
-  if (fans.length) {
-   const percents = fans.map(f => f.percent).filter(Number.isFinite);
-   const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : Number(group.min);
-   group.value = String(Math.round(Math.min(Number(group.max), Math.max(Number(group.min), ctrlFanDraft.gpu ?? mean))));
-  }
- }
+ box.querySelectorAll('input[data-gpu-fan-range]').forEach(group => {
+  const index = Number(group.dataset.gpuFanRange);
+  const fans = ctrlGpuFans(index);
+  if (!fans.length) return;
+  const mean = ctrlGpuMean(fans);
+  group.value = String(Math.round(Math.min(Number(group.max), Math.max(Number(group.min), ctrlFanDraft['gpu' + index] ?? mean))));
+ });
 }
 function drawControls() {
  const box = $('#controls');
@@ -655,17 +673,16 @@ $('#page').addEventListener('click', event => {
  if (rpmToggle) { settings.showFanRpm = settings.showFanRpm === false; saveSettings(); ctrlRefreshViews(); return; }
  const gpuMode = event.target.closest('[data-gpu-fan-mode]');
  if (gpuMode) {
-  const mode = gpuMode.dataset.gpuFanMode;
-  const fans = ctrlFans?.fans?.filter(f => f.kind === 'gpu') ?? [];
+  const gpu = Number(gpuMode.dataset.gpuIndex), mode = gpuMode.dataset.gpuFanMode;
+  const fans = ctrlGpuFans(gpu);
   const manual = fans.some(f => f.mode === 'manual');
   if (fans.length && mode !== (manual ? 'manual' : 'auto')) {
    if (mode === 'manual') {
     const lower = Math.max(...fans.map(f => f.min ?? 0)), upper = Math.min(...fans.map(f => f.max ?? 100));
-    const percents = fans.map(f => f.percent).filter(Number.isFinite);
-    const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
-    const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
-    ctrlSend('fans', {group: 'gpu', mode, percent});
-   } else ctrlSend('fans', {group: 'gpu', mode: 'auto'});
+    const mean = ctrlGpuMean(fans);
+    const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft['gpu' + gpu] ?? mean)));
+    ctrlSend('fans', {gpu, mode, percent});
+   } else ctrlSend('fans', {gpu, mode: 'auto'});
   }
   return;
  }
@@ -720,13 +737,13 @@ $('#page').addEventListener('change', event => {
  }
  const gpuRange = event.target.closest?.('[data-gpu-fan-range]');
  if (gpuRange) {
-  const fans = ctrlFans?.fans?.filter(f => f.kind === 'gpu') ?? [];
+  const gpu = Number(gpuRange.dataset.gpuFanRange);
+  const fans = ctrlGpuFans(gpu);
   if (fans.length) {
    const lower = Math.max(...fans.map(f => f.min ?? 0)), upper = Math.min(...fans.map(f => f.max ?? 100));
-   const percents = fans.map(f => f.percent).filter(Number.isFinite);
-   const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
-   const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
-   ctrlSend('fans', {group: 'gpu', mode: 'manual', percent});
+   const mean = ctrlGpuMean(fans);
+   const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft['gpu' + gpu] ?? mean)));
+   ctrlSend('fans', {gpu, mode: 'manual', percent});
   }
  }
 });
@@ -753,7 +770,7 @@ $('#page').addEventListener('input', event => {
  const gpuRange = event.target.closest?.('[data-gpu-fan-range]');
  if (gpuRange) {
   const value = Number(gpuRange.value);
-  ctrlFanDraft.gpu = value;
+  ctrlFanDraft['gpu' + gpuRange.dataset.gpuFanRange] = value;
   const readout = gpuRange.closest('.ctrl-row')?.querySelector('.ctrl-val');
   if (readout) readout.textContent = Math.round(value) + ' %';
  }

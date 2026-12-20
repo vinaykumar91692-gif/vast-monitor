@@ -76,8 +76,12 @@ class HostConnection:
                 return direct_agent.set_power(self.target, self.fingerprint, self.token, payload)
             return direct_agent.power(self.target, self.fingerprint, self.token)
         if action == "fans":
-            if "id" in body:
-                payload = {"id": body.get("id"), "mode": body.get("mode")}
+            if "id" in body or "gpu" in body:
+                payload = {"mode": body.get("mode")}
+                if "gpu" in body:
+                    payload["gpu"] = body.get("gpu")
+                else:
+                    payload["id"] = body.get("id")
                 if "percent" in body:
                     payload["percent"] = body.get("percent")
                 return direct_agent.set_fan(self.target, self.fingerprint, self.token, payload)
