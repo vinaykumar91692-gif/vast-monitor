@@ -1,8 +1,23 @@
 # Vast Monitor Agent
 
-The Rust agent runs on the Linux host and serves telemetry over HTTPS. The desktop app connects directly to a private IPv4 address and port using the password set during installation. The installer displays a Host ID so you can identify the machine in the desktop app.
+The Vast Monitor agent runs on the Linux host and serves telemetry over HTTPS. The desktop app connects directly to a private IPv4 address and port using the password set during installation. The installer displays a Host ID so you can identify the machine in the desktop app.
 
 The agent reports CPU, RAM, swap, load, disk, network and readable hardware sensors. NVIDIA metrics use the host’s `nvidia-smi`. Docker metrics are optional and use `docker stats` under the existing login account. The service keeps up to an hour of minute samples in memory. History starts again after a restart.
+
+It can also change **GPU power limits** (`nvidia-smi -pl`) and **fan speeds** — GPU fans per fan through NVML, motherboard CPU / system fans through hwmon PWM channels — for the Vitals page of the desktop apps.
+
+## GPU power and fan control
+
+The installer asks whether to allow power and fan control. The changes themselves need root on the host, so the agent does not run as root: it calls a small root helper at `/usr/local/libexec/vast-monitor-agent-helper` (a copy of the agent binary) with `--control` arguments. A sudoers rule in `/etc/sudoers.d/vast-monitor-agent` allows only that helper for the installing account, and the helper validates every argument — a GPU index, a watt limit, a hwmon device/channel and a percentage — before writing any `/sys/class/hwmon` attribute or running `nvidia-smi` / NVML.
+
+If the wizard asks or you skipped it, enable it from the agent folder after installing with an administrator account:
+
+```sh
+sudo ./install-user.sh --enable-controls     # enable GPU power and fan control
+sudo ./install-user.sh --disable-controls    # revoke it again
+```
+
+`--update` refreshes the helper copy along with the binary and `--uninstall` removes the helper and the sudoers rule. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
 
 ## Install on Linux
 

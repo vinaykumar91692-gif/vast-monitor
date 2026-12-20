@@ -121,11 +121,17 @@ private func makeAgentSession(_ trust: AgentTrust) -> URLSession {
     return URLSession(configuration: config, delegate: trust, delegateQueue: nil)
 }
 
-private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, token: String? = nil) async throws -> Row {
+private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, token: String? = nil,
+                          method: String = "GET", body: Row? = nil) async throws -> Row {
     let url = URL(string: "https://\(endpoint.address)/v1/\(path)")!
     var request = URLRequest(url: url)
+    request.httpMethod = method
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let body {
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
     let (data, response): (Data, URLResponse)
     do {
         (data, response) = try await session.data(for: request)
@@ -134,11 +140,20 @@ private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLS
         try Task.checkCancellation()
         throw Problem("Couldn’t verify the agent certificate. Check the host IP address and clock.")
     }
-    switch (response as? HTTPURLResponse)?.statusCode {
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    switch status {
     case 401: throw Problem("The agent did not accept this password.")
     case 404 where path == "auth": throw Problem("Update the host to the password-based agent.")
     case 503: throw Problem("The agent is waiting for its first reading. Try again in a few seconds.")
     default: break
+    }
+    if !(200...299).contains(status) {
+        var message = ""
+        if let row = try? parseRow(data) { message = text(row["error"]) }
+        if status == 404 && ["power", "fans"].contains(path) {
+            throw Problem("Update the agent on this host to control power and fans.")
+        }
+        if !message.isEmpty { throw Problem(message) }
     }
     try Transport.check(response)
     let result = try parseRow(data)
@@ -166,6 +181,38 @@ final class DirectAgent: @unchecked Sendable {
 
     private func request(_ path: String) async throws -> Row {
         try await agentRequest(path, endpoint: endpoint, session: session, token: token)
+    }
+
+    private func post(_ path: String, body: Row) async throws -> Row {
+        try await agentRequest(path, endpoint: endpoint, session: session, token: token, method: "POST", body: body)
+    }
+
+    func power() async throws -> PowerState {
+        guard let state = PowerState.parse(try await request("power")) else {
+            throw Problem("Unexpected GPU power response from the host.")
+        }
+        return state
+    }
+
+    func setPower(_ body: Row) async throws -> PowerState {
+        guard let state = PowerState.parse(try await post("power", body: body)) else {
+            throw Problem("Unexpected GPU power response from the host.")
+        }
+        return state
+    }
+
+    func fans() async throws -> FansState {
+        guard let state = FansState.parse(try await request("fans")) else {
+            throw Problem("Unexpected fan response from the host.")
+        }
+        return state
+    }
+
+    func setFan(_ body: Row) async throws -> FansState {
+        guard let state = FansState.parse(try await post("fans", body: body)) else {
+            throw Problem("Unexpected fan response from the host.")
+        }
+        return state
     }
 
     func latest() async throws -> (name: String, reading: Reading) {
@@ -207,6 +254,66 @@ final class DirectAgent: @unchecked Sendable {
             let poll = max(1.0, min(30.0, (UserDefaults.standard.object(forKey: "vitals.pollSeconds") as? Double) ?? 2))
             try await Task.sleep(for: .seconds(poll))
         }
+    }
+}
+
+struct PowerGPU: Identifiable, Sendable {
+    let index: Int
+    let name: String
+    let limit: Double
+    let defaultLimit: Double
+    let min: Double
+    let max: Double
+    let draw: Double?
+    var id: Int { index }
+}
+
+struct PowerState: Sendable {
+    var control: Bool
+    var reason: String
+    var gpus: [PowerGPU]
+
+    static func parse(_ row: Row) -> PowerState? {
+        guard let items = row["gpus"] as? [Row] else { return nil }
+        let gpus: [PowerGPU] = items.compactMap { item in
+            guard let index = integer(item["index"]), let limit = number(item["limit"]),
+                  let defaultValue = number(item["default"]), let low = number(item["min"]),
+                  let high = number(item["max"]) else { return nil }
+            return PowerGPU(index: index, name: text(item["name"]), limit: limit, defaultLimit: defaultValue,
+                            min: low, max: high, draw: number(item["draw"]))
+        }
+        return PowerState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), gpus: gpus)
+    }
+}
+
+struct FanControl: Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    let detail: String
+    let percent: Double?
+    let min: Double
+    let max: Double
+    let rpm: Double?
+    let mode: String
+    var controllable: Bool { kind != "rpm" }
+}
+
+struct FansState: Sendable {
+    var control: Bool
+    var reason: String
+    var fans: [FanControl]
+
+    static func parse(_ row: Row) -> FansState? {
+        guard let items = row["fans"] as? [Row] else { return nil }
+        let fans: [FanControl] = items.compactMap { item in
+            let id = text(item["id"])
+            guard !id.isEmpty else { return nil }
+            return FanControl(id: id, kind: text(item["kind"]), title: text(item["title"]), detail: text(item["detail"]),
+                              percent: number(item["percent"]), min: number(item["min"]) ?? 0, max: number(item["max"]) ?? 100,
+                              rpm: number(item["rpm"]), mode: text(item["mode"]))
+        }
+        return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans)
     }
 }
 

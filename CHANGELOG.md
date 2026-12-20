@@ -4,7 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.22] - 2026-12-20
+
 ### Added
+- **GPU power control** on the **Vitals → Graphics** section of macOS, Windows and Linux: a **GPU power limits** card with one row per GPU — live limit, default and range, a compact theme-accent slider, **Apply** and **Reset** (back to the default limit). Limits are applied on the host with `nvidia-smi`.
+- **Full system fan control** on the **Vitals** page of macOS, Windows and Linux: a new **Fans** section listing GPU fans (each fan of each GPU through NVML), motherboard CPU / system fans (hwmon PWM channels with their tachometers) and any read-only fan sensors. Every controllable fan has an **Auto / Manual** toggle and a speed slider; read-only fans show **Read only**. Fan speeds are read live and refreshed with the vitals.
+- **Vast Monitor agent** (host side): new authorized endpoints `GET/POST /v1/power` and `GET/POST /v1/fans`. Changes go through a small root helper — `/usr/local/libexec/vast-monitor-agent-helper` plus a sudoers rule limited to `vast-monitor-agent-helper --control …` — so the agent service keeps running as your user instead of root. The interactive installer asks whether to enable GPU power and fan control (or run `sudo ./install-user.sh --enable-controls`); `--disable-controls` revokes it and `--uninstall` removes it. The update command keeps the helper in step with the binary.
+- When the connected agent is older, the host is a Beszel Hub, or the control helper is not enabled, the two cards stay visible with the reason instead of disappearing.
+
+### Changed
+- The Vitals page now requires re-installing (or updating) the Vast Monitor agent on the host to show the two new cards.
 - **One-line agent install** on the host, shown right in the README, `agent/README.md` and [Linux-Agent-Setup.md](Linux-Agent-Setup.md): `curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh`.
 - **Agent update and uninstall commands**: the installer now accepts `--update` (downloads the latest release binary, verifies its checksum, replaces `~/.local/bin/vast-monitor-agent` and restarts the systemd user service or background process with the saved address, port and Docker setting — certificate, password and Host ID stay the same) and `--uninstall` (stops the agent and removes the service, binary and `~/.config/vast-monitor-agent`). Use `… | sh -s -- --update` / `… | sh -s -- --uninstall`, or `./install-user.sh --update` / `--uninstall` from a checkout.
 - **`AGENTS.md`** — a repository guide for AI coding agents: commands, testing, project structure, the one-UI rule, code pitfalls, git workflow and boundaries.

@@ -1,3 +1,4 @@
+mod controls;
 mod metrics;
 
 use axum::{
@@ -118,6 +119,46 @@ async fn latest(State(agent): State<Agent>, headers: HeaderMap) -> Result<Json<V
     Ok(Json(json!({ "version": 1, "name": agent.name, "sample": sample })))
 }
 
+fn failure(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "version": 1, "error": message })))
+}
+
+type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
+
+async fn power_get(State(agent): State<Agent>, headers: HeaderMap) -> ApiResult {
+    agent.authorize(&headers).map_err(|code| failure(code, "The agent did not accept this token."))?;
+    match tokio::task::spawn_blocking(controls::power_state).await {
+        Ok(value) => Ok(Json(value)),
+        Err(_) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "The agent could not read the GPU power limits.")),
+    }
+}
+
+async fn power_post(State(agent): State<Agent>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult {
+    agent.authorize(&headers).map_err(|code| failure(code, "The agent did not accept this token."))?;
+    match tokio::task::spawn_blocking(move || controls::set_power(&body)).await {
+        Ok(Ok(value)) => Ok(Json(value)),
+        Ok(Err(message)) => Err(failure(StatusCode::BAD_REQUEST, &message)),
+        Err(_) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "The agent could not change the GPU power limit.")),
+    }
+}
+
+async fn fans_get(State(agent): State<Agent>, headers: HeaderMap) -> ApiResult {
+    agent.authorize(&headers).map_err(|code| failure(code, "The agent did not accept this token."))?;
+    match tokio::task::spawn_blocking(controls::fans_state).await {
+        Ok(value) => Ok(Json(value)),
+        Err(_) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "The agent could not read the host fans.")),
+    }
+}
+
+async fn fans_post(State(agent): State<Agent>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult {
+    agent.authorize(&headers).map_err(|code| failure(code, "The agent did not accept this token."))?;
+    match tokio::task::spawn_blocking(move || controls::set_fan(&body)).await {
+        Ok(Ok(value)) => Ok(Json(value)),
+        Ok(Err(message)) => Err(failure(StatusCode::BAD_REQUEST, &message)),
+        Err(_) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "The agent could not change the fan speed.")),
+    }
+}
+
 async fn history(State(agent): State<Agent>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
     agent.authorize(&headers)?;
     let state = agent.samples.read().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -138,6 +179,10 @@ fn local_address(value: &str) -> Result<SocketAddrV4, io::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let arguments: Vec<String> = std::env::args().collect();
+    if arguments.get(1).map(String::as_str) == Some("--control") {
+        return controls::helper_main(&arguments[2..]);
+    }
     let address = local_address(&env::var("VAST_AGENT_BIND").unwrap_or_else(|_| "127.0.0.1:9455".into()))?;
     let config = match env::var_os("VAST_AGENT_CONFIG") {
         Some(path) => PathBuf::from(path),
@@ -166,6 +211,8 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .route("/v1/auth", get(auth))
         .route("/v1/latest", get(latest))
         .route("/v1/history", get(history))
+        .route("/v1/power", get(power_get).post(power_post))
+        .route("/v1/fans", get(fans_get).post(fans_post))
         .with_state(agent);
 
     let docker = matches!(env::var("VAST_AGENT_DOCKER").as_deref(), Ok("1"));

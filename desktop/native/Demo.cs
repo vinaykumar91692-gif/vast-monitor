@@ -71,6 +71,31 @@ public static class Demo
         return r;
     }
 
+    public static PowerInfo Power() => new()
+    {
+        Control = true,
+        Gpus =
+        {
+            new PowerGpu { Index = 0, Name = "RTX 4090", Limit = 310, DefaultLimit = 450, Min = 150, Max = 450, Draw = 310 },
+            new PowerGpu { Index = 1, Name = "RTX 4090", Limit = 285, DefaultLimit = 450, Min = 150, Max = 450, Draw = 295 },
+        }
+    };
+
+    public static FansInfo Fans() => new()
+    {
+        Control = true,
+        Fans =
+        {
+            new FanInfo { Id = "gpu0/fan0", Kind = "gpu", Title = "GPU 0 · Fan 1", Detail = "RTX 4090", Percent = 58, Min = 30, Max = 100, Mode = "auto" },
+            new FanInfo { Id = "gpu0/fan1", Kind = "gpu", Title = "GPU 0 · Fan 2", Detail = "RTX 4090", Percent = 58, Min = 30, Max = 100, Mode = "auto" },
+            new FanInfo { Id = "gpu1/fan0", Kind = "gpu", Title = "GPU 1 · Fan 1", Detail = "RTX 4090", Percent = 54, Min = 30, Max = 100, Mode = "auto" },
+            new FanInfo { Id = "hwmon6/pwm1", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 1", Detail = "1120 RPM", Percent = 55, Min = 0, Max = 100, Rpm = 1120, Mode = "auto" },
+            new FanInfo { Id = "hwmon6/pwm2", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 2", Detail = "980 RPM", Percent = 50, Min = 0, Max = 100, Rpm = 980, Mode = "auto" },
+            new FanInfo { Id = "hwmon6/pwm3", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 3", Detail = "1040 RPM", Percent = 55, Min = 0, Max = 100, Rpm = 1040, Mode = "auto" },
+            new FanInfo { Id = "hwmon3/fan1", Kind = "rpm", Title = "ASUS EC · Chipset", Detail = "2210 RPM", Percent = null, Rpm = 2210, Mode = "read" },
+        }
+    };
+
     public static List<Reading> History(DateTime now, int count = 30)
         => Enumerable.Range(0, count).Select(i => Reading(now.AddSeconds((i - count + 1) * 60), i * 0.35)).ToList();
 }

@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.21"
+VERSION = "0.2.22"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -62,6 +62,27 @@ class HostConnection:
         else:
             with beszel.at(self.target, self.name):
                 yield from beszel.live_samples(self.token)
+
+    def control(self, action, body):
+        if self.source != "agent":
+            raise beszel.HubError("Power and fan controls need a Direct agent host.")
+        if action == "power":
+            if "index" in body:
+                payload = {"index": body.get("index")}
+                if body.get("default") is True:
+                    payload["default"] = True
+                else:
+                    payload["watts"] = body.get("watts")
+                return direct_agent.set_power(self.target, self.fingerprint, self.token, payload)
+            return direct_agent.power(self.target, self.fingerprint, self.token)
+        if action == "fans":
+            if "id" in body:
+                payload = {"id": body.get("id"), "mode": body.get("mode")}
+                if "percent" in body:
+                    payload["percent"] = body.get("percent")
+                return direct_agent.set_fan(self.target, self.fingerprint, self.token, payload)
+            return direct_agent.fans(self.target, self.fingerprint, self.token)
+        raise beszel.HubError("Unknown control action.")
 
     @classmethod
     def connect(cls, body):
@@ -763,6 +784,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(dict(connected=True, ip=session.target[0], port=session.target[1],
                         source=session.source, **result, **status()), cookie=new)
 
+    def hub_control(self, action, body):
+        sid = self.session_cookie("vmHub")
+        with LOCK:
+            expire()
+            session = HUB_SESSIONS.get(sid, (None, 0))[0]
+        if not session:
+            return self.reply({"error": "Host session expired. Reconnect the host."}, 401)
+        result = session.control(action, body)
+        with LOCK:
+            if sid in HUB_SESSIONS:
+                HUB_SESSIONS[sid] = (session, time.monotonic())
+        return self.reply(result)
+
     def session_cookie(self, name):
         match = re.search(rf"(?:^|; *){name}{self.server.server_port}=([\w-]+)", self.headers.get("Cookie", ""))
         return match[1] if match else ""
@@ -850,6 +884,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     and self.headers.get("Content-Type") == "application/json"
                     and self.path in ("/api/connect", "/api/view", "/api/disconnect",
                                           "/api/hub/connect", "/api/hub/view", "/api/hub/disconnect", "/api/hub/discover", "/api/hub/select",
+                                          "/api/hub/power", "/api/hub/fans",
                                           "/api/review", "/api/confirm", "/api/payouts", "/api/contracts", "/api/update/install")):
                 return self.reply({}, 403)
             body = json.loads(raw)
@@ -859,6 +894,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if result.get("restarting"):
                     threading.Timer(1.2, lambda: os._exit(0)).start()
                 return
+            if self.path in ("/api/hub/power", "/api/hub/fans"):
+                return self.hub_control(self.path.rsplit("/", 1)[-1], body)
             if self.path.startswith("/api/hub/"):
                 return self.hub(body)
             span = body.get("span")

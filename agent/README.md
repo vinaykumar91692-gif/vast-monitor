@@ -1,6 +1,23 @@
 # Vast Monitor Agent
 
-The Rust agent monitors CPU, memory, swap, load, disk, network, NVIDIA GPUs, readable sensors and optional Docker containers on a Linux host. It serves live readings and up to an hour of minute samples over HTTPS.
+The Vast Monitor agent monitors CPU, memory, swap, load, disk, network, NVIDIA GPUs, readable sensors and optional Docker containers on a Linux host, and can control GPU power limits and fan speeds. It serves live readings and up to an hour of minute samples over HTTPS.
+
+## GPU power and fan control
+
+The Vitals page of the desktop apps adds two cards through the agent:
+
+- **GPU power limits** — `GET/POST /v1/power`, per-GPU limit/default/min/max through `nvidia-smi -pl`.
+- **Fans** — `GET/POST /v1/fans`, GPU fans per GPU fan through NVML, motherboard CPU / system PWM fans and tachometers through `/sys/class/hwmon`, and read-only fan inputs.
+
+Changing limits or fan speeds needs root on the host. The installer can enable a small helper instead of running the whole agent as root: a copy of the agent binary at `/usr/local/libexec/vast-monitor-agent-helper` plus a sudoers rule that allows only `vast-monitor-agent-helper --control …` calls for the installing account. The helper validates every argument and writes only `/sys/class/hwmon` PWM attributes or calls `nvidia-smi` / NVML.
+
+```sh
+# from the agent folder after installing
+sudo ./install-user.sh --enable-controls    # enable power and fan control
+sudo ./install-user.sh --disable-controls   # revoke it
+```
+
+`--update` refreshes the helper copy along with the agent binary; `--uninstall` removes the helper and the sudoers rule. When the helper is missing the cards stay visible in read-only mode with the reason.
 
 ## Install on the host
 

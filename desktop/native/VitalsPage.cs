@@ -14,6 +14,13 @@ public sealed partial class MainWindow
     string gpuFilter = "";
     string containerFilter = "";
     static readonly string[] VitalsRanges = { "Live", "15 minutes", "1 hour", "6 hours", "12 hours", "24 hours" };
+    PowerInfo? powerInfo;
+    FansInfo? fansInfo;
+    string controlsError = "";
+    bool controlsBusy, controlDragging, controlsLoading;
+    DateTime controlsFetched = DateTime.MinValue;
+    readonly Dictionary<int, double> powerDraft = new();
+    readonly Dictionary<string, double> fanDraft = new();
 
     sealed record VSeries(string Name, Color Color, double?[] Values);
 
@@ -48,6 +55,8 @@ public sealed partial class MainWindow
             if (existing != null) store.Hosts.Remove(existing);
         }
         host = null; hostInfo = null; reading = null; hostError = null;
+        powerInfo = null; fansInfo = null; controlsError = ""; controlsBusy = false; controlDragging = false;
+        controlsFetched = DateTime.MinValue; powerDraft.Clear(); fanDraft.Clear();
         pollTimer?.Stop();
         vitalsHistory.Clear();
         store.SelectedHost = "";
@@ -237,6 +246,247 @@ public sealed partial class MainWindow
         var name = pts.SelectMany(p => p.Gpus).Where(g => g.Id == id && !string.IsNullOrEmpty(g.Name)).Select(g => g.Name).FirstOrDefault()
                    ?? reading?.Gpus.FirstOrDefault(g => g.Id == id)?.Name ?? "";
         return string.IsNullOrEmpty(name) ? $"GPU {id}" : $"GPU {id} · {name}";
+    }
+
+    // ------------------------------------------------------------------ GPU power limits + fans
+
+    async Task LoadControlsAsync(bool force = false)
+    {
+        if (demo) return;
+        var client = host;
+        if (client == null || hostInfo?.Source != "agent") return;
+        if (controlsLoading || (!force && (DateTime.Now - controlsFetched).TotalSeconds < 15)) return;
+        controlsLoading = true;
+        controlsFetched = DateTime.Now;
+        try
+        {
+            var power = await client.PowerAsync();
+            var fans = await client.FansAsync();
+            if (host != client) return;
+            powerInfo = power; fansInfo = fans; controlsError = "";
+        }
+        catch (Exception ex)
+        {
+            if (host != client) return;
+            powerInfo = null; fansInfo = null; controlsError = ex.Message;
+        }
+        finally { controlsLoading = false; }
+        if (page == "vitals") Render();
+    }
+
+    async Task ApplyPowerAsync(int index, double? watts, bool reset)
+    {
+        if (controlsBusy) return;
+        controlsError = "";
+        if (demo && powerInfo != null)
+        {
+            var gpu = powerInfo.Gpus.FirstOrDefault(g => g.Index == index);
+            if (gpu != null) { gpu.Limit = reset ? gpu.DefaultLimit : Math.Round(watts ?? gpu.Limit); powerDraft.Remove(index); }
+            Render();
+            return;
+        }
+        if (host == null) return;
+        controlsBusy = true;
+        try
+        {
+            powerInfo = await host.SetPowerAsync(index, watts, reset);
+            powerDraft.Remove(index);
+        }
+        catch (Exception ex) { controlsError = ex.Message; }
+        finally { controlsBusy = false; }
+        if (page == "vitals") Render();
+    }
+
+    async Task SetFanAsync(string id, string mode, double? percent = null)
+    {
+        if (controlsBusy) return;
+        controlsError = "";
+        if (demo && fansInfo != null)
+        {
+            var fan = fansInfo.Fans.FirstOrDefault(f => f.Id == id);
+            if (fan != null)
+            {
+                fan.Mode = mode;
+                if (mode == "manual" && percent is { } value) fan.Percent = value;
+                fanDraft.Remove(id);
+            }
+            Render();
+            return;
+        }
+        if (host == null) return;
+        controlsBusy = true;
+        try
+        {
+            fansInfo = await host.SetFanAsync(id, mode, percent);
+            fanDraft.Remove(id);
+        }
+        catch (Exception ex) { controlsError = ex.Message; }
+        finally { controlsBusy = false; }
+        if (page == "vitals") Render();
+    }
+
+    Control PowerLimitsCard()
+    {
+        var sp = new StackPanel { Spacing = 10 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(Ui.T("GPU power limits", 14.5, FontWeight.SemiBold));
+        if (controlsBusy) head.Children.Add(Ui.T("Applying…", 11.5, fg: Ui.MutedBrush));
+        sp.Children.Add(head);
+        if (host != null && hostInfo?.Source == "beszel")
+        {
+            sp.Children.Add(Ui.T("Power and fan controls need a Direct agent host.", 12.5, fg: Ui.MutedBrush, wrap: true));
+        }
+        else if (powerInfo is { } info)
+        {
+            if (info.Gpus.Count == 0) sp.Children.Add(Ui.T("No GPU power limits reported.", 12.5, fg: Ui.MutedBrush));
+            else
+                for (var i = 0; i < info.Gpus.Count; i++)
+                {
+                    if (i > 0) sp.Children.Add(Ui.Divider());
+                    sp.Children.Add(PowerRow(info.Gpus[i], info.Control));
+                }
+            if (!info.Control && info.Reason.Length > 0) sp.Children.Add(Ui.T(info.Reason, 12, fg: Ui.MutedBrush, wrap: true));
+            if (controlsError.Length > 0) sp.Children.Add(Ui.T(controlsError, 12, fg: Ui.BadBrush, wrap: true));
+        }
+        else sp.Children.Add(Ui.T(controlsError.Length > 0 ? controlsError : "Reading GPU power limits…", 12.5,
+            fg: controlsError.Length > 0 ? Ui.BadBrush : Ui.MutedBrush, wrap: true));
+        return Ui.Box(sp);
+    }
+
+    Control PowerRow(PowerGpu gpu, bool control)
+    {
+        var sp = new StackPanel { Spacing = 6 };
+        var draft = powerDraft.TryGetValue(gpu.Index, out var d) ? d : gpu.Limit;
+        var info = new StackPanel { Spacing = 1 };
+        info.Children.Add(Ui.T($"GPU {gpu.Index} · {gpu.Name}", 13, FontWeight.Medium));
+        info.Children.Add(Ui.T($"Limit {Math.Round(gpu.Limit):0} W · Default {Math.Round(gpu.DefaultLimit):0} W · Range {Math.Round(gpu.Min):0}–{Math.Round(gpu.Max):0} W", 11.5, fg: Ui.MutedBrush));
+        if (!control)
+        {
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            line.Children.Add(info);
+            var val = Ui.T($"{Math.Round(gpu.Limit):0} W", 13, FontWeight.SemiBold);
+            Grid.SetColumn(val, 1);
+            line.Children.Add(val);
+            sp.Children.Add(line);
+            return sp;
+        }
+        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        top.Children.Add(info);
+        var readout = Ui.T($"{Math.Round(draft):0} W", 13, FontWeight.SemiBold);
+        readout.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(readout, 1);
+        top.Children.Add(readout);
+        sp.Children.Add(top);
+
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var slider = new ValueSlider { Minimum = Math.Min(gpu.Min, gpu.Max), Maximum = Math.Max(gpu.Min, gpu.Max), Value = draft, Height = 24, VerticalAlignment = VerticalAlignment.Center };
+        var apply = Ui.Btn("Apply", () => { }, true, 12);
+        var reset = Ui.Btn("Reset", () => { }, false, 12);
+        apply.Margin = new Thickness(8, 0, 0, 0);
+        reset.Margin = new Thickness(6, 0, 0, 0);
+        apply.IsEnabled = Math.Abs(draft - gpu.Limit) >= 0.5 && !controlsBusy;
+        reset.IsEnabled = Math.Abs(gpu.Limit - gpu.DefaultLimit) >= 0.5 && !controlsBusy;
+        slider.ValueChanged = v =>
+        {
+            var value = Math.Round(v / 5) * 5;
+            slider.Value = value;
+            powerDraft[gpu.Index] = value;
+            readout.Text = $"{value:0} W";
+            apply.IsEnabled = Math.Abs(value - gpu.Limit) >= 0.5 && !controlsBusy;
+        };
+        apply.Click += (_, _) => _ = ApplyPowerAsync(gpu.Index, powerDraft.TryGetValue(gpu.Index, out var w) ? w : gpu.Limit, false);
+        reset.Click += (_, _) => _ = ApplyPowerAsync(gpu.Index, null, true);
+        row.Children.Add(Ui.PointerHost(slider));
+        Grid.SetColumn(apply, 1);
+        row.Children.Add(apply);
+        Grid.SetColumn(reset, 2);
+        row.Children.Add(reset);
+        sp.Children.Add(row);
+        return sp;
+    }
+
+    void BuildFansSection()
+    {
+        pageHost.Children.Add(SectionLabel("Fans", Ico.Fan));
+        var sp = new StackPanel { Spacing = 10 };
+        if (host != null && hostInfo?.Source == "beszel")
+        {
+            sp.Children.Add(Ui.T("Power and fan controls need a Direct agent host.", 12.5, fg: Ui.MutedBrush, wrap: true));
+        }
+        else if (fansInfo is { } info)
+        {
+            if (info.Fans.Count == 0) sp.Children.Add(Ui.T("No fan sensors reported.", 12.5, fg: Ui.MutedBrush));
+            else
+                for (var i = 0; i < info.Fans.Count; i++)
+                {
+                    if (i > 0) sp.Children.Add(Ui.Divider());
+                    sp.Children.Add(FanRow(info.Fans[i], info.Control));
+                }
+            if (!info.Control && info.Reason.Length > 0) sp.Children.Add(Ui.T(info.Reason, 12, fg: Ui.MutedBrush, wrap: true));
+            if (controlsError.Length > 0) sp.Children.Add(Ui.T(controlsError, 12, fg: Ui.BadBrush, wrap: true));
+        }
+        else sp.Children.Add(Ui.T(controlsError.Length > 0 ? controlsError : "Reading host fans…", 12.5,
+            fg: controlsError.Length > 0 ? Ui.BadBrush : Ui.MutedBrush, wrap: true));
+        pageHost.Children.Add(Ui.Box(sp));
+    }
+
+    Control FanRow(FanInfo fan, bool control)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(Ui.T(fan.Title, 13, FontWeight.Medium));
+        if (fan.Detail.Length > 0) info.Children.Add(Ui.T(fan.Detail, 11.5, fg: Ui.MutedBrush));
+        row.Children.Add(info);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        if (!fan.Controllable) right.Children.Add(Ui.T("Read only", 11.5, fg: Ui.MutedBrush));
+        else if (!control) right.Children.Add(Ui.T($"{Math.Round(fan.Percent ?? fan.Min ?? 0):0} %", 13, FontWeight.SemiBold));
+        else
+        {
+            var manual = fan.Mode == "manual";
+            var lower = Math.Min(fan.Min ?? 0, fan.Max ?? 100);
+            var upper = Math.Max(fan.Min ?? 0, fan.Max ?? 100);
+            var value = fanDraft.TryGetValue(fan.Id, out var d) ? d : (fan.Percent ?? lower);
+            var readout = Ui.T($"{Math.Round(value):0} %", 12.5, FontWeight.SemiBold);
+            readout.MinWidth = 40;
+            readout.TextAlignment = TextAlignment.Right;
+            var autoBtn = Ui.Btn("Auto", () => { }, !manual, 11.5);
+            var manualBtn = Ui.Btn("Manual", () => { }, manual, 11.5);
+            autoBtn.Padding = new Thickness(10, 4);
+            manualBtn.Padding = new Thickness(10, 4);
+            var slider = new ValueSlider
+            {
+                Minimum = lower, Maximum = upper, Value = value, Width = 130, Height = 24,
+                VerticalAlignment = VerticalAlignment.Center, IsEnabled = manual && !controlsBusy
+            };
+            slider.ValueChanged = v =>
+            {
+                var rounded = Math.Round(v / 5) * 5;
+                slider.Value = rounded;
+                fanDraft[fan.Id] = rounded;
+                readout.Text = $"{rounded:0} %";
+            };
+            slider.DragStart = () => { controlDragging = true; };
+            slider.DragEnd = () =>
+            {
+                controlDragging = false;
+                var percent = Math.Round(fanDraft.TryGetValue(fan.Id, out var kept) ? kept : (fan.Percent ?? lower));
+                _ = SetFanAsync(fan.Id, "manual", percent);
+            };
+            autoBtn.Click += (_, _) => { if (manual) _ = SetFanAsync(fan.Id, "auto"); };
+            manualBtn.Click += (_, _) =>
+            {
+                if (manual) return;
+                var percent = Math.Round(fanDraft.TryGetValue(fan.Id, out var kept) ? kept : (fan.Percent ?? lower));
+                _ = SetFanAsync(fan.Id, "manual", Math.Clamp(percent, lower, upper));
+            };
+            right.Children.Add(autoBtn);
+            right.Children.Add(manualBtn);
+            right.Children.Add(Ui.PointerHost(slider));
+            right.Children.Add(readout);
+        }
+        Grid.SetColumn(right, 1);
+        row.Children.Add(right);
+        return row;
     }
 
     Control GpuReadingsPanel(Reading r, List<Reading> pts, List<string> ids)
@@ -445,6 +695,7 @@ public sealed partial class MainWindow
                 ChartCard("GPU temperature", Ico.Thermo, Ui.GpuColor, Ui.Temp(tempCurrent), null, pts, Gpus(g => g.Temp), v => v.ToString("0", Inv) + " °C", null, null)
             }));
         }
+        pageHost.Children.Add(PowerLimitsCard());
 
         // ---------------- Storage and network ----------------
         pageHost.Children.Add(SectionLabel("Storage and network", Ico.Disk));
@@ -472,6 +723,9 @@ public sealed partial class MainWindow
                     new VSeries("15 min", Ui.MemoryColor, pts.Select(p => p.Load15).ToArray())
                 }, v => v.ToString("0.00", Inv), 0, null)
         }));
+
+        // ---------------- Fans ----------------
+        BuildFansSection();
 
         // ---------------- Docker ----------------
         var names = pts.SelectMany(p => p.Containers.Select(c => c.Name)).Where(n => !string.IsNullOrEmpty(n)).Distinct()

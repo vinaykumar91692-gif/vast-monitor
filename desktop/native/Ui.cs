@@ -222,9 +222,9 @@ public static class Ui
         }
         else if (inner is ValueSlider vs)
         {
-            host.PointerPressed += (_, e) => { e.Pointer.Capture(host); vs.DragAt(e.GetPosition(vs).X); };
+            host.PointerPressed += (_, e) => { e.Pointer.Capture(host); vs.DragStart?.Invoke(); vs.DragAt(e.GetPosition(vs).X); };
             host.PointerMoved += (_, e) => { if (e.Pointer.Captured == host) vs.DragAt(e.GetPosition(vs).X); };
-            host.PointerReleased += (_, e) => { e.Pointer.Capture(null); };
+            host.PointerReleased += (_, e) => { e.Pointer.Capture(null); vs.DragEnd?.Invoke(); };
         }
         return host;
     }
@@ -273,6 +273,7 @@ public static class Ico
     public const string Thermo = "M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z";
     public const string Trend = "M23 6l-9.5 9.5-5-5L1 18M17 6h6v6";
     public const string Ellipsis = "M5 12h.01M12 12h.01M19 12h.01";
+    public const string Fan = "M12 12c0-3 1.5-6 4.5-6 1.7 0 3 1.3 3 3 0 3-3 3-7.5 3zM12 12c3 0 6 1.5 6 4.5 0 1.7-1.3 3-3 3-3 0-3-3-3-7.5zM12 12c0 3-1.5 6-4.5 6-1.7 0-3-1.3-3-3 0-3 3-3 7.5-3zM12 12c-3 0-6-1.5-6-4.5C6 5.8 7.3 4.5 9 4.5c3 0 3 3 3 7.5z";
 }
 
 /// <summary>Daily earnings bars — fat rounded bars, light fill, last bar emphasised, hover readout.</summary>
@@ -671,6 +672,7 @@ public sealed class ValueSlider : Control
 {
     public double Minimum = 0, Maximum = 100, Value = 0;
     public Action<double>? ValueChanged;
+    public Action? DragStart, DragEnd;
     public ValueSlider() { Height = 24; Cursor = new Cursor(StandardCursorType.Hand); }
     const double Pad = 8;
 

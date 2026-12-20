@@ -51,6 +51,10 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var rate = 92.09
     @Published var rateDate = "17 Dec 2026 · saved"
     @Published private(set) var vitalsSource: VitalsSource?
+    @Published var powerState: PowerState?
+    @Published var fansState: FansState?
+    @Published var controlsError = ""
+    @Published var controlsBusy = false
     @Published var ticks = [Reading]()
     @Published var history = [Reading]()
     @Published var containerHistory = [ContainerReading]()
@@ -240,7 +244,7 @@ enum Page: String, CaseIterable, Identifiable {
     func refreshCurrentPage() async {
         if page == .settings { return }
         if page == .vitals {
-            if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
+            if vitalsSource == nil { await restoreVitals() } else { await updateHistory(); await loadControls() }
         } else if connected {
             if page == .machines { await refreshMachines() }
             else { await refresh(forcePayout: true) }
@@ -433,6 +437,10 @@ enum Page: String, CaseIterable, Identifiable {
         streamError = ""
         vitalsWarning = ""
         containerWarning = ""
+        powerState = nil
+        fansState = nil
+        controlsError = ""
+        controlsBusy = false
     }
     func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {
         guard !connecting else { throw Problem("A host connection is already in progress.") }
