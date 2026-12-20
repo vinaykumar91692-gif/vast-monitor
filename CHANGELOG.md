@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.24] - 2026-12-20
+
+### Fixed
+- The Linux client now saves and resets fan type selections on a connected Vast Monitor agent, not just in preview.
+- Automatic fan names use labels rather than guessing from the driver or an assumed sensor address. Fans without a label keep their channel number until you identify them.
+
 ## [0.2.23] - 2026-12-20
 
 ### Added

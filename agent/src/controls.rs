@@ -546,19 +546,10 @@ fn classify_label(label: &str) -> Option<String> {
     None
 }
 
-/// hwmon drivers whose fan is the CPU fan without exposing a label.
-fn driver_role(driver: &str) -> Option<&'static str> {
-    match driver {
-        "thinkpad" | "dell_smm" => Some("cpu"),
-        _ => None,
-    }
-}
-
 fn resolve_role(
     id: &str,
     kernel_label: Option<&str>,
     config_label: Option<&str>,
-    driver: &str,
     saved: &serde_json::Map<String, Value>,
 ) -> (Option<String>, Option<String>) {
     let stored = saved
@@ -571,8 +562,7 @@ fn resolve_role(
     }
     let detected = kernel_label
         .and_then(classify_label)
-        .or_else(|| config_label.and_then(classify_label))
-        .or_else(|| driver_role(driver).map(str::to_string));
+        .or_else(|| config_label.and_then(classify_label));
     (detected, None)
 }
 
@@ -601,7 +591,8 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
 
 /// lm-sensors chip blocks use names like "nct6798-*" (chip-bus-address), while hwmon reports "nct6798".
 fn chip_pattern_matches(pattern: &str, chip: &str) -> bool {
-    glob_matches(pattern, chip) || glob_matches(pattern, &format!("{chip}-isa-0290"))
+    // Only use driver-wide selectors when we have no bus/address identity.
+    glob_matches(pattern, chip) || pattern.strip_suffix("-*").is_some_and(|driver| glob_matches(driver, chip))
 }
 
 /// Read `label fanN "…"` / `label pwmN "…"` from one lm-sensors config text for a matching chip block.
@@ -744,7 +735,7 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 .or_else(|| read_trimmed(directory.join(format!("fan{pwm}_label"))).filter(|label| !label.is_empty()));
             let config_label = config_labels.get(&pwm);
             let id = format!("{name}/pwm{pwm}");
-            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &driver, &saved);
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &saved);
             let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {pwm}"));
             fans.push(FanRecord {
                 id,
@@ -792,7 +783,7 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
             let kernel_label = read_trimmed(directory.join(format!("fan{index}_label"))).filter(|label| !label.is_empty());
             let config_label = config_labels.get(&index);
             let id = format!("{name}/fan{index}");
-            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &driver, &saved);
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &saved);
             let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {index}"));
             fans.push(FanRecord {
                 id,
@@ -915,8 +906,8 @@ fn mark_gpu_percent(state: &mut Value, ids: &[String], percent: Option<u32>) {
 
 pub fn set_fan(body: &Value) -> Result<Value, String> {
     // {"id": "hwmon6/pwm1", "role": "cpu" | ""} names a motherboard fan; no root needed.
-    if let Some(role) = body.get("role").and_then(Value::as_str) {
-        let role = role.trim();
+    if let Some(role) = body.get("role") {
+        let role = role.as_str().ok_or("Choose a fan type from the list.")?.trim();
         if !role.is_empty() && !ROLE_CODES.contains(&role) {
             return Err("Choose a fan type from the list.".to_string());
         }
@@ -1122,16 +1113,12 @@ chip "it8728-*"
     fn saved_role_overrides_labels() {
         let mut saved = serde_json::Map::new();
         saved.insert("hwmon6/pwm1".to_string(), json!("cpu"));
-        let (role, stored) = resolve_role("hwmon6/pwm1", Some("CHA_FAN1"), None, "nct6798", &saved);
+        let (role, stored) = resolve_role("hwmon6/pwm1", Some("CHA_FAN1"), None, &saved);
         assert_eq!(role.as_deref(), Some("cpu"));
         assert_eq!(stored.as_deref(), Some("cpu"));
-        let (role, stored) = resolve_role("hwmon6/pwm2", None, Some("CPU Fan"), "nct6798", &saved);
+        let (role, stored) = resolve_role("hwmon6/pwm2", None, Some("CPU Fan"), &saved);
         assert_eq!(role.as_deref(), Some("cpu"));
         assert_eq!(stored, None);
-        let (role, _) = resolve_role("hwmon6/pwm3", None, None, "thinkpad", &saved);
-        assert_eq!(role.as_deref(), Some("cpu"));
-        let (role, _) = resolve_role("hwmon6/pwm3", None, None, "nct6798", &saved);
-        assert_eq!(role, None);
     }
 
     #[test]
@@ -1139,6 +1126,14 @@ chip "it8728-*"
         assert_eq!(fan_title(&Some("chassis1".to_string()), Some("CHA_FAN1"), "Fan 1".into()), "Chassis fan 1");
         assert_eq!(fan_title(&None, Some("Header 4"), "Fan 4".into()), "Header 4");
         assert_eq!(fan_title(&None, None, "Fan 4".into()), "Fan 4");
+    }
+
+    #[test]
+    fn unnamed_fans_do_not_inherit_a_guessed_role_or_chip_address() {
+        let saved = serde_json::Map::new();
+        assert_eq!(resolve_role("hwmon6/pwm1", None, None, &saved), (None, None));
+        assert!(!chip_pattern_matches("nct6798-isa-0290", "nct6798"));
+        assert!(chip_pattern_matches("nct6798-*", "nct6798"));
     }
 
     #[test]

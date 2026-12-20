@@ -115,6 +115,15 @@ class LiveTests(unittest.TestCase):
         with self.assertRaises(beszel.HubError):
             conn.control("bogus", {})
 
+    def test_fan_labels_are_forwarded_separately_from_speed_controls(self):
+        conn = monitor.HostConnection("agent", ("192.0.2.10", 9455), "", "t" * 64, "f" * 64)
+        with patch.object(monitor.direct_agent, "set_fan", return_value={"version": 1, "fans": []}) as write:
+            for role in ("cpu", ""):
+                with self.subTest(role=role):
+                    conn.control("fans", {"id": "hwmon6/pwm1", "role": role})
+                    write.assert_called_with(conn.target, conn.fingerprint, conn.token,
+                                             {"id": "hwmon6/pwm1", "role": role})
+
     def test_control_routes(self):
         class Session:
             def __init__(self):
