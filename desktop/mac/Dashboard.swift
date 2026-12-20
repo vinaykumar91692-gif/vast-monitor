@@ -55,7 +55,8 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var powerState: PowerState?
     @Published var fansState: FansState?
     @Published var controlsError = ""
-    @Published var controlsBusy = false
+    @Published var controlsBusyKey = ""
+    var controlsBusy: Bool { !controlsBusyKey.isEmpty }
     @Published var ticks = [Reading]()
     @Published var history = [Reading]()
     @Published var containerHistory = [ContainerReading]()
@@ -443,7 +444,7 @@ enum Page: String, CaseIterable, Identifiable {
         powerState = nil
         fansState = nil
         controlsError = ""
-        controlsBusy = false
+        controlsBusyKey = ""
     }
     func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {
         guard !connecting else { throw Problem("A host connection is already in progress.") }

@@ -382,7 +382,7 @@ public sealed partial class MainWindow : Window
     {
         page = next;
         animatePage = true;
-        if (next == "controls" && host != null && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+        if (next == "controls" && host != null && hostInfo?.Source == "agent" && !ControlsBusy && !controlDragging &&
             (DateTime.Now - controlsFetched).TotalSeconds >= 15)
             _ = LoadControlsAsync();
         Render();
@@ -1440,7 +1440,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { hostError = ex.Message; }
         EvaluateAlerts();
-        if (page == "controls" && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+        if (page == "controls" && hostInfo?.Source == "agent" && !ControlsBusy && !controlDragging &&
             (DateTime.Now - controlsFetched).TotalSeconds >= 15)
             _ = LoadControlsAsync();
         if (controlDragging) return;

@@ -81,6 +81,15 @@ public static class Demo
         }
     };
 
+    public static (string? Role, string Title) FanAuto(string id) => id switch
+    {
+        "hwmon6/pwm1" => ("cpu", "CPU fan"),
+        "hwmon6/pwm2" => ("chassis1", "Chassis fan 1"),
+        "hwmon6/pwm3" => ("chassis2", "Chassis fan 2"),
+        "hwmon3/fan1" => ("chipset", "Chipset fan"),
+        _ => (null, "Fan"),
+    };
+
     public static FansInfo Fans() => new()
     {
         Control = true,
@@ -89,10 +98,10 @@ public static class Demo
             new FanInfo { Id = "gpu0/fan0", Kind = "gpu", Title = "GPU 0 · Fan 1", Detail = "RTX 4090", Percent = 58, Min = 30, Max = 100, Rpm = 1450, Mode = "auto" },
             new FanInfo { Id = "gpu0/fan1", Kind = "gpu", Title = "GPU 0 · Fan 2", Detail = "RTX 4090", Percent = 58, Min = 30, Max = 100, Rpm = 1430, Mode = "auto" },
             new FanInfo { Id = "gpu1/fan0", Kind = "gpu", Title = "GPU 1 · Fan 1", Detail = "RTX 4090", Percent = 54, Min = 30, Max = 100, Rpm = 1180, Mode = "auto" },
-            new FanInfo { Id = "hwmon6/pwm1", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 1", Percent = 55, Min = 0, Max = 100, Rpm = 1120, Mode = "auto" },
-            new FanInfo { Id = "hwmon6/pwm2", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 2", Percent = 50, Min = 0, Max = 100, Rpm = 980, Mode = "auto" },
-            new FanInfo { Id = "hwmon6/pwm3", Kind = "pwm", Title = "Nuvoton NCT6798 · Fan 3", Percent = 55, Min = 0, Max = 100, Rpm = 1040, Mode = "auto" },
-            new FanInfo { Id = "hwmon3/fan1", Kind = "rpm", Title = "ASUS EC · Chipset", Percent = null, Rpm = 2210, Mode = "read" },
+            new FanInfo { Id = "hwmon6/pwm1", Kind = "pwm", Title = "CPU fan", Detail = "Nuvoton NCT6798", Percent = 55, Min = 0, Max = 100, Rpm = 1120, Mode = "auto", Role = "cpu" },
+            new FanInfo { Id = "hwmon6/pwm2", Kind = "pwm", Title = "Chassis fan 1", Detail = "Nuvoton NCT6798", Percent = 50, Min = 0, Max = 100, Rpm = 980, Mode = "auto", Role = "chassis1" },
+            new FanInfo { Id = "hwmon6/pwm3", Kind = "pwm", Title = "Chassis fan 2", Detail = "Nuvoton NCT6798", Percent = 55, Min = 0, Max = 100, Rpm = 1040, Mode = "auto", Role = "chassis2" },
+            new FanInfo { Id = "hwmon3/fan1", Kind = "rpm", Title = "Chipset fan", Detail = "ASUS EC", Percent = null, Rpm = 2210, Mode = "read", Role = "chipset" },
         }
     };
 

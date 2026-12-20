@@ -4,6 +4,15 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.23] - 2026-12-20
+
+### Added
+- **Fan names on the Controls page** — motherboard fans now show what they are: **CPU fan**, **CPU optional fan**, **Chassis fan** / **Chassis fan 1–4**, **AIO pump**, **Water pump**, **GPU fan**, **Chipset fan**, **M.2 fan**, **VRM fan**, **PSU fan**, with the chip underneath (e.g. `Nuvoton NCT6798`). The agent works it out from the standard sources on any Linux host: hwmon labels (`pwmN_label` / `fanN_label`), labels in the lm-sensors configuration (`/etc/sensors3.conf` and `/etc/sensors.d/*.conf`, e.g. `chip "nct6798-*"` with `label fan1 "CPU Fan"`), and hwmon driver defaults; a fan with no label keeps its number (`Fan 3`).
+- **Pick a fan's type yourself** — click a fan name on the Controls page to choose Automatic, CPU fan, chassis fan 1–4, AIO / water pump, GPU, chipset, M.2, VRM or PSU fan. The choice is saved on the host (`controls.json`, `fanRoles`) and overrides detection on every app.
+
+### Changed
+- Changing a fan speed or power limit no longer redraws the whole Controls page or greys out the other cards: only the row being changed shows as busy, and the 15-second refresh updates values in place (macOS, Windows and Linux).
+
 ## [0.2.22] - 2026-12-20
 
 ### Added
