@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/ma
 
 The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, asks whether to allow **GPU power and fan control**, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release binary for x86_64 or ARM64, checks its SHA-256 and falls back to building from source (Rust) when no release binary matches.
 
-Power limits and fan speeds are changed through a small root helper (`/usr/local/libexec/vast-monitor-agent-helper`, allowed by a sudoers rule limited to `--control` calls) so the agent itself keeps running as your user. Enabling it needs an administrator account on the host — after the install the wizard prints the one remaining command, or run it from the agent folder:
+Power limits and fan speeds are changed through a small root helper (`/usr/local/libexec/vast-monitor-agent-helper`, allowed by a sudoers rule limited to `--control` calls) so the agent itself keeps running as your user. When you answer **y** the installer asks for your administrator password once to install that helper; you can enable or revoke it later from the agent folder:
 
 ```sh
 sudo ./install-user.sh --enable-controls     # enable GPU power and fan control

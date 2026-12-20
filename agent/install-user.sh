@@ -58,20 +58,37 @@ if [ "$mode" = uninstall ]; then
     fi
     if [ "$(id -u)" = 0 ]; then
         rm -f "$system_helper" "$sudoers_file"
-    elif id -nG 2>/dev/null | tr ' ' '\n' | grep -qx sudo || id -nG 2>/dev/null | tr ' ' '\n' | grep -qx wheel; then
-        sudo -n rm -f "$system_helper" "$sudoers_file" 2>/dev/null ||
+    else
+        removed=0
+        if command -v sudo >/dev/null 2>&1; then
+            if sudo -n rm -f "$system_helper" "$sudoers_file" 2>/dev/null; then
+                removed=1
+            elif [ -r /dev/tty ] && sudo rm -f "$system_helper" "$sudoers_file" </dev/tty 2>/dev/null; then
+                removed=1
+            fi
+        fi
+        if [ "$removed" = 0 ] && { [ -e "$system_helper" ] || [ -e "$sudoers_file" ]; }; then
             echo "Power and fan controls stay enabled on this host. Remove $system_helper and $sudoers_file as an administrator to revoke them." >&2
-    elif [ -e "$system_helper" ] || [ -e "$sudoers_file" ]; then
-        echo "Power and fan controls stay enabled on this host. Remove $system_helper and $sudoers_file as an administrator to revoke them." >&2
+        fi
     fi
     echo "Vast Monitor agent removed from this account."
     exit 0
 fi
 
 if [ "$mode" = enable ] || [ "$mode" = disable ]; then
-    if [ "$(id -u)" != 0 ] && ! (id -nG 2>/dev/null | tr ' ' '\n' | grep -qx sudo || id -nG 2>/dev/null | tr ' ' '\n' | grep -qx wheel); then
-        echo "Run this command as an administrator (sudo) to change power and fan controls." >&2
-        exit 1
+    if [ "$(id -u)" != 0 ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Run this command as an administrator (sudo) to change power and fan controls." >&2
+            exit 1
+        fi
+        if ! sudo -n true 2>/dev/null; then
+            if [ -r /dev/tty ]; then
+                sudo -v </dev/tty || { echo "Administrator access is required to change power and fan controls." >&2; exit 1; }
+            else
+                echo "Run this command as an administrator (sudo) to change power and fan controls." >&2
+                exit 1
+            fi
+        fi
     fi
     as_admin() {
         if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
@@ -353,10 +370,14 @@ if [ "$controls" = 1 ]; then
         install -d -m 755 "$sudoers_dir"
         install -m 440 "$config/sudoers.tmp" "$sudoers_file"
         rm -f "$config/sudoers.tmp"
-    elif id -nG 2>/dev/null | tr ' ' '\n' | grep -qx sudo || id -nG 2>/dev/null | tr ' ' '\n' | grep -qx wheel; then
-        echo "Enable GPU power and fan control: sudo sh ./install-user.sh --enable-controls" >&2
+    elif [ "$interactive" = 1 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
+        if sudo sh ./install-user.sh --enable-controls </dev/tty; then
+            :
+        else
+            echo "Power and fan control is not enabled yet. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
+        fi
     else
-        echo "GPU power and fan control needs administrator rights on this host; skipping." >&2
+        echo "Power and fan control needs administrator rights on this host. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
     fi
 fi
 

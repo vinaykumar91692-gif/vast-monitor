@@ -10,7 +10,7 @@ It can also change **GPU power limits** (`nvidia-smi -pl`) and **fan speeds** �
 
 The installer asks whether to allow power and fan control. The changes themselves need root on the host, so the agent does not run as root: it calls a small root helper at `/usr/local/libexec/vast-monitor-agent-helper` (a copy of the agent binary) with `--control` arguments. A sudoers rule in `/etc/sudoers.d/vast-monitor-agent` allows only that helper for the installing account, and the helper validates every argument — a GPU index, a watt limit, a hwmon device/channel and a percentage — before writing any `/sys/class/hwmon` attribute or running `nvidia-smi` / NVML.
 
-If the wizard asks or you skipped it, enable it from the agent folder after installing with an administrator account:
+The interactive wizard asks whether to allow power and fan control; when you answer **y** it runs `sudo` once (asking for your administrator password on the terminal) to install the helper. You can enable or revoke it later from the agent folder:
 
 ```sh
 sudo ./install-user.sh --enable-controls     # enable GPU power and fan control
