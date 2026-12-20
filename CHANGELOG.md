@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.26] - 2026-12-20
+
+### Fixed
+- Switching a motherboard fan back to Auto no longer restores full speed (mode 0) or manual mode. Auto uses the last valid automatic mode, or the automatic mode the rest of the same fan controller uses, so case fans return to the motherboard's curve instead of running at 100 %.
+
+
 ## [0.2.25] - 2026-12-20
 
 ### Fixed

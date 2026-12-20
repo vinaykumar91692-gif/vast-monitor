@@ -334,7 +334,12 @@ pub fn apply_control(args: &[String]) -> Result<(), String> {
             let hwmon = parse_hwmon(arg(1)).ok_or_else(|| "Invalid sensor name.".to_string())?;
             let pwm = parse_bounded(arg(2), 16).filter(|n| *n > 0).ok_or_else(|| "Invalid fan channel.".to_string())?;
             let mode = parse_bounded(arg(3), 7).ok_or_else(|| "Invalid automatic fan mode.".to_string())?;
-            let mode = if mode == 1 { 2 } else { mode };
+            // 0 is full speed and 1 is manual — neither is automatic control.
+            let mode = match mode {
+                1 => 2,
+                2..=5 => mode,
+                _ => return Err("Invalid automatic fan mode.".to_string()),
+            };
             fs::write(format!("/sys/class/hwmon/{hwmon}/pwm{pwm}_enable"), format!("{mode}\n"))
                 .map_err(|error| format!("Couldn’t restore automatic fan control: {error}"))
         }
@@ -979,6 +984,36 @@ fn gpu_index_of(id: &str) -> Option<u32> {
     id.split('/').next()?.strip_prefix("gpu")?.parse::<u32>().ok()
 }
 
+/// Automatic pwm control modes are 2–5 (0 = full speed, 1 = manual). Never restore 0 or 1 as
+/// "Auto": a saved 0 (left by older builds or a channel in full-speed mode) makes the fan run
+/// at 100 %. Prefer a valid saved mode, else the automatic mode other channels of the same
+/// controller use (e.g. Smart Fan IV = 5), else 2 (thermal cruise).
+fn automatic_pwm_mode(saved: Option<u64>, peers: &[u32]) -> u32 {
+    if let Some(mode) = saved.filter(|mode| (2..=5).contains(mode)) {
+        return mode as u32;
+    }
+    let mut best = 2;
+    let mut best_count = 0;
+    for mode in (2..=5u32).rev() {
+        let count = peers.iter().filter(|peer| **peer == mode).count();
+        if count > best_count {
+            best = mode;
+            best_count = count;
+        }
+    }
+    best
+}
+
+fn hwmon_auto_modes(hwmon: &str, pwm: u32) -> Vec<u32> {
+    let directory = hwmon_directory(hwmon);
+    (1..=16u32)
+        .filter(|channel| *channel != pwm)
+        .filter_map(|channel| read_number(directory.join(format!("pwm{channel}_enable"))))
+        .map(|value| value.round() as u32)
+        .filter(|mode| (2..=5).contains(mode))
+        .collect()
+}
+
 fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
     let parts: Vec<&str> = id.split('/').collect();
     let gpu = parts.first().and_then(|part| part.strip_prefix("gpu")).and_then(|digits| digits.parse::<u32>().ok())
@@ -1114,14 +1149,14 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
             match percent {
                 Some(value) => {
                     let current = read_number(hwmon_directory(&hwmon).join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
-                    if current != 1 {
+                    if (2..=5).contains(&current) {
                         remember_mode(&fan.id, current);
                     }
                     run_control(&["fan-pwm", &hwmon, &pwm.to_string(), &value.to_string()])?
                 }
                 None => {
-                    let saved = saved_modes().get(&fan.id).and_then(Value::as_u64).unwrap_or(2) as u32;
-                    let restored = if saved == 1 { 2 } else { saved };
+                    let saved = saved_modes().get(&fan.id).and_then(Value::as_u64);
+                    let restored = automatic_pwm_mode(saved, &hwmon_auto_modes(&hwmon, pwm));
                     run_control(&["fan-pwm-auto", &hwmon, &pwm.to_string(), &restored.to_string()])?
                 }
             }
@@ -1209,6 +1244,22 @@ mod tests {
         assert_eq!(apply_control(&args), Err("Invalid fan channel.".to_string()));
         let args = vec!["fan-pwm".to_string(), "hwmon6".to_string(), "1".to_string(), "150".to_string()];
         assert_eq!(apply_control(&args), Err("Enter a fan speed between 0 % and 100 %.".to_string()));
+        let args = vec!["fan-pwm-auto".to_string(), "hwmon6".to_string(), "1".to_string(), "0".to_string()];
+        assert_eq!(apply_control(&args), Err("Invalid automatic fan mode.".to_string()));
+    }
+
+    #[test]
+    fn auto_restore_never_writes_full_speed_or_manual() {
+        // A valid saved automatic mode is restored as-is.
+        assert_eq!(automatic_pwm_mode(Some(5), &[]), 5);
+        assert_eq!(automatic_pwm_mode(Some(2), &[3, 3, 5]), 2);
+        // 0 (full speed) and 1 (manual) are never written back as Auto.
+        assert_eq!(automatic_pwm_mode(Some(0), &[5, 5, 5]), 5);
+        assert_eq!(automatic_pwm_mode(Some(1), &[5, 4, 5]), 5);
+        // No usable saved mode: use the automatic mode this controller already uses.
+        assert_eq!(automatic_pwm_mode(None, &[2, 3, 3]), 3);
+        assert_eq!(automatic_pwm_mode(None, &[2, 2, 5, 5]), 5);
+        assert_eq!(automatic_pwm_mode(None, &[]), 2);
     }
 
     #[test]
