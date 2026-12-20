@@ -83,7 +83,7 @@ def install_in_pty(stage, home, port):
     if pid == 0:
         os.chdir(stage)
         os.environ["HOME"] = home
-        os.execvp("sh", ["sh", "./install-user.sh", "127.0.0.1", str(port), "--no-docker"])
+        os.execvp("sh", ["sh", "./install-user.sh", "127.0.0.1", str(port), "--no-docker", "--no-controls"])
     output = b""
     sent_first = sent_second = 0
     deadline = time.time() + 180
@@ -148,10 +148,17 @@ def main():
         sudoers = "/etc/sudoers.d/vast-monitor-agent"
         sudo_ok = subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
         if sudo_ok:
+            # An older unit carried NoNewPrivileges=yes, which blocks the setuid helper; enabling must strip it.
+            unit_dir = os.path.join(home, ".config/systemd/user")
+            os.makedirs(unit_dir, exist_ok=True)
+            unit_path = os.path.join(unit_dir, "vast-monitor-agent.service")
+            with open(unit_path, "w") as fh:
+                fh.write("[Service]\nExecStart=%h/.local/bin/vast-monitor-agent\nNoNewPrivileges=yes\n")
             enable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
                                     capture_output=True, text=True, timeout=60)
             assert enable.returncode == 0, enable.stdout + enable.stderr
             assert os.path.exists(helper) and os.stat(helper).st_mode & 0o4000, "control helper not installed setuid"
+            assert "NoNewPrivileges" not in open(unit_path).read(), "enabling controls left NoNewPrivileges in the service unit"
             assert os.path.exists(sudoers), "sudoers rule missing"
             bad = subprocess.run(["sudo", "-n", helper, "--control", "fan-pwm", "../x", "1", "50"],
                                  capture_output=True, text=True, timeout=30)

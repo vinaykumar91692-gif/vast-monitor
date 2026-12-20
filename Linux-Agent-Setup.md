@@ -10,14 +10,18 @@ It can also change **GPU power limits** (`nvidia-smi -pl`) and **fan speeds** �
 
 The installer asks whether to allow power and fan control. The changes themselves need root on the host, so the agent does not run as root: it calls a small root helper at `/usr/local/libexec/vast-monitor-agent-helper` (a copy of the agent binary) with `--control` arguments. A sudoers rule in `/etc/sudoers.d/vast-monitor-agent` allows only that helper for the installing account, and the helper validates every argument — a GPU index, a watt limit, a hwmon device/channel and a percentage — before writing any `/sys/class/hwmon` attribute or running `nvidia-smi` / NVML.
 
-The interactive wizard asks whether to allow power and fan control; when you answer **y** it runs `sudo` once (asking for your administrator password on the terminal) to install the helper. You can enable or revoke it later from the agent folder:
+The installer asks whether to allow power and fan control (also when an address and port are passed as arguments); when you answer **y** it runs `sudo` once (asking for your administrator password on the terminal) to install the helper and removes `NoNewPrivileges=yes` from the agent’s systemd user unit — with that setting the setuid helper cannot elevate and the app shows “The Vast Monitor control helper needs root privileges.” You can enable or revoke it later on the host:
 
 ```sh
-sudo ./install-user.sh --enable-controls     # enable GPU power and fan control
-sudo ./install-user.sh --disable-controls    # revoke it again
+# via the installer (no checkout needed)
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --enable-controls
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --disable-controls
+# from a checkout of this repository
+./install-user.sh --enable-controls     # asks for your administrator password via sudo
+./install-user.sh --disable-controls    # revoke it again
 ```
 
-`--update` refreshes the helper copy along with the binary and `--uninstall` removes the helper and the sudoers rule. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
+`--update` refreshes the helper copy along with the binary, repairs the service unit if it still has `NoNewPrivileges=yes`, and `--uninstall` removes the helper and the sudoers rule. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
 
 ## Install on Linux
 

@@ -3,6 +3,8 @@
 #   Install:   curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 #   Update:    curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
 #   Uninstall: curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
+#   Controls:  curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --enable-controls
+#              curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --disable-controls
 set -eu
 umask 077
 
@@ -19,9 +21,11 @@ mode=install
 case "${1:-}" in
     --update) mode=update; shift ;;
     --uninstall) mode=uninstall; shift ;;
+    --enable-controls) mode=enable-controls; shift ;;
+    --disable-controls) mode=disable-controls; shift ;;
 esac
 if [ "$mode" != install ] && [ "$#" -gt 0 ]; then
-    echo "Usage: install-agent.sh [--update | --uninstall]" >&2
+    echo "Usage: install-agent.sh [--update | --uninstall | --enable-controls | --disable-controls]" >&2
     exit 2
 fi
 
