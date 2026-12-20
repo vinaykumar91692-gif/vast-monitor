@@ -288,7 +288,6 @@ struct PowerState: Sendable {
 
 struct FanControl: Identifiable, Sendable {
     let id: String
-    let kind: String
     let title: String
     let detail: String
     let percent: Double?
@@ -296,30 +295,23 @@ struct FanControl: Identifiable, Sendable {
     let max: Double
     let rpm: Double?
     let mode: String
-    var role: String? = nil
-    var roleSaved: String? = nil
-    var roleAuto: String? = nil
-    var controllable: Bool { kind != "rpm" }
 }
 
 struct FansState: Sendable {
     var control: Bool
     var reason: String
     var fans: [FanControl]
-    var exclusiveFanRoles = false
 
     static func parse(_ row: Row) -> FansState? {
         guard let items = row["fans"] as? [Row] else { return nil }
         let fans: [FanControl] = items.compactMap { item in
             let id = text(item["id"])
             guard !id.isEmpty else { return nil }
-            return FanControl(id: id, kind: text(item["kind"]), title: text(item["title"]), detail: text(item["detail"]),
+            return FanControl(id: id, title: text(item["title"]), detail: text(item["detail"]),
                               percent: number(item["percent"]), min: number(item["min"]) ?? 0, max: number(item["max"]) ?? 100,
-                              rpm: number(item["rpm"]), mode: text(item["mode"]),
-                              role: item["role"] as? String, roleSaved: item["role_saved"] as? String, roleAuto: item["role_auto"] as? String)
+                              rpm: number(item["rpm"]), mode: text(item["mode"]))
         }
-        return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans,
-                         exclusiveFanRoles: (row["exclusive_fan_roles"] as? Bool) == true)
+        return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans)
     }
 }
 

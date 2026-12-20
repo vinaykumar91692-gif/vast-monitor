@@ -93,53 +93,11 @@ extension Dashboard {
         }
     }
 
-    func setFan(id: String, mode: String, percent: Double? = nil) async {
-        var body: Row = ["id": id, "mode": mode]
-        if let percent { body["percent"] = percent.rounded() }
-        await changeFans(body, key: id)
-    }
-
     /// One slider per GPU drives every fan of that GPU; the agent applies the speed to all of them.
     func setGpuFans(gpu: Int, mode: String, percent: Double? = nil) async {
         var body: Row = ["gpu": gpu, "mode": mode]
         if let percent { body["percent"] = percent.rounded() }
         await changeFans(body, key: "gpu\(gpu)")
-    }
-
-    /// Name a motherboard fan ("cpu", "chassis1", …; "" = automatic from labels).
-    func setFanRole(id: String, role: String) async {
-        guard controlsBusyKey.isEmpty, fansState?.exclusiveFanRoles == true else { return }
-        let fans = fansState?.fans ?? []
-        let desired = role.isEmpty ? fans.first { $0.id == id }?.roleAuto : role
-        if let desired, FanRoles.isTaken(desired, except: id, in: fans) {
-            controlsError = "\(FanRoles.label(desired) ?? "This fan type") is already assigned to another controller."
-            return
-        }
-        controlsError = ""
-        let busy = "role:\(id)"
-        if case .demo = vitalsSource, var state = fansState {
-            if let position = state.fans.firstIndex(where: { $0.id == id }) {
-                let fan = state.fans[position]
-                let auto = DemoData.fanAutoRole(id)
-                let title = role.isEmpty ? auto.title : (FanRoles.label(role) ?? fan.title)
-                state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: title, detail: fan.detail,
-                                                  percent: fan.percent, min: fan.min, max: fan.max, rpm: fan.rpm, mode: fan.mode,
-                                                  role: role.isEmpty ? auto.role : role, roleSaved: role.isEmpty ? nil : role, roleAuto: fan.roleAuto)
-                fansState = state
-            }
-            return
-        }
-        guard let agent = directAgent else { return }
-        let revision = beginControlsChange(busy)
-        defer { endControlsChange(revision) }
-        do {
-            let state = try await agent.setFan(["id": id, "role": role])
-            guard controlsRevision == revision else { return }
-            fansState = state
-            controlsError = ""
-        } catch {
-            if controlsRevision == revision { controlsError = error.localizedDescription }
-        }
     }
 
     private func changeFans(_ body: Row, key busyKey: String) async {
@@ -151,12 +109,11 @@ extension Dashboard {
             let percent = number(body["percent"])
             for position in state.fans.indices {
                 let fan = state.fans[position]
-                let matches = group.map { fan.kind == "gpu" && fanGPUIndex(fan) == $0 } ?? (fan.id == target)
+                let matches = group.map { fanGPUIndex(fan) == $0 } ?? (fan.id == target)
                 guard matches else { continue }
-                state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: fan.title, detail: fan.detail,
+                state.fans[position] = FanControl(id: fan.id, title: fan.title, detail: fan.detail,
                                                   percent: mode == "manual" ? (percent ?? fan.percent) : fan.percent,
-                                                  min: fan.min, max: fan.max, rpm: fan.rpm, mode: mode,
-                                                  role: fan.role, roleSaved: fan.roleSaved, roleAuto: fan.roleAuto)
+                                                  min: fan.min, max: fan.max, rpm: fan.rpm, mode: mode)
             }
             fansState = state
             return
@@ -172,42 +129,6 @@ extension Dashboard {
         } catch {
             if controlsRevision == revision { controlsError = error.localizedDescription }
         }
-    }
-}
-
-struct FanRoleOption: Identifiable, Sendable {
-    let code: String
-    let title: String
-    var id: String { code }
-}
-
-/// Fan types offered by the Identify menu (same list on every app; codes match the agent).
-enum FanRoles {
-    static let all: [FanRoleOption] = [
-        FanRoleOption(code: "", title: "Automatic"),
-        FanRoleOption(code: "cpu", title: "CPU fan"),
-        FanRoleOption(code: "cpu_opt", title: "CPU optional fan"),
-        FanRoleOption(code: "chassis", title: "Chassis fan"),
-        FanRoleOption(code: "chassis1", title: "Chassis fan 1"),
-        FanRoleOption(code: "chassis2", title: "Chassis fan 2"),
-        FanRoleOption(code: "chassis3", title: "Chassis fan 3"),
-        FanRoleOption(code: "chassis4", title: "Chassis fan 4"),
-        FanRoleOption(code: "aio", title: "AIO pump"),
-        FanRoleOption(code: "water", title: "Water pump"),
-        FanRoleOption(code: "gpu", title: "GPU fan"),
-        FanRoleOption(code: "chipset", title: "Chipset fan"),
-        FanRoleOption(code: "m2", title: "M.2 fan"),
-        FanRoleOption(code: "vrm", title: "VRM fan"),
-        FanRoleOption(code: "psu", title: "PSU fan"),
-    ]
-
-    static func isTaken(_ code: String?, except id: String, in fans: [FanControl]) -> Bool {
-        guard let code, !code.isEmpty else { return false }
-        return fans.contains { $0.kind != "gpu" && $0.id != id && $0.role == code }
-    }
-
-    static func label(_ code: String) -> String? {
-        all.first { !$0.code.isEmpty && $0.code == code }?.title
     }
 }
 
@@ -452,7 +373,7 @@ private struct ControlsStatusChip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("Fans").font(.headline)
+                Text("GPU fans").font(.headline)
                 Spacer()
                 Text("Show RPM").font(.caption).foregroundStyle(.secondary)
                 Button(showRpm ? "On" : "Off") { showRpm.toggle() }
@@ -464,35 +385,15 @@ private struct ControlsStatusChip: View {
                 Text("Power and fan controls need a Direct agent host.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let state = store.fansState {
-                let gpuFans = state.fans.filter { $0.kind == "gpu" }
-                let otherFans = state.fans.filter { $0.kind != "gpu" }
-                let grouped = Dictionary(grouping: gpuFans) { fanGPUIndex($0) ?? 0 }
+                let grouped = Dictionary(grouping: state.fans) { fanGPUIndex($0) ?? 0 }
                 let gpuKeys = grouped.keys.sorted()
                 if state.fans.isEmpty {
-                    Text("No fan sensors reported.").font(.callout).foregroundStyle(.secondary)
+                    Text("No GPU fans reported.").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    if !gpuKeys.isEmpty {
-                        ForEach(Array(gpuKeys.enumerated()), id: \.element) { position, key in
-                            if position > 0 { Divider() }
-                            gpuRow(key, grouped[key] ?? [], control: state.control)
-                        }
-                        if !otherFans.isEmpty { Divider() }
+                    ForEach(Array(gpuKeys.enumerated()), id: \.element) { position, key in
+                        if position > 0 { Divider() }
+                        gpuRow(key, grouped[key] ?? [], control: state.control)
                     }
-                    ForEach(Array(otherFans.enumerated()), id: \.element.id) { index, fan in
-                        if index > 0 { Divider() }
-                        if fan.controllable && state.control {
-                            controlRow(fan)
-                        } else if fan.controllable {
-                            readoutRow(fan)
-                        } else {
-                            readOnlyRow(fan)
-                        }
-                    }
-                }
-                if !state.exclusiveFanRoles, !otherFans.isEmpty {
-                    Text("Update the Vast Monitor agent to change fan types.").font(.caption).foregroundStyle(.secondary)
-                } else if state.exclusiveFanRoles, !otherFans.isEmpty {
-                    Text("Choose a fan name to set its type. Each fan type can be used once per host.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !state.control, !state.reason.isEmpty {
                     Text(state.reason).font(.caption).foregroundStyle(.secondary)
@@ -501,7 +402,7 @@ private struct ControlsStatusChip: View {
                     Text(store.controlsError).font(.caption).foregroundStyle(.orange)
                 }
             } else {
-                Text(store.controlsError.isEmpty ? "Reading host fans…" : store.controlsError)
+                Text(store.controlsError.isEmpty ? "Reading GPU fans…" : store.controlsError)
                     .font(.callout).foregroundStyle(store.controlsError.isEmpty ? Color.secondary : Color.orange)
             }
         }
@@ -562,128 +463,6 @@ private struct ControlsStatusChip: View {
                 Text(verbatim: rpmText ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
-        }
-    }
-
-    /// Fan name is the Identify menu: pick CPU fan / chassis fan / pump / … (stored on the host).
-    @ViewBuilder private func fanName(_ fan: FanControl) -> some View {
-        if store.fansState?.exclusiveFanRoles == true {
-            fanRoleMenu(fan)
-        } else {
-            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
-        }
-    }
-
-    private func fanRoleMenu(_ fan: FanControl) -> some View {
-        let selected = fan.roleSaved ?? ""
-        return Menu {
-            ForEach(FanRoles.all) { option in
-                let code = option.code.isEmpty ? fan.roleAuto : option.code
-                let taken = FanRoles.isTaken(code, except: fan.id, in: store.fansState?.fans ?? [])
-                let base = option.code.isEmpty
-                    ? (fan.roleAuto.flatMap { FanRoles.label($0) }.map { "Automatic (\($0))" } ?? "Automatic")
-                    : option.title
-                let title = taken ? "\(base) (in use)" : base
-                Button {
-                    Task { await store.setFanRole(id: fan.id, role: option.code) }
-                } label: {
-                    if option.code == selected {
-                        Label(title, systemImage: "checkmark")
-                    } else {
-                        Text(title)
-                    }
-                }
-                .disabled(taken)
-            }
-        } label: {
-            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .disabled(store.controlsBusy)
-        .help("Identify fan")
-    }
-
-    @ViewBuilder private func fanInfo(_ fan: FanControl) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            fanName(fan)
-            if !fan.detail.isEmpty {
-                Text(fan.detail).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private func readoutRow(_ fan: FanControl) -> some View {
-        HStack(spacing: 10) {
-            fanInfo(fan)
-            Spacer(minLength: 8)
-            if let percent = fan.percent {
-                Text("\(Int(percent.rounded())) %").font(.callout.weight(.semibold)).monospacedDigit()
-            }
-            if showRpm {
-                Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    .frame(minWidth: 62, alignment: .trailing)
-            }
-        }
-    }
-
-    @ViewBuilder private func controlRow(_ fan: FanControl) -> some View {
-        let busy = store.controlsBusy
-        let manual = fan.mode == "manual"
-        let lower = min(fan.min, fan.max)
-        let upper = max(fan.min, fan.max)
-        let value = min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower))
-        HStack(spacing: 10) {
-            fanInfo(fan)
-            Spacer(minLength: 8)
-            Picker("Fan mode", selection: Binding(
-                get: { manual ? "manual" : "auto" },
-                set: { mode in
-                    let current = manual ? "manual" : "auto"
-                    guard mode != current else { return }
-                    Task {
-                        var percent: Double?
-                        if mode == "manual" { percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded())) }
-                        await store.setFan(id: fan.id, mode: mode, percent: percent)
-                        drafts[fan.id] = nil
-                    }
-                }
-            )) {
-                Text("Auto").tag("auto")
-                Text("Manual").tag("manual")
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 116).disabled(busy)
-            Slider(value: Binding(
-                get: { min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower)) },
-                set: { drafts[fan.id] = ($0 / 5).rounded() * 5 }
-            ), in: lower...upper, onEditingChanged: { editing in
-                store.controlsDragging = editing
-                guard !editing, manual else { return }
-                let percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded()))
-                Task {
-                    await store.setFan(id: fan.id, mode: "manual", percent: percent)
-                    drafts[fan.id] = nil
-                }
-            }, label: { Text("Fan speed") })
-                .labelsHidden().frame(width: 130).controlSize(.small)
-                .disabled(!manual || busy)
-            Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
-                .frame(minWidth: 42, alignment: .trailing)
-            if showRpm {
-                Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    .frame(minWidth: 62, alignment: .trailing)
-            }
-        }
-    }
-
-    @ViewBuilder private func readOnlyRow(_ fan: FanControl) -> some View {
-        HStack(spacing: 10) {
-            fanInfo(fan)
-            Spacer(minLength: 8)
-            Text("Read only").font(.caption).foregroundStyle(.secondary)
-            Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—")
-                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                .frame(minWidth: 62, alignment: .trailing)
         }
     }
 }
