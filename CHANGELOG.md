@@ -4,6 +4,13 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.25] - 2026-12-20
+
+### Fixed
+- Older refreshes no longer replace a newer fan or power setting. Controls keeps its last readings and drafts during a refresh failure and reports the problem without resetting the page.
+- Fan rows keep their alignment when RPM is missing, and a background refresh no longer interrupts a slider drag.
+- The Vast Monitor agent verifies GPU power and fan changes against what the driver reports and never shows an unconfirmed value. The Linux client also checks that a change is sent to the host shown on screen.
+
 ## [0.2.24] - 2026-12-20
 
 ### Changed

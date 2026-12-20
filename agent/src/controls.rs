@@ -206,6 +206,25 @@ impl Nvml {
         (get(device, fan, &mut speed) == 0).then_some(speed)
     }
 
+    fn fan_target(&self, device: NvmlHandle, fan: u32) -> Option<u32> {
+        type GetTarget = extern "C" fn(NvmlHandle, c_uint, *mut c_uint) -> c_int;
+        let get: GetTarget = unsafe { self.symbol("nvmlDeviceGetTargetFanSpeed") }?;
+        let mut speed = 0;
+        (get(device, fan, &mut speed) == 0).then_some(speed)
+    }
+
+    fn fan_manual(&self, device: NvmlHandle, fan: u32) -> Option<bool> {
+        type GetPolicy = extern "C" fn(NvmlHandle, c_uint, *mut c_uint) -> c_int;
+        let get: GetPolicy = unsafe { self.symbol("nvmlDeviceGetFanControlPolicy_v2") }?;
+        let mut policy = 0;
+        if get(device, fan, &mut policy) != 0 { return None; }
+        match policy {
+            0 => Some(false), // NVML_FAN_POLICY_TEMPERATURE_CONTINOUS_SW
+            1 => Some(true),  // NVML_FAN_POLICY_MANUAL
+            _ => None,
+        }
+    }
+
     /// Intended fan speed in RPM (nvmlDeviceGetFanSpeedRPM, Maxwell and newer; None if the driver lacks it).
     fn fan_speed_rpm(&self, device: NvmlHandle, fan: u32) -> Option<u32> {
         #[repr(C)]
@@ -439,6 +458,16 @@ pub fn power_state() -> Value {
     })
 }
 
+fn reported_power_limit(state: &Value, index: u32) -> Option<f64> {
+    state.get("gpus")?.as_array()?.iter()
+        .find(|gpu| gpu.get("index").and_then(Value::as_u64) == Some(u64::from(index)))?
+        .get("limit")?.as_f64()
+}
+
+fn power_limit_confirmed(state: &Value, index: u32, watts: f64) -> bool {
+    reported_power_limit(state, index).is_some_and(|limit| (limit - watts).abs() < 0.5)
+}
+
 pub fn set_power(body: &Value) -> Result<Value, String> {
     let index = body.get("index").and_then(Value::as_u64).filter(|i| *i <= 63)
         .ok_or_else(|| "Choose a GPU.".to_string())? as u32;
@@ -465,7 +494,19 @@ pub fn set_power(body: &Value) -> Result<Value, String> {
     }
     let watts = watts.round().clamp(1.0, 2000.0);
     run_control(&["power", &index.to_string(), &format!("{:.0}", watts)])?;
-    Ok(power_state())
+    // Some drivers do not expose the new limit in the first read after a write. Check
+    // the same GPU again, but never retry the hardware write or claim an unconfirmed value.
+    let mut state = power_state();
+    for _ in 0..2 {
+        if power_limit_confirmed(&state, index, watts) { return Ok(state); }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        state = power_state();
+    }
+    if power_limit_confirmed(&state, index, watts) { return Ok(state); }
+    Err(match reported_power_limit(&state, index) {
+        Some(limit) => format!("GPU {index} still reports {limit:.0} W after requesting {watts:.0} W."),
+        None => format!("Could not confirm the {watts:.0} W limit on GPU {index}."),
+    })
 }
 
 // ---------------------------------------------------------------- fans
@@ -483,6 +524,10 @@ struct FanRecord {
     role: Option<String>,
     role_saved: Option<String>,
     role_auto: Option<String>,
+    target_percent: Option<u32>,
+    /// NVIDIA-reported control policy (true = manual, false = automatic). None when the driver
+    /// does not expose it — never falls back to the locally remembered list for verification.
+    nvml_manual: Option<bool>,
 }
 
 /// Fan roles: what a header or pump is, from a kernel label, an lm-sensors label or the user's pick.
@@ -762,6 +807,8 @@ fn hwmon_fans_at(fans: &mut Vec<FanRecord>, root: &Path, saved: &serde_json::Map
                 role,
                 role_saved,
                 role_auto,
+                target_percent: None,
+                nvml_manual: None,
             });
         }
         // Fan tachometers without a PWM channel are shown read-only.
@@ -812,6 +859,8 @@ fn hwmon_fans_at(fans: &mut Vec<FanRecord>, root: &Path, saved: &serde_json::Map
                 role,
                 role_saved,
                 role_auto,
+                target_percent: None,
+                nvml_manual: None,
             });
         }
     }
@@ -858,20 +907,24 @@ fn gpu_fans(fans: &mut Vec<FanRecord>) {
                 let (low, high) = nvml.fan_range(device);
                 for fan in 0..nvml.fan_count(device) {
                     let id = format!("gpu{}/fan{}", gpu.index, fan);
-                    let mode = if manual.contains(&id) { "manual" } else { "auto" };
+                    let nvml_manual = nvml.fan_manual(device, fan);
+                    let is_manual = nvml_manual.unwrap_or_else(|| manual.contains(&id));
+                    let target_percent = if is_manual { nvml.fan_target(device, fan) } else { None };
                     fans.push(FanRecord {
                         id,
                         kind: "gpu",
                         title: format!("GPU {} · Fan {}", gpu.index, fan + 1),
                         detail: Some(model.clone()),
-                        percent: nvml.fan_speed(device, fan),
+                        percent: target_percent.or_else(|| nvml.fan_speed(device, fan)),
                         min: Some(low),
                         max: Some(high),
                         rpm: nvml.fan_speed_rpm(device, fan),
-                        mode,
+                        mode: if is_manual { "manual" } else { "auto" },
                         role: None,
                         role_saved: None,
                         role_auto: None,
+                        target_percent,
+                        nvml_manual,
                     });
                 }
             }
@@ -886,15 +939,16 @@ fn collect_fans() -> Vec<FanRecord> {
     fans
 }
 
-pub fn fans_state() -> Value {
+fn fans_json(fans: Vec<FanRecord>) -> Value {
     let control = can_control();
-    let fans: Vec<Value> = collect_fans()
+    let fans: Vec<Value> = fans
         .into_iter()
         .map(|fan| {
             json!({
                 "id": fan.id, "kind": fan.kind, "title": fan.title, "detail": fan.detail,
                 "percent": fan.percent, "min": fan.min, "max": fan.max, "rpm": fan.rpm, "mode": fan.mode,
                 "role": fan.role, "role_saved": fan.role_saved, "role_auto": fan.role_auto,
+                "target_percent": fan.target_percent,
             })
         })
         .collect();
@@ -902,6 +956,10 @@ pub fn fans_state() -> Value {
         "version": 1, "control": control, "exclusive_fan_roles": true,
         "reason": if control { "" } else { control_reason() }, "fans": fans,
     })
+}
+
+pub fn fans_state() -> Value {
+    fans_json(collect_fans())
 }
 
 fn requested_percent(body: &Value, low: u32, high: u32) -> Result<Option<u32>, String> {
@@ -935,16 +993,29 @@ fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
     Ok(())
 }
 
-/// GPU fans take a moment to reach a new speed; show the requested speed right away.
-fn mark_gpu_percent(state: &mut Value, ids: &[String], percent: Option<u32>) {
-    let Some(value) = percent else { return };
-    let Some(Value::Array(items)) = state.get_mut("fans") else { return };
-    for item in items.iter_mut() {
-        let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-        if ids.iter().any(|wanted| wanted == id) {
-            item["percent"] = json!(value);
-        }
-    }
+/// A GPU fan write is confirmed only by NVIDIA's own readback: the reported policy must match
+/// the requested mode, and a manual write needs a matching NVIDIA-reported target speed.
+fn gpu_fans_confirmed(fans: &[FanRecord], ids: &[String], percent: Option<u32>) -> bool {
+    let manual = percent.is_some();
+    ids.iter().all(|id| fans.iter().any(|fan| {
+        fan.kind == "gpu" && fan.id == *id && fan.nvml_manual == Some(manual) &&
+            (!manual || fan.target_percent == percent)
+    }))
+}
+
+fn read_gpu_fan_change(ids: &[String], percent: Option<u32>) -> Result<Value, String> {
+    let fans = collect_fans();
+    if gpu_fans_confirmed(&fans, ids, percent) { return Ok(fans_json(fans)); }
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let fans = collect_fans();
+    if gpu_fans_confirmed(&fans, ids, percent) { return Ok(fans_json(fans)); }
+    let readback_unavailable = ids.iter().any(|id| fans.iter().find(|fan| fan.id == *id)
+        .is_none_or(|fan| fan.nvml_manual.is_none() || (percent.is_some() && fan.target_percent.is_none())));
+    Err(if readback_unavailable {
+        "The NVIDIA driver does not report the fan setting, so the change could not be verified.".to_string()
+    } else {
+        "The NVIDIA driver did not confirm the requested fan setting.".to_string()
+    })
 }
 
 fn validate_fan_role<'a>(
@@ -1013,10 +1084,8 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         for fan in &group {
             apply_gpu_fan(&fan.id, percent)?;
         }
-        let mut state = fans_state();
         let ids: Vec<String> = group.into_iter().map(|fan| fan.id).collect();
-        mark_gpu_percent(&mut state, &ids, percent);
-        return Ok(state);
+        return read_gpu_fan_change(&ids, percent);
     }
     if body.get("group").is_some() {
         return Err("Unknown fan group.".to_string());
@@ -1059,16 +1128,60 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         }
         _ => return Err("This fan is read-only on this host.".to_string()),
     }
-    let mut state = fans_state();
     if fan.kind == "gpu" {
-        mark_gpu_percent(&mut state, std::slice::from_ref(&fan.id), percent);
+        return read_gpu_fan_change(std::slice::from_ref(&fan.id), percent);
     }
-    Ok(state)
+    Ok(fans_state())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gpu_fan(id: &str, policy: Option<bool>, target: Option<u32>) -> FanRecord {
+        FanRecord {
+            id: id.to_string(), kind: "gpu", title: String::new(), detail: None, percent: None,
+            min: Some(0), max: Some(100), rpm: None, mode: "auto", role: None, role_saved: None,
+            role_auto: None, target_percent: target, nvml_manual: policy,
+        }
+    }
+
+    #[test]
+    fn gpu_fan_write_requires_nvidia_reported_policy_and_target() {
+        let ids = ["gpu1/fan0".to_string(), "gpu1/fan1".to_string()];
+        let fans = vec![
+            gpu_fan("gpu0/fan0", Some(false), None),
+            gpu_fan("gpu1/fan0", Some(true), Some(70)),
+            gpu_fan("gpu1/fan1", Some(true), Some(50)),
+        ];
+        assert!(!gpu_fans_confirmed(&fans, &ids, Some(70)));
+        let mut fans = fans;
+        fans[2].target_percent = Some(70);
+        assert!(gpu_fans_confirmed(&fans, &ids, Some(70)));
+        fans[2].target_percent = None;
+        assert!(!gpu_fans_confirmed(&fans, &ids, Some(70))); // Target readback unavailable → unverified.
+        fans[2].target_percent = Some(70);
+        fans[2].nvml_manual = None; // Remembered manual flag is not NVIDIA readback.
+        assert!(!gpu_fans_confirmed(&fans, &ids, Some(70)));
+        fans[2].nvml_manual = Some(false);
+        assert!(!gpu_fans_confirmed(&fans, &ids, Some(70)));
+        let auto_fans = vec![gpu_fan("gpu1/fan0", Some(false), None), gpu_fan("gpu1/fan1", Some(false), None)];
+        assert!(gpu_fans_confirmed(&auto_fans, &ids, None));
+        assert!(!gpu_fans_confirmed(&auto_fans, &ids, Some(50)));
+        let unread = vec![gpu_fan("gpu1/fan0", None, None), gpu_fan("gpu1/fan1", None, None)];
+        assert!(!gpu_fans_confirmed(&unread, &ids, None));
+        assert!(!gpu_fans_confirmed(&fans, &ids, None));
+    }
+
+    #[test]
+    fn power_write_succeeds_only_when_target_gpu_reports_requested_limit() {
+        let stale = json!({"gpus": [{"index":0,"limit":310.0}, {"index":1,"limit":280.0}]});
+        let current = json!({"gpus": [{"index":0,"limit":310.0}, {"index":1,"limit":310.0}]});
+        assert!(!power_limit_confirmed(&stale, 1, 310.0));
+        assert!(power_limit_confirmed(&current, 1, 310.0));
+        assert!(!power_limit_confirmed(&current, 2, 310.0));
+        assert!(!power_limit_confirmed(&json!({"gpus":[{"index":1,"limit":null}]}), 1, 310.0));
+    }
 
     #[test]
     fn validates_hwmon_and_fan_arguments() {

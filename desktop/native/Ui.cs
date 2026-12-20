@@ -222,9 +222,27 @@ public static class Ui
         }
         else if (inner is ValueSlider vs)
         {
-            host.PointerPressed += (_, e) => { e.Pointer.Capture(host); vs.DragStart?.Invoke(); vs.DragAt(e.GetPosition(vs).X); };
-            host.PointerMoved += (_, e) => { if (e.Pointer.Captured == host) vs.DragAt(e.GetPosition(vs).X); };
-            host.PointerReleased += (_, e) => { e.Pointer.Capture(null); vs.DragEnd?.Invoke(); };
+            IPointer? dragPointer = null;
+            host.PointerPressed += (_, e) =>
+            {
+                if (!vs.IsEffectivelyEnabled || dragPointer != null || !e.GetCurrentPoint(host).Properties.IsLeftButtonPressed) return;
+                dragPointer = e.Pointer;
+                e.Pointer.Capture(host); vs.DragStart?.Invoke(); vs.DragAt(e.GetPosition(vs).X);
+            };
+            host.PointerMoved += (_, e) => { if (e.Pointer == dragPointer && vs.IsEffectivelyEnabled) vs.DragAt(e.GetPosition(vs).X); };
+            host.PointerReleased += (_, e) =>
+            {
+                if (e.Pointer != dragPointer) return;
+                dragPointer = null;
+                e.Pointer.Capture(null);
+                if (vs.IsEffectivelyEnabled) vs.DragEnd?.Invoke(); else vs.DragCancel?.Invoke();
+            };
+            host.PointerCaptureLost += (_, _) =>
+            {
+                if (dragPointer == null) return;
+                dragPointer = null;
+                vs.DragCancel?.Invoke();
+            };
         }
         return host;
     }
@@ -673,7 +691,7 @@ public sealed class ValueSlider : Control
 {
     public double Minimum = 0, Maximum = 100, Value = 0;
     public Action<double>? ValueChanged;
-    public Action? DragStart, DragEnd;
+    public Action? DragStart, DragEnd, DragCancel;
     public ValueSlider() { Height = 24; Cursor = new Cursor(StandardCursorType.Hand); }
     const double Pad = 8;
 
