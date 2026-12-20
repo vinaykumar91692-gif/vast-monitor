@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.28] - 2026-12-20
+
+### Removed
+- Motherboard fan controls are removed from the Controls page on every app and from the Vast Monitor agent. The page now shows only GPU power limits and GPU fans (one Auto / Manual + speed slider per GPU with a Show RPM toggle).
+
+
 ## [0.2.27] - 2026-12-20
 
 ### Fixed

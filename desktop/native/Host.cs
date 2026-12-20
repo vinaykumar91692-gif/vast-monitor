@@ -46,15 +46,13 @@ public sealed class PowerInfo
 
 public sealed class FanInfo
 {
-    public string Id = "", Kind = "", Title = "", Detail = "", Mode = "read";
+    public string Id = "", Title = "", Detail = "", Mode = "read";
     public double? Percent, Min, Max, Rpm;
-    public string? Role, RoleSaved, RoleAuto;
-    public bool Controllable => Kind != "rpm";
 }
 
 public sealed class FansInfo
 {
-    public bool Control, ExclusiveFanRoles;
+    public bool Control;
     public string Reason = "";
     public List<FanInfo> Fans = new();
 }
@@ -158,7 +156,6 @@ public sealed class HostClient
         var info = new FansInfo
         {
             Control = Json.Flag(Json.Field(node, "control")) == true,
-            ExclusiveFanRoles = Json.Flag(Json.Field(node, "exclusive_fan_roles")) == true,
             Reason = Json.Text(Json.Field(node, "reason")),
         };
         if (Json.Field(node, "fans") is JsonArray fans)
@@ -169,7 +166,6 @@ public sealed class HostClient
                 info.Fans.Add(new FanInfo
                 {
                     Id = id,
-                    Kind = Json.Text(Json.Field(item, "kind")),
                     Title = Json.Text(Json.Field(item, "title")),
                     Detail = Json.Text(Json.Field(item, "detail")),
                     Mode = Json.Text(Json.Field(item, "mode")),
@@ -177,9 +173,6 @@ public sealed class HostClient
                     Min = Json.Num(Json.Field(item, "min")) ?? 0,
                     Max = Json.Num(Json.Field(item, "max")) ?? 100,
                     Rpm = Json.Num(Json.Field(item, "rpm")),
-                    Role = (Json.Field(item, "role") as JsonValue)?.TryGetValue<string>(out var role) == true ? role : null,
-                    RoleSaved = (Json.Field(item, "role_saved") as JsonValue)?.TryGetValue<string>(out var saved) == true ? saved : null,
-                    RoleAuto = (Json.Field(item, "role_auto") as JsonValue)?.TryGetValue<string>(out var autoRole) == true ? autoRole : null,
                 });
             }
         return info;

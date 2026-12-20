@@ -49,7 +49,7 @@ test('a failed refresh cannot discard loaded rows or a pending power draft', asy
     pending[1].resolve({fans: []});
     await poll;
     assert.equal(run('ctrlPower.gpus[1].limit'), 285);
-    assert.equal(run('ctrlFans.fans.length'), 7);
+    assert.equal(run('ctrlFans.fans.length'), 3);
     assert.equal(run('ctrlPowerDraft[1]'), 310);
     assert.equal(run('ctrlRefreshError'), 'Unavailable');
 });
@@ -88,20 +88,6 @@ test('a rejected power write keeps the draft available to retry', async () => {
     assert.equal(run('ctrlPower.gpus[1].limit'), 285);
     assert.equal(run('ctrlPowerDraft[1]'), 310);
     assert.equal(run('ctrlError'), 'GPU 1 still reports 285 W.');
-});
-
-test('the fan picker labels Automatic with the detected type and disables taken roles', () => {
-    const {run} = fixture();
-    run("ctrlFans = {exclusive_fan_roles: true, fans: ["
-        + "{id: 'hwmon6/pwm1', kind: 'pwm', title: 'CPU fan', role: 'cpu', role_saved: null, role_auto: 'cpu'},"
-        + "{id: 'hwmon6/pwm2', kind: 'pwm', title: 'Fan 2', role: null, role_saved: null, role_auto: null}]};");
-    const own = run('ctrlRolePicker(ctrlFans.fans[0], false)');
-    assert.match(own, /<option value="" selected>Automatic \(CPU fan\)<\/option>/);
-    assert.match(own, /<option value="cpu">CPU fan<\/option>/);
-    const other = run('ctrlRolePicker(ctrlFans.fans[1], false)');
-    assert.match(other, /<option value="" selected>Automatic<\/option>/);
-    assert.match(other, /<option value="cpu" disabled>CPU fan \(in use\)<\/option>/);
-    assert.match(run('ctrlRolePicker(ctrlFans.fans[1], true)'), /<select[^>]* disabled>/);
 });
 
 test('a reply from a previous host cannot reset the new host controls', async () => {

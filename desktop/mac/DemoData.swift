@@ -104,27 +104,12 @@ enum DemoData {
         ])
     }
 
-    /// What the agent detects automatically for the sample fans ("Automatic" restores these).
-    static func fanAutoRole(_ id: String) -> (role: String?, title: String) {
-        switch id {
-        case "hwmon6/pwm1": return ("cpu", "CPU fan")
-        case "hwmon6/pwm2": return ("chassis1", "Chassis fan 1")
-        case "hwmon6/pwm3": return ("chassis2", "Chassis fan 2")
-        case "hwmon3/fan1": return ("chipset", "Chipset fan")
-        default: return (nil, "Fan")
-        }
-    }
-
     static var fansState: FansState {
         FansState(control: true, reason: "", fans: [
-            FanControl(id: "gpu0/fan0", kind: "gpu", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
-            FanControl(id: "gpu0/fan1", kind: "gpu", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
-            FanControl(id: "gpu1/fan0", kind: "gpu", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
-            FanControl(id: "hwmon6/pwm1", kind: "pwm", title: "CPU fan", detail: "Nuvoton NCT6798 · PWM 1", percent: 55, min: 0, max: 100, rpm: 1120, mode: "auto", role: "cpu", roleAuto: "cpu"),
-            FanControl(id: "hwmon6/pwm2", kind: "pwm", title: "Chassis fan 1", detail: "Nuvoton NCT6798 · PWM 2", percent: 50, min: 0, max: 100, rpm: 980, mode: "auto", role: "chassis1", roleAuto: "chassis1"),
-            FanControl(id: "hwmon6/pwm3", kind: "pwm", title: "Chassis fan 2", detail: "Nuvoton NCT6798 · PWM 3", percent: 55, min: 0, max: 100, rpm: 1040, mode: "auto", role: "chassis2", roleAuto: "chassis2"),
-            FanControl(id: "hwmon3/fan1", kind: "rpm", title: "Chipset fan", detail: "ASUS EC · Fan 1", percent: nil, min: 0, max: 100, rpm: 2210, mode: "read", role: "chipset", roleAuto: "chipset"),
-        ], exclusiveFanRoles: true)
+            FanControl(id: "gpu0/fan0", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
+            FanControl(id: "gpu0/fan1", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
+            FanControl(id: "gpu1/fan0", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
+        ])
     }
 
     static func history(now: Date = Date(), count: Int = 30) -> [Reading] {

@@ -13,19 +13,6 @@ namespace VastMonitor;
 // never rebuilds the page (no flicker on the other cards).
 public sealed partial class MainWindow
 {
-    static readonly (string Code, string Title)[] FanRoleOptions =
-    {
-        ("", "Automatic"), ("cpu", "CPU fan"), ("cpu_opt", "CPU optional fan"), ("chassis", "Chassis fan"),
-        ("chassis1", "Chassis fan 1"), ("chassis2", "Chassis fan 2"), ("chassis3", "Chassis fan 3"), ("chassis4", "Chassis fan 4"),
-        ("aio", "AIO pump"), ("water", "Water pump"), ("gpu", "GPU fan"), ("chipset", "Chipset fan"),
-        ("m2", "M.2 fan"), ("vrm", "VRM fan"), ("psu", "PSU fan"),
-    };
-
-    static string FanRoleLabel(string code) => FanRoleOptions.FirstOrDefault(o => o.Code == code && code.Length > 0).Title ?? "";
-
-    bool FanRoleTaken(string? role, string id) => !string.IsNullOrEmpty(role) &&
-        fansInfo?.Fans.Any(f => f.Kind != "gpu" && f.Id != id && f.Role == role) == true;
-
     string controlsSignature = "";
     bool controlsRenderPending;
     readonly List<Action> controlsSync = new();
@@ -43,8 +30,8 @@ public sealed partial class MainWindow
     string ControlsSignature()
     {
         var power = powerInfo == null ? "none" : $"{powerInfo.Control}:{powerInfo.Reason}:{string.Join(",", powerInfo.Gpus.Select(g => g.Index))}";
-        var fans = fansInfo == null ? "none" : $"{fansInfo.Control}:{fansInfo.ExclusiveFanRoles}:{fansInfo.Reason}:" +
-            string.Join(",", fansInfo.Fans.Select(f => $"{f.Id},{f.Kind},{f.Detail}"));
+        var fans = fansInfo == null ? "none" : $"{fansInfo.Control}:{fansInfo.Reason}:" +
+            string.Join(",", fansInfo.Fans.Select(f => $"{f.Id},{f.Detail}"));
         return $"{hostInfo?.Source}|{host?.Info.Ip}|{power}|{fans}|{(store.ShowFanRpm ? 1 : 0)}|{controlsError}";
     }
 
@@ -170,13 +157,6 @@ public sealed partial class MainWindow
         finally { EndControlsChange(revision); }
     }
 
-    async Task SetFanAsync(string id, string mode, double? percent = null)
-    {
-        var body = new JsonObject { ["id"] = id, ["mode"] = mode };
-        if (percent is { } value) body["percent"] = Math.Round(value);
-        await ChangeFansAsync(body);
-    }
-
     /// <summary>One slider per GPU drives every fan of that GPU; the agent applies the speed to all of them.</summary>
     async Task SetGpuFansAsync(int gpu, string mode, double? percent = null)
     {
@@ -205,7 +185,7 @@ public sealed partial class MainWindow
             var percent = body["percent"]?.GetValue<double>();
             foreach (var fan in fansInfo.Fans)
             {
-                if (group is { } index ? fan.Kind != "gpu" || FanGpu(fan) != index : fan.Id != id) continue;
+                if (group is { } index ? FanGpu(fan) != index : fan.Id != id) continue;
                 fan.Mode = mode;
                 if (mode == "manual" && percent is { } p) fan.Percent = p;
             }
@@ -227,42 +207,6 @@ public sealed partial class MainWindow
             if (controlsRevision == revision) fanDraft.Remove(draftKey);
             EndControlsChange(revision);
         }
-    }
-
-    /// <summary>Name a motherboard fan ("cpu", "chassis1", …; "" = automatic from labels). Stored on the host.</summary>
-    async Task SetFanRoleAsync(string id, string role)
-    {
-        if (ControlsBusy || fansInfo?.ExclusiveFanRoles != true) return;
-        var desired = role.Length == 0 ? fansInfo?.Fans.FirstOrDefault(f => f.Id == id)?.RoleAuto : role;
-        if (desired != null && FanRoleTaken(desired, id))
-        {
-            controlsError = $"{FanRoleLabel(desired)} is already assigned to another controller.";
-            RefreshControls();
-            return;
-        }
-        controlsError = "";
-        if (demo && fansInfo != null)
-        {
-            var fan = fansInfo.Fans.FirstOrDefault(f => f.Id == id);
-            if (fan != null)
-            {
-                var (autoRole, autoTitle) = Demo.FanAuto(id);
-                fan.RoleSaved = role.Length > 0 ? role : null;
-                fan.Role = role.Length > 0 ? role : autoRole;
-                fan.Title = role.Length > 0 ? FanRoleLabel(role) : autoTitle;
-            }
-            RefreshControls();
-            return;
-        }
-        if (host is not { } client) return;
-        var revision = BeginControlsChange($"role:{id}");
-        try
-        {
-            var result = await client.SetFanAsync(new JsonObject { ["id"] = id, ["role"] = role });
-            if (controlsRevision == revision) fansInfo = result;
-        }
-        catch (Exception ex) { if (controlsRevision == revision) controlsError = ex.Message; }
-        finally { EndControlsChange(revision); }
     }
 
     Control PowerLimitsCard()
@@ -377,7 +321,7 @@ public sealed partial class MainWindow
         var sp = new StackPanel { Spacing = 10 };
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var headLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        headLeft.Children.Add(Ui.T("Fans", 14.5, FontWeight.SemiBold));
+        headLeft.Children.Add(Ui.T("GPU fans", 14.5, FontWeight.SemiBold));
         head.Children.Add(headLeft);
         var headRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         headRight.Children.Add(Ui.T("Show RPM", 11.5, fg: Ui.MutedBrush));
@@ -395,98 +339,22 @@ public sealed partial class MainWindow
         }
         else if (fansInfo is { } info)
         {
-            var gpuFans = info.Fans.Where(f => f.Kind == "gpu").ToList();
-            var otherFans = info.Fans.Where(f => f.Kind != "gpu").ToList();
-            var gpuKeys = gpuFans.Select(f => FanGpu(f) ?? 0).Distinct().OrderBy(k => k).ToList();
-            if (info.Fans.Count == 0) sp.Children.Add(Ui.T("No fan sensors reported.", 12.5, fg: Ui.MutedBrush));
+            var gpuKeys = info.Fans.Select(f => FanGpu(f) ?? 0).Distinct().OrderBy(k => k).ToList();
+            if (info.Fans.Count == 0) sp.Children.Add(Ui.T("No GPU fans reported.", 12.5, fg: Ui.MutedBrush));
             else
-            {
-                if (gpuKeys.Count > 0)
+                for (var g = 0; g < gpuKeys.Count; g++)
                 {
-                    for (var g = 0; g < gpuKeys.Count; g++)
-                    {
-                        var key = gpuKeys[g];
-                        var fans = gpuFans.Where(f => (FanGpu(f) ?? 0) == key).ToList();
-                        if (g > 0) sp.Children.Add(Ui.Divider());
-                        sp.Children.Add(GpuFanGroupRow(key, fans, info.Control));
-                    }
-                    if (otherFans.Count > 0) sp.Children.Add(Ui.Divider());
+                    var key = gpuKeys[g];
+                    var fans = info.Fans.Where(f => (FanGpu(f) ?? 0) == key).ToList();
+                    if (g > 0) sp.Children.Add(Ui.Divider());
+                    sp.Children.Add(GpuFanGroupRow(key, fans, info.Control));
                 }
-                for (var i = 0; i < otherFans.Count; i++)
-                {
-                    if (i > 0) sp.Children.Add(Ui.Divider());
-                    var fan = otherFans[i];
-                    sp.Children.Add(fan.Controllable && info.Control ? FanControlRow(fan) : fan.Controllable ? FanReadoutRow(fan) : FanReadOnlyRow(fan));
-                }
-            }
-            if (!info.ExclusiveFanRoles && otherFans.Count > 0) sp.Children.Add(Ui.T("Update the Vast Monitor agent to change fan types.", 12, fg: Ui.MutedBrush, wrap: true));
-            if (info.ExclusiveFanRoles && otherFans.Count > 0) sp.Children.Add(Ui.T("Choose a fan name to set its type. Each fan type can be used once per host.", 12, fg: Ui.MutedBrush, wrap: true));
             if (!info.Control && info.Reason.Length > 0) sp.Children.Add(Ui.T(info.Reason, 12, fg: Ui.MutedBrush, wrap: true));
             if (controlsError.Length > 0) sp.Children.Add(Ui.T(controlsError, 12, fg: Ui.BadBrush, wrap: true));
         }
-        else sp.Children.Add(Ui.T(controlsError.Length > 0 ? controlsError : "Reading host fans…", 12.5,
+        else sp.Children.Add(Ui.T(controlsError.Length > 0 ? controlsError : "Reading GPU fans…", 12.5,
             fg: controlsError.Length > 0 ? Ui.BadBrush : Ui.MutedBrush, wrap: true));
         return Ui.Box(sp);
-    }
-
-    /// Fan name as a menu (Automatic / CPU fan / chassis fan / pump / …) with the chip below.
-    Control FanInfoBlock(FanInfo fan)
-    {
-        var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        var name = Ui.T(fan.Title, 13, FontWeight.Medium);
-        if (fansInfo?.ExclusiveFanRoles != true)
-        {
-            info.Children.Add(name);
-            if (fan.Detail.Length > 0) info.Children.Add(Ui.T(fan.Detail, 11.5, fg: Ui.MutedBrush));
-            controlsSync.Add(() =>
-            {
-                var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == fan.Id);
-                if (live != null) name.Text = live.Title;
-            });
-            return info;
-        }
-        var chevron = Ui.T(" ▾", 10, fg: Ui.MutedBrush);
-        var label = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        label.Children.Add(name);
-        label.Children.Add(chevron);
-        var menu = new MenuFlyout();
-        FanInfo? Live() => fansInfo?.Fans.FirstOrDefault(f => f.Id == fan.Id);
-        var items = new List<(string Code, string Title, MenuItem Item)>();
-        foreach (var (code, title) in FanRoleOptions)
-        {
-            var item = new MenuItem();
-            item.Click += (_, _) => { if ((Live()?.RoleSaved ?? "") != code) _ = SetFanRoleAsync(fan.Id, code); };
-            items.Add((code, title, item));
-            menu.Items.Add(item);
-        }
-        var button = new Button
-        {
-            Content = label, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            Padding = new Thickness(0), Focusable = false, Flyout = menu,
-            Cursor = new Cursor(StandardCursorType.Hand), HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        void Update()
-        {
-            var live = Live(); if (live == null) return;
-            name.Text = live.Title;
-            Avalonia.Automation.AutomationProperties.SetName(button, "Identify " + live.Title);
-            button.IsEnabled = !ControlsBusy;
-            foreach (var (code, title, item) in items)
-            {
-                var taken = FanRoleTaken(code.Length == 0 ? live.RoleAuto : code, live.Id);
-                var baseTitle = code.Length == 0 && FanRoleLabel(live.RoleAuto ?? "") is { Length: > 0 } auto
-                    ? $"Automatic ({auto})" : title;
-                var itemTitle = taken ? $"{baseTitle} (in use)" : baseTitle;
-                item.Header = (live.RoleSaved ?? "") == code ? "✓ " + itemTitle : itemTitle;
-                item.IsEnabled = !taken && !ControlsBusy;
-            }
-        }
-        controlsSync.Add(Update);
-        Update();
-        ToolTip.SetTip(button, "Identify fan");
-        info.Children.Add(button);
-        if (fan.Detail.Length > 0) info.Children.Add(Ui.T(fan.Detail, 11.5, fg: Ui.MutedBrush));
-        return info;
     }
 
     Control GpuFanGroupRow(int gpuIndex, List<FanInfo> fans, bool control)
@@ -496,7 +364,7 @@ public sealed partial class MainWindow
         title.VerticalAlignment = VerticalAlignment.Center;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         row.Children.Add(title);
-        List<FanInfo> Live() => fansInfo?.Fans.Where(f => f.Kind == "gpu" && FanGpu(f) == gpuIndex).ToList() ?? new List<FanInfo>();
+        List<FanInfo> Live() => fansInfo?.Fans.Where(f => FanGpu(f) == gpuIndex).ToList() ?? new List<FanInfo>();
         if (!control)
         {
             var plain = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
@@ -589,126 +457,6 @@ public sealed partial class MainWindow
         row.Children.Add(right);
         controlsSync.Add(Update);
         Update();
-        return row;
-    }
-
-    Control FanReadoutRow(FanInfo fan)
-    {
-        var id = fan.Id;
-        var info = FanInfoBlock(fan);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        row.Children.Add(info);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        var percentText = Ui.T("", 13, FontWeight.SemiBold);
-        var rpmText = Ui.T("", 11.5, fg: Ui.MutedBrush);
-        rpmText.MinWidth = 62; rpmText.TextAlignment = TextAlignment.Right;
-        right.Children.Add(percentText);
-        right.Children.Add(rpmText);
-        Grid.SetColumn(right, 1);
-        row.Children.Add(right);
-        controlsSync.Add(() =>
-        {
-            var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == id); if (live == null) return;
-            percentText.Text = live.Percent is { } pct ? $"{Math.Round(pct):0} %" : "";
-            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
-            percentText.IsVisible = live.Percent.HasValue;
-            rpmText.IsVisible = store.ShowFanRpm;
-        });
-        return row;
-    }
-
-    Control FanControlRow(FanInfo fan)
-    {
-        var id = fan.Id;
-        var info = FanInfoBlock(fan);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        row.Children.Add(info);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        var readout = Ui.T("", 12.5, FontWeight.SemiBold);
-        readout.MinWidth = 40; readout.TextAlignment = TextAlignment.Right;
-        var autoBtn = Ui.Btn("Auto", () => { }, false, 11.5);
-        var manualBtn = Ui.Btn("Manual", () => { }, false, 11.5);
-        autoBtn.Padding = new Thickness(10, 4);
-        manualBtn.Padding = new Thickness(10, 4);
-        var slider = new ValueSlider { Width = 130, Height = 24, VerticalAlignment = VerticalAlignment.Center };
-        var rpmText = Ui.T("", 11.5, fg: Ui.MutedBrush);
-        rpmText.MinWidth = 62; rpmText.TextAlignment = TextAlignment.Right;
-        FanInfo? Live() => fansInfo?.Fans.FirstOrDefault(f => f.Id == id);
-        void Update()
-        {
-            var live = Live(); if (live == null) return;
-            var manual = live.Mode == "manual";
-            var lower = Math.Min(live.Min ?? 0, live.Max ?? 100);
-            var upper = Math.Max(live.Min ?? 0, live.Max ?? 100);
-            var busy = ControlsBusy;
-            var value = Math.Clamp(fanDraft.TryGetValue(id, out var draft) ? draft : (live.Percent ?? lower), lower, upper);
-            slider.Minimum = lower; slider.Maximum = upper;
-            if (Math.Abs(slider.Value - value) > 0.01) slider.Value = value;
-            readout.Text = $"{Math.Round(value):0} %";
-            SetToggle(autoBtn, !manual); SetToggle(manualBtn, manual);
-            autoBtn.IsEnabled = !busy; manualBtn.IsEnabled = !busy;
-            slider.IsEnabled = manual && !busy;
-            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
-            rpmText.IsVisible = store.ShowFanRpm;
-        }
-        slider.ValueChanged = v =>
-        {
-            var rounded = Math.Round(v / 5) * 5;
-            slider.Value = rounded;
-            fanDraft[id] = rounded;
-            readout.Text = $"{rounded:0} %";
-        };
-        slider.DragStart = () => { controlDragging = true; };
-        slider.DragCancel = () => { fanDraft.Remove(id); controlDragging = false; FlushControlsRender(); RefreshControls(); };
-        slider.DragEnd = () =>
-        {
-            controlDragging = false;
-            FlushControlsRender();
-            var live = Live(); if (live == null) return;
-            var lower = Math.Min(live.Min ?? 0, live.Max ?? 100);
-            var upper = Math.Max(live.Min ?? 0, live.Max ?? 100);
-            var percent = Math.Round(fanDraft.TryGetValue(id, out var kept) ? kept : (live.Percent ?? lower));
-            _ = SetFanAsync(id, "manual", Math.Clamp(percent, lower, upper));
-        };
-        autoBtn.Click += (_, _) => { if (Live()?.Mode == "manual") _ = SetFanAsync(id, "auto"); };
-        manualBtn.Click += (_, _) =>
-        {
-            var live = Live(); if (live == null || live.Mode == "manual") return;
-            var lower = Math.Min(live.Min ?? 0, live.Max ?? 100);
-            var upper = Math.Max(live.Min ?? 0, live.Max ?? 100);
-            var percent = Math.Round(fanDraft.TryGetValue(id, out var kept) ? kept : (live.Percent ?? lower));
-            _ = SetFanAsync(id, "manual", Math.Clamp(percent, lower, upper));
-        };
-        right.Children.Add(autoBtn);
-        right.Children.Add(manualBtn);
-        right.Children.Add(Ui.PointerHost(slider));
-        right.Children.Add(readout);
-        right.Children.Add(rpmText);
-        Grid.SetColumn(right, 1);
-        row.Children.Add(right);
-        controlsSync.Add(Update);
-        Update();
-        return row;
-    }
-
-    Control FanReadOnlyRow(FanInfo fan)
-    {
-        var id = fan.Id;
-        var info = FanInfoBlock(fan);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        row.Children.Add(info);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(Ui.T("Read only", 11.5, fg: Ui.MutedBrush));
-        var rpmText = Ui.T(fan.Rpm is { } start ? $"{Math.Round(start):0} RPM" : "—", 12.5, fg: Ui.MutedBrush);
-        rpmText.MinWidth = 62; rpmText.TextAlignment = TextAlignment.Right;
-        right.Children.Add(rpmText);
-        Grid.SetColumn(right, 1);
-        row.Children.Add(right);
-        controlsSync.Add(() =>
-        {
-            var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == id); if (live == null) return;
-            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
-        });
         return row;
     }
 }

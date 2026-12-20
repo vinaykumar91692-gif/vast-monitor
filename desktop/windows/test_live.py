@@ -102,9 +102,9 @@ class LiveTests(unittest.TestCase):
         with patch.object(monitor.direct_agent, "fans", return_value={"version": 1, "fans": []}):
             self.assertEqual(conn.control("fans", {}), {"version": 1, "fans": []})
         with patch.object(monitor.direct_agent, "set_fan", return_value={"version": 1, "fans": []}) as write:
-            conn.control("fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60})
+            conn.control("fans", {"id": "gpu0/fan0", "mode": "manual", "percent": 60})
             write.assert_called_once_with(conn.target, conn.fingerprint, conn.token,
-                                          {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60})
+                                          {"id": "gpu0/fan0", "mode": "manual", "percent": 60})
             conn.control("fans", {"id": "gpu0/fan0", "mode": "auto"})
             write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"id": "gpu0/fan0", "mode": "auto"})
             conn.control("fans", {"gpu": 0, "mode": "manual", "percent": 55})
@@ -114,15 +114,6 @@ class LiveTests(unittest.TestCase):
             hub.control("power", {})
         with self.assertRaises(beszel.HubError):
             conn.control("bogus", {})
-
-    def test_fan_labels_are_forwarded_separately_from_speed_controls(self):
-        conn = monitor.HostConnection("agent", ("192.0.2.10", 9455), "", "t" * 64, "f" * 64)
-        with patch.object(monitor.direct_agent, "set_fan", return_value={"version": 1, "fans": []}) as write:
-            for role in ("cpu", ""):
-                with self.subTest(role=role):
-                    conn.control("fans", {"id": "hwmon6/pwm1", "role": role})
-                    write.assert_called_with(conn.target, conn.fingerprint, conn.token,
-                                             {"id": "hwmon6/pwm1", "role": role})
 
     def test_control_routes(self):
         class Session:
@@ -161,14 +152,14 @@ class LiveTests(unittest.TestCase):
                                                  "expected_host": {"source": "agent", "ip": "192.0.2.20", "port": 9455}}) as res:
                         self.assertEqual(res.status, 200)
                         self.assertEqual(json.loads(res.read())["action"], "power")
-                    with post("/api/hub/fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60}) as res:
+                    with post("/api/hub/fans", {"id": "gpu0/fan0", "mode": "manual", "percent": 60}) as res:
                         self.assertEqual(res.status, 200)
                     with post("/api/hub/fans", {"id": "boom"}) as res:
                         self.assertEqual(res.status, 502)
                         self.assertIn("read-only", json.loads(res.read())["error"])
                     self.assertEqual(post("/api/hub/power", {}, cookie=False).status, 401)
                     self.assertEqual(session.calls, [("power", {"index": 0, "watts": 250}),
-                                                     ("fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60}),
+                                                     ("fans", {"id": "gpu0/fan0", "mode": "manual", "percent": 60}),
                                                      ("fans", {"id": "boom"})])
             finally:
                 local.shutdown()

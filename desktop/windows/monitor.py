@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.27"
+VERSION = "0.2.28"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -76,9 +76,6 @@ class HostConnection:
                 return direct_agent.set_power(self.target, self.fingerprint, self.token, payload)
             return direct_agent.power(self.target, self.fingerprint, self.token)
         if action == "fans":
-            if "role" in body:
-                payload = {"id": body.get("id"), "role": body["role"]}
-                return direct_agent.set_fan(self.target, self.fingerprint, self.token, payload)
             if "id" in body or "gpu" in body:
                 payload = {"mode": body.get("mode")}
                 if "gpu" in body:
