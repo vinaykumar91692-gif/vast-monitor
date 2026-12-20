@@ -177,10 +177,10 @@ function ctrlSampleFans() {
   {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: null, mode: 'auto'},
   {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: null, mode: 'auto'},
   {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 4090', percent: 54, min: 30, max: 100, rpm: null, mode: 'auto'},
-  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 1', detail: '1120 RPM', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto'},
-  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 2', detail: '980 RPM', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto'},
-  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 3', detail: '1040 RPM', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto'},
-  {id: 'hwmon3/fan1', kind: 'rpm', title: 'ASUS EC · Chipset', detail: '2210 RPM', percent: null, min: null, max: null, rpm: 2210, mode: 'read'},
+  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 1', detail: '', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto'},
+  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 2', detail: '', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto'},
+  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 3', detail: '', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto'},
+  {id: 'hwmon3/fan1', kind: 'rpm', title: 'ASUS EC · Chipset', detail: '', percent: null, min: null, max: null, rpm: 2210, mode: 'read'},
  ]};
 }
 async function ctrlLoad(force = false) {
@@ -203,7 +203,6 @@ async function ctrlLoad(force = false) {
  }
 }
 function ctrlRefreshViews() {
- if (document.hidden) return;
  if ($('#vitals') || $('#miniVitals')) drawVitals();
  if ($('#controls')) drawControls();
 }
@@ -272,7 +271,7 @@ function ctrlPowerCard() {
    const atDefault = Math.abs(g.limit - g.default) < 0.5;
    const info = `<div class="ctrl-info"><b>${esc('GPU ' + g.index + ' · ' + g.name)}</b><small>Limit ${Math.round(g.limit)} W · Default ${Math.round(g.default)} W · Range ${Math.round(g.min)}–${Math.round(g.max)} W</small></div>`;
    const ctl = control
-    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" step="5" value="${value}" aria-label="GPU ${g.index} power limit"><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !ctrlBusy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !ctrlBusy ? '' : ' disabled'}>Reset</button></div>`
+    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" value="${value}" aria-label="GPU ${g.index} power limit"><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !ctrlBusy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !ctrlBusy ? '' : ' disabled'}>Reset</button></div>`
     : `<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(g.limit)} W</b></div>`;
    return `<div class="ctrl-row" data-power-row="${g.index}">${info}${ctl}</div>`;
   }).join('');
@@ -305,7 +304,7 @@ function ctrlFanRow(fan, control) {
   ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="${esc(fan.title)} mode">` +
    `<button type="button" data-fan-mode="auto" data-fan-id="${esc(fan.id)}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
    `<button type="button" data-fan-mode="manual" data-fan-id="${esc(fan.id)}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
-   `<input type="range" class="ctrl-range" data-fan-range="${esc(fan.id)}" min="${fan.min ?? 0}" max="${fan.max ?? 100}" step="5" value="${value}" aria-label="${esc(fan.title)} speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
+   `<input type="range" class="ctrl-range" data-fan-range="${esc(fan.id)}" min="${fan.min ?? 0}" max="${fan.max ?? 100}" value="${value}" aria-label="${esc(fan.title)} speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
    `<b class="ctrl-val">${value} %</b>${rpm}</div>`;
  }
  return `<div class="ctrl-row">${info}${ctl}</div>`;
@@ -321,7 +320,7 @@ function ctrlGpuGroupRow(index, fans) {
  const ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="GPU ${index} fan mode">` +
   `<button type="button" data-gpu-fan-mode="auto" data-gpu-index="${index}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
   `<button type="button" data-gpu-fan-mode="manual" data-gpu-index="${index}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
-  `<input type="range" class="ctrl-range" data-gpu-fan-range="${index}" min="${lower}" max="${upper}" step="5" value="${value}" aria-label="GPU ${index} fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
+  `<input type="range" class="ctrl-range" data-gpu-fan-range="${index}" min="${lower}" max="${upper}" value="${value}" aria-label="GPU ${index} fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
   `<b class="ctrl-val">${value} %</b></div>`;
  return `<div class="ctrl-row" data-gpu-fans="${index}">${info}${ctl}</div>`;
 }
