@@ -30,11 +30,14 @@ The installer asks for the host’s private IPv4 address, port (default 9455) an
 ```sh
 # update the binary and restart, keeping the address, certificate and Host ID
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
+# allow or revoke GPU power and fan control (installs/removes the root helper + sudoers rule)
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --enable-controls
+curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --disable-controls
 # stop the agent and remove its service, binary and configuration
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
 ```
 
-From a checkout of this repository run `./install-user.sh` to install, `./install-user.sh --update` to upgrade or `./install-user.sh --uninstall` to remove the agent. Install options: `PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service]`.
+From a checkout of this repository run `./install-user.sh` to install, `./install-user.sh --update` to upgrade or `./install-user.sh --uninstall` to remove the agent. Install options: `PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service] [--controls|--no-controls]`.
 
 Full guide, options and diagnostics: [Linux agent setup](https://github.com/vinaykumar91692-gif/vast-monitor/blob/main/Linux-Agent-Setup.md).
 

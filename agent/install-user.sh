@@ -3,7 +3,7 @@ set -eu
 umask 077
 
 usage() {
-    echo "Usage: ./install-user.sh [PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service]]" >&2
+    echo "Usage: ./install-user.sh [PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service] [--controls|--no-controls]]" >&2
     echo "       ./install-user.sh --update" >&2
     echo "       ./install-user.sh --uninstall" >&2
     echo "       ./install-user.sh --enable-controls" >&2
@@ -121,6 +121,27 @@ if [ "$mode" = enable ] || [ "$mode" = disable ]; then
             echo "Could not write a valid sudoers rule; power and fan controls were not enabled." >&2
             exit 1
         fi
+        # Older installs wrote NoNewPrivileges=yes, which stops the setuid helper from elevating.
+        unit_target="$source_home/.config/systemd/user/vast-monitor-agent.service"
+        if [ -r "$unit_target" ] && grep -q '^NoNewPrivileges=' "$unit_target" 2>/dev/null; then
+            if sed '/^NoNewPrivileges=/d' "$unit_target" > "$unit_target.tmp"; then
+                if [ "$(id -u)" = 0 ]; then
+                    chown "$source_user" "$unit_target.tmp" 2>/dev/null || true
+                    mv -f "$unit_target.tmp" "$unit_target"
+                else
+                    mv -f "$unit_target.tmp" "$unit_target"
+                fi
+                if [ "$(id -u)" != 0 ] && systemctl --user show-environment >/dev/null 2>&1; then
+                    systemctl --user daemon-reload >/dev/null 2>&1 || true
+                    systemctl --user try-restart vast-monitor-agent.service >/dev/null 2>&1 || true
+                else
+                    echo "Restart the Vast Monitor agent service to apply the change." >&2
+                fi
+                echo "Removed NoNewPrivileges from the Vast Monitor agent service so the control helper can run."
+            else
+                rm -f "$unit_target.tmp"
+            fi
+        fi
         echo "Power and fan controls enabled for the Vast Monitor agent."
     else
         as_admin rm -f "$sudoers_file" "$system_helper"
@@ -186,6 +207,16 @@ if [ "$mode" = update ]; then
         if [ -n "$bind" ]; then
             printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\nVAST_AGENT_CONTROLS=%s\n' "$bind" "${docker:-0}" "$controls" > "$config/agent.env"
         fi
+        # Older units wrote NoNewPrivileges=yes, which stops the setuid control helper from elevating.
+        if [ -r "$unit_file" ] && grep -q '^NoNewPrivileges=' "$unit_file" 2>/dev/null; then
+            if sed '/^NoNewPrivileges=/d' "$unit_file" > "$unit_file.tmp"; then
+                mv -f "$unit_file.tmp" "$unit_file"
+                echo "Removed NoNewPrivileges from the Vast Monitor agent service so the control helper can run."
+            else
+                rm -f "$unit_file.tmp"
+            fi
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fi
         if systemctl --user restart vast-monitor-agent.service; then
             restarted=1
             echo "Vast Monitor agent updated and restarted (systemd user service)."
@@ -234,6 +265,7 @@ fi
 docker=auto
 service=1
 controls=0
+controls_set=0
 interactive=0
 if [ "$#" -eq 0 ]; then
     interactive=1
@@ -254,8 +286,8 @@ else
             --docker) docker=1 ;;
             --no-docker) docker=0 ;;
             --no-service) service=0 ;;
-            --controls) controls=1 ;;
-            --no-controls) controls=0 ;;
+            --controls) controls=1; controls_set=1 ;;
+            --no-controls) controls=0; controls_set=1 ;;
             *) usage ;;
         esac
     done
@@ -295,7 +327,7 @@ setup="$(mktemp -d "$HOME/.config/.vast-monitor-agent.XXXXXXXX")"
 trap 'rm -rf "$setup"' EXIT
 trap 'exit 1' HUP INT TERM
 python3 setup-ui.py password "$setup"
-if [ "$interactive" = 1 ] && [ -r /dev/tty ]; then
+if [ "$controls_set" = 0 ] && [ -t 0 ] && [ -r /dev/tty ]; then
     printf '\nAllow GPU power and fan control from Vast Monitor? It installs a small helper that lets the agent change GPU power limits and fan speeds. [y/N]: ' >&2
     answer=""
     read -r answer </dev/tty || answer=""
@@ -332,7 +364,7 @@ Environment=VAST_AGENT_CONTROLS=$controls
 ExecStart=%h/.local/bin/vast-monitor-agent
 Restart=on-failure
 RestartSec=5
-NoNewPrivileges=yes
+# NoNewPrivileges=yes would block the setuid control helper, so the unit leaves it unset.
 UMask=0077
 
 [Install]
@@ -370,14 +402,14 @@ if [ "$controls" = 1 ]; then
         install -d -m 755 "$sudoers_dir"
         install -m 440 "$config/sudoers.tmp" "$sudoers_file"
         rm -f "$config/sudoers.tmp"
-    elif [ "$interactive" = 1 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
-        if sudo sh ./install-user.sh --enable-controls </dev/tty; then
+    elif [ -t 0 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
+        if sh ./install-user.sh --enable-controls </dev/tty; then
             :
         else
-            echo "Power and fan control is not enabled yet. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
+            echo "Power and fan control is not enabled yet. Enable it later with: sh ./install-user.sh --enable-controls" >&2
         fi
     else
-        echo "Power and fan control needs administrator rights on this host. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
+        echo "Power and fan control needs an administrator on this host. Enable it later with: sh ./install-user.sh --enable-controls" >&2
     fi
 fi
 
@@ -386,3 +418,6 @@ code=$(printf '%s\n' "${fingerprint#*=}" | tr -d ':' | cut -c1-20 | sed 's/..../
 [ "${#code}" -eq 24 ] || { echo "Could not read the host verification code." >&2; exit 1; }
 printf '\nAgent address  %s:%s\nHost ID  %s\n\n' "$ip" "$port" "$code"
 printf 'In Vast Monitor, open Vitals → Connect host → Direct agent. Compare the Host ID displayed in the app with the one above.\n'
+if [ "$controls" = 0 ]; then
+    printf '\nGPU power and fan control is off. Turn it on later on this host:\n  curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --enable-controls\n' >&2
+fi
