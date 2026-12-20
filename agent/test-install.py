@@ -160,9 +160,9 @@ def main():
             assert os.path.exists(helper) and os.stat(helper).st_mode & 0o4000, "control helper not installed setuid"
             assert "NoNewPrivileges" not in open(unit_path).read(), "enabling controls left NoNewPrivileges in the service unit"
             assert os.path.exists(sudoers), "sudoers rule missing"
-            bad = subprocess.run(["sudo", "-n", helper, "--control", "fan-pwm", "../x", "1", "50"],
+            bad = subprocess.run(["sudo", "-n", helper, "--control", "fan-gpu", "64", "0", "50"],
                                  capture_output=True, text=True, timeout=30)
-            assert bad.returncode != 0 and "Invalid sensor name" in bad.stdout, bad.stdout + bad.stderr
+            assert bad.returncode != 0 and "Invalid GPU index" in bad.stdout, bad.stdout + bad.stderr
             disable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--disable-controls"], cwd=stage, env=env,
                                      capture_output=True, text=True, timeout=60)
             assert disable.returncode == 0, disable.stdout + disable.stderr
