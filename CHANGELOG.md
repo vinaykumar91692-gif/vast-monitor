@@ -6,6 +6,9 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [0.2.24] - 2026-12-20
 
+### Changed
+- Each motherboard fan type can be assigned to only one controller per host. In-use types are disabled in the other fan pickers, including **Automatic** if it would restore an occupied type. Each GPU keeps its own fan controls.
+
 ### Fixed
 - The Linux client now saves and resets fan type selections on a connected Vast Monitor agent, not just in preview.
 - Automatic fan names use labels rather than guessing from the driver or an assumed sensor address. Fans without a label keep their channel number until you identify them.

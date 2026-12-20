@@ -48,13 +48,13 @@ public sealed class FanInfo
 {
     public string Id = "", Kind = "", Title = "", Detail = "", Mode = "read";
     public double? Percent, Min, Max, Rpm;
-    public string? Role, RoleSaved;
+    public string? Role, RoleSaved, RoleAuto;
     public bool Controllable => Kind != "rpm";
 }
 
 public sealed class FansInfo
 {
-    public bool Control;
+    public bool Control, ExclusiveFanRoles;
     public string Reason = "";
     public List<FanInfo> Fans = new();
 }
@@ -158,6 +158,7 @@ public sealed class HostClient
         var info = new FansInfo
         {
             Control = Json.Flag(Json.Field(node, "control")) == true,
+            ExclusiveFanRoles = Json.Flag(Json.Field(node, "exclusive_fan_roles")) == true,
             Reason = Json.Text(Json.Field(node, "reason")),
         };
         if (Json.Field(node, "fans") is JsonArray fans)
@@ -178,6 +179,7 @@ public sealed class HostClient
                     Rpm = Json.Num(Json.Field(item, "rpm")),
                     Role = (Json.Field(item, "role") as JsonValue)?.TryGetValue<string>(out var role) == true ? role : null,
                     RoleSaved = (Json.Field(item, "role_saved") as JsonValue)?.TryGetValue<string>(out var saved) == true ? saved : null,
+                    RoleAuto = (Json.Field(item, "role_auto") as JsonValue)?.TryGetValue<string>(out var autoRole) == true ? autoRole : null,
                 });
             }
         return info;

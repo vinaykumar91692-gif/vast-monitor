@@ -12,6 +12,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
 };
 use std::collections::HashMap;
 
@@ -91,20 +92,19 @@ fn saved_modes() -> serde_json::Map<String, Value> {
     saved_state().0
 }
 
-fn write_controls(modes: &serde_json::Map<String, Value>, manual: &[String], roles: &serde_json::Map<String, Value>) {
+fn write_controls(modes: &serde_json::Map<String, Value>, manual: &[String], roles: &serde_json::Map<String, Value>) -> std::io::Result<()> {
     let path = config_path();
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
     let payload = json!({ "pwmAutoModes": modes, "manual": manual, "fanRoles": roles });
     let temporary = path.with_extension("json.tmp");
-    if fs::write(&temporary, payload.to_string()).is_ok() {
-        let _ = fs::rename(&temporary, &path);
-    }
+    fs::write(&temporary, payload.to_string())?;
+    fs::rename(&temporary, &path)
 }
 
 fn store_state(modes: &serde_json::Map<String, Value>, manual: &[String]) {
-    write_controls(modes, manual, &saved_roles());
+    let _ = write_controls(modes, manual, &saved_roles());
 }
 
 /// Fan roles the user picked on the Controls page ("hwmon6/pwm1" → "cpu", …).
@@ -116,15 +116,21 @@ fn saved_roles() -> serde_json::Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn remember_role(id: &str, role: &str) {
+fn remember_role(id: &str, role: &str, superseded: &[String]) -> Result<(), String> {
     let (modes, manual) = saved_state();
     let mut roles = saved_roles();
+    for previous in superseded {
+        roles.remove(previous);
+    }
     if role.is_empty() {
         roles.remove(id);
     } else {
+        // The role was confirmed unclaimed by any other current controller. Don't leave an
+        // offline controller's old override around to reclaim it when that device returns.
+        roles.retain(|_, value| value.as_str() != Some(role));
         roles.insert(id.to_string(), json!(role));
     }
-    write_controls(&modes, &manual, &roles);
+    write_controls(&modes, &manual, &roles).map_err(|_| "Could not save the fan type on this host.".to_string())
 }
 
 fn remember_mode(id: &str, mode: u32) {
@@ -476,6 +482,7 @@ struct FanRecord {
     mode: &'static str,
     role: Option<String>,
     role_saved: Option<String>,
+    role_auto: Option<String>,
 }
 
 /// Fan roles: what a header or pump is, from a kernel label, an lm-sensors label or the user's pick.
@@ -560,10 +567,11 @@ fn resolve_role(
     if stored.is_some() {
         return (stored.clone(), stored);
     }
-    let detected = kernel_label
-        .and_then(classify_label)
-        .or_else(|| config_label.and_then(classify_label));
-    (detected, None)
+    (detect_role(kernel_label, config_label), None)
+}
+
+fn detect_role(kernel_label: Option<&str>, config_label: Option<&str>) -> Option<String> {
+    kernel_label.and_then(classify_label).or_else(|| config_label.and_then(classify_label))
 }
 
 fn fan_title(role: &Option<String>, label: Option<&str>, fallback: String) -> String {
@@ -693,17 +701,21 @@ fn hwmon_index(name: &str) -> u32 {
     name.strip_prefix("hwmon").and_then(|digits| digits.parse().ok()).unwrap_or(u32::MAX)
 }
 
-fn hwmon_fans(fans: &mut Vec<FanRecord>) {
-    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else { return };
+fn hwmon_fans(fans: &mut Vec<FanRecord>) -> Vec<String> {
+    hwmon_fans_at(fans, Path::new("/sys/class/hwmon"), &saved_roles())
+}
+
+fn hwmon_fans_at(fans: &mut Vec<FanRecord>, root: &Path, saved: &serde_json::Map<String, Value>) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+    let start = fans.len();
     let mut devices: Vec<String> = entries
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| parse_hwmon(name).is_some())
         .collect();
     devices.sort_by_key(|name| hwmon_index(name));
-    let saved = saved_roles();
     for name in devices {
-        let directory = hwmon_directory(&name);
+        let directory = root.join(&name);
         let driver = read_trimmed(directory.join("name")).unwrap_or_default();
         let chip = chip_display(&driver);
         let config_labels = sensors_labels(&driver);
@@ -723,11 +735,6 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
             let pwm_value = read_number(directory.join(format!("pwm{pwm}")));
             let enable = read_number(directory.join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
             let tachometer = read_number(directory.join(format!("fan{pwm}_input")));
-            // An unconnected header floats at full duty in automatic mode with a 0 RPM tachometer.
-            // Channels the user set to manual (enable 1) and channels without a tachometer stay visible.
-            if tachometer == Some(0.0) && enable != 1 && pwm_value.unwrap_or(0.0) >= 230.0 {
-                continue;
-            }
             let percent = pwm_value.map(|value| ((value.clamp(0.0, 255.0)) * 100.0 / 255.0).round() as u32);
             let rpm = tachometer.filter(|value| *value > 0.0).map(|value| value.round() as u32);
             let kernel_label = read_trimmed(directory.join(format!("pwm{pwm}_label")))
@@ -735,7 +742,12 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 .or_else(|| read_trimmed(directory.join(format!("fan{pwm}_label"))).filter(|label| !label.is_empty()));
             let config_label = config_labels.get(&pwm);
             let id = format!("{name}/pwm{pwm}");
-            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &saved);
+            let role_auto = detect_role(kernel_label.as_deref(), config_label.map(String::as_str));
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), saved);
+            // A known role remains visible and reserved even if its tachometer stops.
+            if role.is_none() && tachometer == Some(0.0) && enable != 1 && pwm_value.unwrap_or(0.0) >= 230.0 {
+                continue;
+            }
             let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {pwm}"));
             fans.push(FanRecord {
                 id,
@@ -749,6 +761,7 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 mode: if enable == 1 { "manual" } else { "auto" },
                 role,
                 role_saved,
+                role_auto,
             });
         }
         // Fan tachometers without a PWM channel are shown read-only.
@@ -774,16 +787,17 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
             if pwm_channels.contains(&index) {
                 continue;
             }
-            let Some(rpm) = read_number(directory.join(format!("fan{index}_input")))
+            let rpm = read_number(directory.join(format!("fan{index}_input")))
                 .filter(|value| *value > 0.0)
-                .map(|value| value.round() as u32)
-            else {
-                continue;
-            };
+                .map(|value| value.round() as u32);
             let kernel_label = read_trimmed(directory.join(format!("fan{index}_label"))).filter(|label| !label.is_empty());
             let config_label = config_labels.get(&index);
             let id = format!("{name}/fan{index}");
-            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &saved);
+            let role_auto = detect_role(kernel_label.as_deref(), config_label.map(String::as_str));
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), saved);
+            if role.is_none() && rpm.is_none() {
+                continue;
+            }
             let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {index}"));
             fans.push(FanRecord {
                 id,
@@ -793,13 +807,41 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 percent: None,
                 min: None,
                 max: None,
-                rpm: Some(rpm),
+                rpm,
                 mode: "read",
                 role,
                 role_saved,
+                role_auto,
             });
         }
     }
+    normalize_fan_roles(&mut fans[start..])
+}
+
+// Prefer explicit picks, then stable hwmon order for competing detections or legacy picks.
+// Keep the underlying automatic role for the picker, but don't present two owners.
+fn normalize_fan_roles(fans: &mut [FanRecord]) -> Vec<String> {
+    let mut owners = HashMap::new();
+    for (i, fan) in fans.iter().enumerate().filter(|(_, fan)| fan.role_saved.is_some())
+        .chain(fans.iter().enumerate().filter(|(_, fan)| fan.role_saved.is_none()))
+    {
+        if let Some(role) = &fan.role {
+            owners.entry(role.clone()).or_insert(i);
+        }
+    }
+    let mut superseded = Vec::new();
+    for (i, fan) in fans.iter_mut().enumerate() {
+        if fan.role.as_ref().is_some_and(|role| owners.get(role) != Some(&i)) {
+            if fan.role_saved.take().is_some() {
+                superseded.push(fan.id.clone());
+            }
+            fan.role = None;
+            let channel = fan.id.split('/').next_back().unwrap_or_default();
+            let number = channel.trim_start_matches("pwm").trim_start_matches("fan");
+            fan.title = format!("Fan {number}");
+        }
+    }
+    superseded
 }
 
 fn gpu_fans(fans: &mut Vec<FanRecord>) {
@@ -829,6 +871,7 @@ fn gpu_fans(fans: &mut Vec<FanRecord>) {
                         mode,
                         role: None,
                         role_saved: None,
+                        role_auto: None,
                     });
                 }
             }
@@ -851,13 +894,13 @@ pub fn fans_state() -> Value {
             json!({
                 "id": fan.id, "kind": fan.kind, "title": fan.title, "detail": fan.detail,
                 "percent": fan.percent, "min": fan.min, "max": fan.max, "rpm": fan.rpm, "mode": fan.mode,
-                "role": fan.role, "role_saved": fan.role_saved,
+                "role": fan.role, "role_saved": fan.role_saved, "role_auto": fan.role_auto,
             })
         })
         .collect();
     json!({
-        "version": 1, "control": control, "reason": if control { "" } else { control_reason() },
-        "fans": fans,
+        "version": 1, "control": control, "exclusive_fan_roles": true,
+        "reason": if control { "" } else { control_reason() }, "fans": fans,
     })
 }
 
@@ -904,7 +947,27 @@ fn mark_gpu_percent(state: &mut Value, ids: &[String], percent: Option<u32>) {
     }
 }
 
+fn validate_fan_role<'a>(
+    id: &str,
+    role: &str,
+    fans: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    automatic: Option<&str>,
+) -> Result<(), String> {
+    let desired = if role.is_empty() { automatic } else { Some(role) };
+    if let Some(desired) = desired {
+        if fans.into_iter().any(|(other, role)| other != id && role == Some(desired)) {
+            return Err(format!("{} is already assigned to another controller.", role_label(desired).unwrap_or("This fan type")));
+        }
+    }
+    Ok(())
+}
+
+// Keep the role check and write atomic against other requests to this agent. Speed/mode
+// changes share the same controls.json and must not overwrite a concurrent role save.
+static FAN_CHANGE: Mutex<()> = Mutex::new(());
+
 pub fn set_fan(body: &Value) -> Result<Value, String> {
+    let _change = FAN_CHANGE.lock().map_err(|_| "Fan controls are temporarily unavailable.")?;
     // {"id": "hwmon6/pwm1", "role": "cpu" | ""} names a motherboard fan; no root needed.
     if let Some(role) = body.get("role") {
         let role = role.as_str().ok_or("Choose a fan type from the list.")?.trim();
@@ -915,10 +978,15 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         if !id.starts_with("hwmon") {
             return Err("Fan names can only be set for motherboard fans.".to_string());
         }
-        if !collect_fans().iter().any(|fan| fan.id == id && fan.kind != "gpu") {
-            return Err("That fan is no longer available on this host.".to_string());
-        }
-        remember_role(id, role);
+        let mut fans = Vec::new();
+        let superseded = hwmon_fans(&mut fans);
+        let target = fans.iter().find(|fan| fan.id == id)
+            .ok_or_else(|| "That fan is no longer available on this host.".to_string())?;
+        validate_fan_role(
+            id, role, fans.iter().map(|fan| (fan.id.as_str(), fan.role.as_deref())),
+            target.role_auto.as_deref(),
+        )?;
+        remember_role(id, role, &superseded)?;
         return Ok(fans_state());
     }
     let mode = body.get("mode").and_then(Value::as_str).unwrap_or("manual").to_string();
@@ -1119,6 +1187,65 @@ chip "it8728-*"
         let (role, stored) = resolve_role("hwmon6/pwm2", None, Some("CPU Fan"), &saved);
         assert_eq!(role.as_deref(), Some("cpu"));
         assert_eq!(stored, None);
+    }
+
+    #[test]
+    fn each_system_role_is_exclusive_even_via_automatic() {
+        for role in ROLE_CODES {
+            let roles = [("hwmon0/pwm1", Some(role)), ("hwmon0/pwm2", None)];
+            assert!(validate_fan_role("hwmon0/pwm2", role, roles, None).is_err(), "{role}");
+            assert!(validate_fan_role("hwmon0/pwm1", role, roles, None).is_ok(), "{role}");
+            assert!(validate_fan_role("hwmon0/pwm2", "", roles, Some(role)).is_err(), "{role}");
+            assert!(validate_fan_role("hwmon0/pwm1", "", roles, Some(role)).is_ok(), "{role}");
+            assert!(validate_fan_role("hwmon0/pwm2", "", roles, None).is_ok(), "{role}");
+            assert!(validate_fan_role("hwmon0/pwm2", role, [("hwmon0/pwm1", None)], None).is_ok(), "{role}");
+        }
+    }
+
+    #[test]
+    fn stopped_fans_keep_their_detected_or_saved_roles() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("role-fixture-{}", std::process::id()));
+        let dir = root.join("hwmon0");
+        fs::create_dir_all(&dir).unwrap();
+        for (file, value) in [("name", "vast-role-fixture"), ("pwm1", "255"), ("pwm1_enable", "2"),
+            ("fan1_input", "0"), ("fan2_input", "0"), ("fan3_input", "0"), ("fan2_label", "CHA_FAN2")] {
+            fs::write(dir.join(file), value).unwrap();
+        }
+        let mut saved = serde_json::Map::new();
+        saved.insert("hwmon0/pwm1".into(), json!("cpu"));
+        let mut fans = Vec::new();
+        hwmon_fans_at(&mut fans, &root, &saved);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(fans.len(), 2);
+        assert_eq!(fans[0].role.as_deref(), Some("cpu"));
+        assert_eq!(fans[1].role.as_deref(), Some("chassis2"));
+        assert!(fans.iter().all(|fan| fan.rpm.is_none()));
+    }
+
+    #[test]
+    fn competing_labels_and_legacy_overrides_have_one_owner() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("role-duplicate-fixture-{}", std::process::id()));
+        let dir = root.join("hwmon0");
+        fs::create_dir_all(&dir).unwrap();
+        for (file, value) in [("name", "vast-role-fixture"), ("fan1_input", "1200"),
+            ("fan2_input", "1100"), ("fan3_input", "1000"), ("fan1_label", "CPU_FAN"),
+            ("fan2_label", "CPU Fan")] {
+            fs::write(dir.join(file), value).unwrap();
+        }
+        let mut saved = serde_json::Map::new();
+        let mut detected = Vec::new();
+        hwmon_fans_at(&mut detected, &root, &saved);
+        saved.insert("hwmon0/fan2".into(), json!("cpu"));
+        saved.insert("hwmon0/fan3".into(), json!("cpu"));
+        let mut overridden = Vec::new();
+        let superseded = hwmon_fans_at(&mut overridden, &root, &saved);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(superseded, vec!["hwmon0/fan3"]);
+        assert_eq!(detected.iter().map(|f| f.role.as_deref()).collect::<Vec<_>>(), vec![Some("cpu"), None, None]);
+        assert_eq!(detected[1].title, "Fan 2");
+        assert_eq!(detected[1].role_auto.as_deref(), Some("cpu"));
+        assert_eq!(overridden.iter().map(|f| f.role.as_deref()).collect::<Vec<_>>(), vec![None, Some("cpu"), None]);
+        assert!(overridden[2].role_saved.is_none());
     }
 
     #[test]

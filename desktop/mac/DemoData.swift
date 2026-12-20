@@ -120,11 +120,11 @@ enum DemoData {
             FanControl(id: "gpu0/fan0", kind: "gpu", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
             FanControl(id: "gpu0/fan1", kind: "gpu", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
             FanControl(id: "gpu1/fan0", kind: "gpu", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
-            FanControl(id: "hwmon6/pwm1", kind: "pwm", title: "CPU fan", detail: "Nuvoton NCT6798", percent: 55, min: 0, max: 100, rpm: 1120, mode: "auto", role: "cpu"),
-            FanControl(id: "hwmon6/pwm2", kind: "pwm", title: "Chassis fan 1", detail: "Nuvoton NCT6798", percent: 50, min: 0, max: 100, rpm: 980, mode: "auto", role: "chassis1"),
-            FanControl(id: "hwmon6/pwm3", kind: "pwm", title: "Chassis fan 2", detail: "Nuvoton NCT6798", percent: 55, min: 0, max: 100, rpm: 1040, mode: "auto", role: "chassis2"),
-            FanControl(id: "hwmon3/fan1", kind: "rpm", title: "Chipset fan", detail: "ASUS EC", percent: nil, min: 0, max: 100, rpm: 2210, mode: "read", role: "chipset"),
-        ])
+            FanControl(id: "hwmon6/pwm1", kind: "pwm", title: "CPU fan", detail: "Nuvoton NCT6798", percent: 55, min: 0, max: 100, rpm: 1120, mode: "auto", role: "cpu", roleAuto: "cpu"),
+            FanControl(id: "hwmon6/pwm2", kind: "pwm", title: "Chassis fan 1", detail: "Nuvoton NCT6798", percent: 50, min: 0, max: 100, rpm: 980, mode: "auto", role: "chassis1", roleAuto: "chassis1"),
+            FanControl(id: "hwmon6/pwm3", kind: "pwm", title: "Chassis fan 2", detail: "Nuvoton NCT6798", percent: 55, min: 0, max: 100, rpm: 1040, mode: "auto", role: "chassis2", roleAuto: "chassis2"),
+            FanControl(id: "hwmon3/fan1", kind: "rpm", title: "Chipset fan", detail: "ASUS EC", percent: nil, min: 0, max: 100, rpm: 2210, mode: "read", role: "chipset", roleAuto: "chipset"),
+        ], exclusiveFanRoles: true)
     }
 
     static func history(now: Date = Date(), count: Int = 30) -> [Reading] {
