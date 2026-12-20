@@ -148,7 +148,7 @@ def main():
         sudoers = "/etc/sudoers.d/vast-monitor-agent"
         sudo_ok = subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
         if sudo_ok:
-            enable = subprocess.run(["sudo", "-n", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
+            enable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
                                     capture_output=True, text=True, timeout=60)
             assert enable.returncode == 0, enable.stdout + enable.stderr
             assert os.path.exists(helper) and os.stat(helper).st_mode & 0o4000, "control helper not installed setuid"
@@ -156,11 +156,11 @@ def main():
             bad = subprocess.run(["sudo", "-n", helper, "--control", "fan-pwm", "../x", "1", "50"],
                                  capture_output=True, text=True, timeout=30)
             assert bad.returncode != 0 and "Invalid sensor name" in bad.stdout, bad.stdout + bad.stderr
-            disable = subprocess.run(["sudo", "-n", "sh", "./install-user.sh", "--disable-controls"], cwd=stage, env=env,
+            disable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--disable-controls"], cwd=stage, env=env,
                                      capture_output=True, text=True, timeout=60)
             assert disable.returncode == 0, disable.stdout + disable.stderr
             assert not os.path.exists(helper) and not os.path.exists(sudoers), "controls were not disabled"
-            enable = subprocess.run(["sudo", "-n", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
+            enable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
                                     capture_output=True, text=True, timeout=60)
             assert enable.returncode == 0, enable.stdout + enable.stderr
             helper_inode = os.stat(helper).st_ino
