@@ -50,7 +50,7 @@ extension Dashboard {
             } catch is CancellationError {
                 return
             } catch {
-                guard controlsRevision == revision, !Task.isCancelled else { return }
+                guard controlsRevision == revision, !Task.isCancelled, !controlsDragging else { return }
                 controlsRefreshError = error.localizedDescription
             }
         }
@@ -396,7 +396,7 @@ private struct ControlsStatusChip: View {
     }
 
     @ViewBuilder private func row(_ gpu: PowerGPU, control: Bool) -> some View {
-        let busy = store.controlsBusyKey == "power\(gpu.index)"
+        let busy = store.controlsBusy
         let value = drafts[gpu.index] ?? gpu.limit
         let changed = abs(value - gpu.limit) >= 0.5
         let atDefault = abs(gpu.limit - gpu.defaultLimit) < 0.5
@@ -491,6 +491,8 @@ private struct ControlsStatusChip: View {
                 }
                 if !state.exclusiveFanRoles, !otherFans.isEmpty {
                     Text("Update the Vast Monitor agent to change fan types.").font(.caption).foregroundStyle(.secondary)
+                } else if state.exclusiveFanRoles, !otherFans.isEmpty {
+                    Text("Choose a fan name to set its type. Each fan type can be used once per host.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !state.control, !state.reason.isEmpty {
                     Text(state.reason).font(.caption).foregroundStyle(.secondary)
@@ -508,7 +510,7 @@ private struct ControlsStatusChip: View {
     }
 
     @ViewBuilder private func gpuRow(_ index: Int, _ fans: [FanControl], control: Bool) -> some View {
-        let busy = store.controlsBusyKey == "gpu\(index)"
+        let busy = store.controlsBusy
         let manual = fans.contains { $0.mode == "manual" }
         let lower = min(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
         let upper = max(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
@@ -578,7 +580,10 @@ private struct ControlsStatusChip: View {
             ForEach(FanRoles.all) { option in
                 let code = option.code.isEmpty ? fan.roleAuto : option.code
                 let taken = FanRoles.isTaken(code, except: fan.id, in: store.fansState?.fans ?? [])
-                let title = taken ? "\(option.title) (in use)" : option.title
+                let base = option.code.isEmpty
+                    ? (fan.roleAuto.flatMap { FanRoles.label($0) }.map { "Automatic (\($0))" } ?? "Automatic")
+                    : option.title
+                let title = taken ? "\(base) (in use)" : base
                 Button {
                     Task { await store.setFanRole(id: fan.id, role: option.code) }
                 } label: {
@@ -595,7 +600,7 @@ private struct ControlsStatusChip: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .disabled(store.controlsBusyKey == fan.id || store.controlsBusyKey == "role:\(fan.id)")
+        .disabled(store.controlsBusy)
         .help("Identify fan")
     }
 
@@ -623,7 +628,7 @@ private struct ControlsStatusChip: View {
     }
 
     @ViewBuilder private func controlRow(_ fan: FanControl) -> some View {
-        let busy = store.controlsBusyKey == fan.id || store.controlsBusyKey == "role:\(fan.id)"
+        let busy = store.controlsBusy
         let manual = fan.mode == "manual"
         let lower = min(fan.min, fan.max)
         let upper = max(fan.min, fan.max)

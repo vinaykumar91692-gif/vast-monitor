@@ -335,7 +335,7 @@ public sealed partial class MainWindow
         void Update()
         {
             var live = Live(); if (live == null) return;
-            var busy = controlsBusyKey == $"p{index}";
+            var busy = ControlsBusy;
             var draft = powerDraft.TryGetValue(index, out var kept) ? kept : live.Limit;
             meta.Text = PowerMeta(live);
             readout.Text = $"{Math.Round(draft):0} W";
@@ -351,7 +351,7 @@ public sealed partial class MainWindow
             powerDraft[index] = value;
             readout.Text = $"{value:0} W";
             var live = Live();
-            if (live != null) apply.IsEnabled = Math.Abs(value - live.Limit) >= 0.5 && controlsBusyKey != $"p{index}";
+            if (live != null) apply.IsEnabled = Math.Abs(value - live.Limit) >= 0.5 && !ControlsBusy;
         };
         slider.DragStart = () => { controlDragging = true; };
         slider.DragEnd = () => { controlDragging = false; FlushControlsRender(); RefreshControls(); };
@@ -420,6 +420,7 @@ public sealed partial class MainWindow
                 }
             }
             if (!info.ExclusiveFanRoles && otherFans.Count > 0) sp.Children.Add(Ui.T("Update the Vast Monitor agent to change fan types.", 12, fg: Ui.MutedBrush, wrap: true));
+            if (info.ExclusiveFanRoles && otherFans.Count > 0) sp.Children.Add(Ui.T("Choose a fan name to set its type. Each fan type can be used once per host.", 12, fg: Ui.MutedBrush, wrap: true));
             if (!info.Control && info.Reason.Length > 0) sp.Children.Add(Ui.T(info.Reason, 12, fg: Ui.MutedBrush, wrap: true));
             if (controlsError.Length > 0) sp.Children.Add(Ui.T(controlsError, 12, fg: Ui.BadBrush, wrap: true));
         }
@@ -469,12 +470,15 @@ public sealed partial class MainWindow
             var live = Live(); if (live == null) return;
             name.Text = live.Title;
             Avalonia.Automation.AutomationProperties.SetName(button, "Identify " + live.Title);
+            button.IsEnabled = !ControlsBusy;
             foreach (var (code, title, item) in items)
             {
                 var taken = FanRoleTaken(code.Length == 0 ? live.RoleAuto : code, live.Id);
-                var itemTitle = taken ? $"{title} (in use)" : title;
+                var baseTitle = code.Length == 0 && FanRoleLabel(live.RoleAuto ?? "") is { Length: > 0 } auto
+                    ? $"Automatic ({auto})" : title;
+                var itemTitle = taken ? $"{baseTitle} (in use)" : baseTitle;
                 item.Header = (live.RoleSaved ?? "") == code ? "✓ " + itemTitle : itemTitle;
-                item.IsEnabled = !taken;
+                item.IsEnabled = !taken && !ControlsBusy;
             }
         }
         controlsSync.Add(Update);
@@ -534,7 +538,7 @@ public sealed partial class MainWindow
             var upper = Math.Max(current.Max(f => f.Min ?? 0), current.Min(f => f.Max ?? 100));
             var percents = current.Where(f => f.Percent.HasValue).Select(f => f.Percent!.Value).ToList();
             var mean = percents.Count > 0 ? percents.Average() : lower;
-            var busy = controlsBusyKey == draftKey;
+            var busy = ControlsBusy;
             var value = Math.Clamp(fanDraft.TryGetValue(draftKey, out var draft) ? draft : mean, lower, upper);
             slider.Minimum = lower; slider.Maximum = upper;
             if (Math.Abs(slider.Value - value) > 0.01) slider.Value = value;
@@ -636,7 +640,7 @@ public sealed partial class MainWindow
             var manual = live.Mode == "manual";
             var lower = Math.Min(live.Min ?? 0, live.Max ?? 100);
             var upper = Math.Max(live.Min ?? 0, live.Max ?? 100);
-            var busy = controlsBusyKey == id || controlsBusyKey == "role:" + id;
+            var busy = ControlsBusy;
             var value = Math.Clamp(fanDraft.TryGetValue(id, out var draft) ? draft : (live.Percent ?? lower), lower, upper);
             slider.Minimum = lower; slider.Maximum = upper;
             if (Math.Abs(slider.Value - value) > 0.01) slider.Value = value;

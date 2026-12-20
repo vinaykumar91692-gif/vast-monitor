@@ -413,7 +413,9 @@ function render(animate = false) {
  $('#notice').innerHTML = [err, ...(data.errors || [])].filter(Boolean).map(e => '<div>' + esc(e) + '</div>').join('');
  $('#time').textContent = (data.demo ? 'Preview ' : 'Updated ') + new Date(data.timestamp * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
  document.body.classList.toggle('vitals', page === 'vitals' || page === 'controls');
- $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'controls' ? '<section id="controls"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
+ // Keep the Controls section in place on background refreshes: replacing it would detach an active slider.
+ if (page !== 'controls' || !$('#controls'))
+  $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'controls' ? '<section id="controls"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
  if (page === 'machines') bindMachineControls();
  if (page === 'settings') bindSettings();
  if (typeof drawVitals === 'function') drawVitals();

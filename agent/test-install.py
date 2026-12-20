@@ -170,7 +170,7 @@ def main():
             enable = subprocess.run(["sudo", "-n", "env", f"HOME={home}", "sh", "./install-user.sh", "--enable-controls"], cwd=stage, env=env,
                                     capture_output=True, text=True, timeout=60)
             assert enable.returncode == 0, enable.stdout + enable.stderr
-            helper_inode = os.stat(helper).st_ino
+            helper_before = (os.stat(helper).st_ino, os.stat(helper).st_mtime_ns)
 
         before_pid = agent_pid(home)
         assert alive(before_pid), "agent process is not running after install"
@@ -185,6 +185,8 @@ def main():
         assert wait_auth(port), "agent is not answering HTTPS after update"
         if sudo_ok:
             assert os.path.exists(helper) and os.stat(helper).st_mode & 0o4000, "control helper missing after update"
+            helper_after = (os.stat(helper).st_ino, os.stat(helper).st_mtime_ns)
+            assert helper_after != helper_before, "control helper was not refreshed by --update"
 
         remove = subprocess.run(["sh", "./install-user.sh", "--uninstall"], cwd=stage, env=env,
                                 capture_output=True, text=True, timeout=60)

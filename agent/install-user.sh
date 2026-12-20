@@ -199,9 +199,21 @@ if [ "$mode" = update ]; then
     mv -f "$destination.new" "$destination"
 
     restarted=0
-    # Keep the setuid control helper in step with the updated binary.
-    if [ -f "$system_helper" ] && [ "$(id -u)" = 0 ]; then
-        install -m 4755 "$destination" "$system_helper"
+    # Keep the setuid control helper in step with the updated binary, even when the
+    # update runs as the desktop user (passwordless sudo first, then a terminal prompt).
+    if [ -f "$system_helper" ]; then
+        if [ "$(id -u)" = 0 ]; then
+            install -m 4755 "$destination" "$system_helper"
+        elif command -v sudo >/dev/null 2>&1; then
+            if sudo -n install -m 4755 "$destination" "$system_helper" 2>/dev/null; then
+                :
+            elif [ -r /dev/tty ] && sudo -v </dev/tty 2>/dev/null &&
+                 sudo install -m 4755 "$destination" "$system_helper" 2>/dev/null; then
+                :
+            else
+                echo "The Vast Monitor control helper is still the previous version. Refresh it with: sudo install -m 4755 \"$destination\" \"$system_helper\"" >&2
+            fi
+        fi
     fi
     if [ -f "$unit_file" ] && systemctl --user show-environment >/dev/null 2>&1; then
         if [ -n "$bind" ]; then
