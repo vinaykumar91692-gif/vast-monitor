@@ -424,6 +424,8 @@ private struct ControlsStatusChip: View {
         let draftKey = "gpu\(index)"
         let value = min(upper, max(lower, drafts[draftKey] ?? mean))
         let model = fans.first?.detail ?? ""
+        let rpms = fans.compactMap(\.rpm)
+        let rpmText = rpms.isEmpty ? nil : "\(Int((rpms.reduce(0, +) / Double(rpms.count)).rounded())) RPM"
         HStack(spacing: 10) {
             Text(model.isEmpty ? "GPU \(index)" : "GPU \(index) · \(model)").font(.callout.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
@@ -460,6 +462,10 @@ private struct ControlsStatusChip: View {
             }
             Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
+            if showRpm, let rpmText {
+                Text(verbatim: rpmText).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(minWidth: 62, alignment: .trailing)
+            }
         }
     }
 

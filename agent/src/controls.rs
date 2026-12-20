@@ -175,6 +175,21 @@ impl Nvml {
         (get(device, fan, &mut speed) == 0).then_some(speed)
     }
 
+    /// Intended fan speed in RPM (nvmlDeviceGetFanSpeedRPM, Maxwell and newer; None if the driver lacks it).
+    fn fan_speed_rpm(&self, device: NvmlHandle, fan: u32) -> Option<u32> {
+        #[repr(C)]
+        struct FanSpeedInfo {
+            version: u32,
+            fan: u32,
+            speed: u32,
+        }
+        type GetRpm = extern "C" fn(NvmlHandle, *mut FanSpeedInfo) -> c_int;
+        let get: GetRpm = unsafe { self.symbol("nvmlDeviceGetFanSpeedRPM") }?;
+        // nvmlFanSpeedInfo_v1 = sizeof(struct) | (1 << 24)
+        let mut info = FanSpeedInfo { version: 12 | (1 << 24), fan, speed: 0 };
+        (get(device, &mut info) == 0 && info.speed > 0).then_some(info.speed)
+    }
+
     fn fan_range(&self, device: NvmlHandle) -> (u32, u32) {
         type GetRange = extern "C" fn(NvmlHandle, *mut c_uint, *mut c_uint) -> c_int;
         let Some(get): Option<GetRange> = (unsafe { self.symbol("nvmlDeviceGetMinMaxFanSpeed") }) else { return (0, 100) };
@@ -587,7 +602,7 @@ fn gpu_fans(fans: &mut Vec<FanRecord>) {
                         percent: nvml.fan_speed(device, fan),
                         min: Some(low),
                         max: Some(high),
-                        rpm: None,
+                        rpm: nvml.fan_speed_rpm(device, fan),
                         mode,
                     });
                 }
@@ -779,6 +794,11 @@ mod tests {
         assert_eq!(chip_display("asusec"), "ASUS EC");
         assert_eq!(chip_display(""), "Sensors");
         assert_eq!(chip_display("it87"), "It87");
+    }
+
+    #[test]
+    fn nvml_fan_speed_info_version_matches_the_v1_struct() {
+        assert_eq!(12 | (1 << 24), 0x0100_000C);
     }
 
     #[test]

@@ -281,6 +281,7 @@ public sealed partial class MainWindow
         var draftKey = $"gpu{gpuIndex}";
         var value = Math.Clamp(fanDraft.TryGetValue(draftKey, out var draft) ? draft : mean, lower, upper);
         var model = fans.Select(f => f.Detail).FirstOrDefault(d => d.Length > 0) ?? "";
+        var rpms = fans.Where(f => f.Rpm.HasValue).Select(f => f.Rpm!.Value).ToList();
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var title = Ui.T(model.Length > 0 ? $"GPU {gpuIndex} · {model}" : $"GPU {gpuIndex}", 13, FontWeight.Medium);
@@ -288,7 +289,15 @@ public sealed partial class MainWindow
         row.Children.Add(title);
         if (!control)
         {
-            var plain = Ui.T($"{Math.Round(mean):0} %", 13, FontWeight.SemiBold);
+            var plain = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+            plain.Children.Add(Ui.T($"{Math.Round(mean):0} %", 13, FontWeight.SemiBold));
+            if (store.ShowFanRpm && rpms.Count > 0)
+            {
+                var rpmText = Ui.T($"{Math.Round(rpms.Average()):0} RPM", 11.5, fg: Ui.MutedBrush);
+                rpmText.MinWidth = 62;
+                rpmText.TextAlignment = TextAlignment.Right;
+                plain.Children.Add(rpmText);
+            }
             Grid.SetColumn(plain, 1);
             row.Children.Add(plain);
             return row;
@@ -331,6 +340,13 @@ public sealed partial class MainWindow
         right.Children.Add(manualBtn);
         right.Children.Add(Ui.PointerHost(slider));
         right.Children.Add(readout);
+        if (store.ShowFanRpm && rpms.Count > 0)
+        {
+            var rpmText = Ui.T($"{Math.Round(rpms.Average()):0} RPM", 11.5, fg: Ui.MutedBrush);
+            rpmText.MinWidth = 62;
+            rpmText.TextAlignment = TextAlignment.Right;
+            right.Children.Add(rpmText);
+        }
         Grid.SetColumn(right, 1);
         row.Children.Add(right);
         return row;

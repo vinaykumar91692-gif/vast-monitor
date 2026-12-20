@@ -106,9 +106,9 @@ enum DemoData {
 
     static var fansState: FansState {
         FansState(control: true, reason: "", fans: [
-            FanControl(id: "gpu0/fan0", kind: "gpu", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: nil, mode: "auto"),
-            FanControl(id: "gpu0/fan1", kind: "gpu", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: nil, mode: "auto"),
-            FanControl(id: "gpu1/fan0", kind: "gpu", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: nil, mode: "auto"),
+            FanControl(id: "gpu0/fan0", kind: "gpu", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
+            FanControl(id: "gpu0/fan1", kind: "gpu", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
+            FanControl(id: "gpu1/fan0", kind: "gpu", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
             FanControl(id: "hwmon6/pwm1", kind: "pwm", title: "Nuvoton NCT6798 · Fan 1", detail: "", percent: 55, min: 0, max: 100, rpm: 1120, mode: "auto"),
             FanControl(id: "hwmon6/pwm2", kind: "pwm", title: "Nuvoton NCT6798 · Fan 2", detail: "", percent: 50, min: 0, max: 100, rpm: 980, mode: "auto"),
             FanControl(id: "hwmon6/pwm3", kind: "pwm", title: "Nuvoton NCT6798 · Fan 3", detail: "", percent: 55, min: 0, max: 100, rpm: 1040, mode: "auto"),

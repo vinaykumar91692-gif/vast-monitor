@@ -174,9 +174,9 @@ function ctrlSamplePower() {
 }
 function ctrlSampleFans() {
  return {version: 1, control: true, reason: '', fans: [
-  {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: null, mode: 'auto'},
-  {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: null, mode: 'auto'},
-  {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 4090', percent: 54, min: 30, max: 100, rpm: null, mode: 'auto'},
+  {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1450, mode: 'auto'},
+  {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1430, mode: 'auto'},
+  {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 4090', percent: 54, min: 30, max: 100, rpm: 1180, mode: 'auto'},
   {id: 'hwmon6/pwm1', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 1', detail: '', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto'},
   {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 2', detail: '', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto'},
   {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Nuvoton NCT6798 · Fan 3', detail: '', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto'},
@@ -306,8 +306,10 @@ function ctrlFanRow(fan, control) {
 function ctrlGpuGroupRow(index, fans, control) {
  const mean = ctrlGpuMean(fans);
  const model = fans.map(f => f.detail).find(d => d) || '';
+ const rpms = fans.map(f => f.rpm).filter(Number.isFinite);
+ const rpmHtml = settings.showFanRpm !== false && rpms.length ? ctrlFanRpmHtml(rpms.reduce((a, b) => a + b, 0) / rpms.length) : '';
  const info = `<div class="ctrl-info"><b>${esc(model ? `GPU ${index} · ${model}` : `GPU ${index}`)}</b></div>`;
- if (!control) return `<div class="ctrl-row">${info}<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(mean)} %</b></div></div>`;
+ if (!control) return `<div class="ctrl-row">${info}<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(mean)} %</b>${rpmHtml}</div></div>`;
  const manual = fans.some(f => f.mode === 'manual');
  const lower = Math.min(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
  const upper = Math.max(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
@@ -316,7 +318,7 @@ function ctrlGpuGroupRow(index, fans, control) {
   `<button type="button" data-gpu-fan-mode="auto" data-gpu-index="${index}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
   `<button type="button" data-gpu-fan-mode="manual" data-gpu-index="${index}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
   `<input type="range" class="ctrl-range" data-gpu-fan-range="${index}" min="${lower}" max="${upper}" value="${value}" aria-label="GPU ${index} fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
-  `<b class="ctrl-val">${value} %</b></div>`;
+  `<b class="ctrl-val">${value} %</b>${rpmHtml}</div>`;
  return `<div class="ctrl-row" data-gpu-fans="${index}">${info}${ctl}</div>`;
 }
 function ctrlFanCard() {
