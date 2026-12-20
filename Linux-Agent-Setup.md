@@ -21,7 +21,9 @@ curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/ma
 ./install-user.sh --disable-controls    # revoke it again
 ```
 
-`--update` refreshes the helper copy along with the binary, repairs the service unit if it still has `NoNewPrivileges=yes`, and `--uninstall` removes the helper and the sudoers rule. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
+`--update` refreshes the helper copy along with the binary, repairs the service unit if it still has `NoNewPrivileges=yes`, and `--uninstall` removes the helper and the sudoers rule.
+
+Fan names on the Controls page come from whatever the host exposes: hwmon labels (`pwmN_label` / `fanN_label`), or the standard lm-sensors configuration — add a `label` for your board to `/etc/sensors.d/` (for example inside `chip "nct6798-*"` add `label fan1 "CPU Fan"` and `label fan2 "CHA_FAN1"`). A fan's name can also be picked in the app (click the fan name) — that choice is saved in `~/.config/vast-monitor-agent/controls.json` under `fanRoles` and overrides the labels. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
 
 ## Install on Linux
 

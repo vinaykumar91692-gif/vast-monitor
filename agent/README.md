@@ -25,7 +25,7 @@ sudo ./install-user.sh --disable-controls   # revoke it
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 ```
 
-The installer asks for the host’s private IPv4 address, port (default 9455) and a password, installs the release binary to `~/.local/bin/vast-monitor-agent`, creates `~/.config/vast-monitor-agent/` (password, certificate, settings) and starts a systemd user service — or a background process when there is no user systemd session. It prints the Host ID to compare in the app: **Vitals → Connect host → Direct agent**.
+The installer asks for the host’s private IPv4 address, port (default 9455) and a password, installs the release binary to `~/.local/bin/vast-monitor-agent`, creates `~/.config/vast-monitor-agent/` (password, certificate, settings) and starts a systemd user service — or a background process when there is no user systemd session. It prints the Host ID to compare in the app: **Vitals → Connect host → Direct agent**. With the control helper enabled the installer also asks whether to allow GPU power and fan control. Motherboard fans are named from hwmon labels or lm-sensors `label` entries (`/etc/sensors.d/*.conf`); a name picked in the app is stored in `controls.json` (`fanRoles`).
 
 ```sh
 # update the binary and restart, keeping the address, certificate and Host ID

@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use std::collections::HashMap;
 
 pub const HELPER: &str = "/usr/local/libexec/vast-monitor-agent-helper";
 
@@ -90,16 +91,40 @@ fn saved_modes() -> serde_json::Map<String, Value> {
     saved_state().0
 }
 
-fn store_state(modes: &serde_json::Map<String, Value>, manual: &[String]) {
+fn write_controls(modes: &serde_json::Map<String, Value>, manual: &[String], roles: &serde_json::Map<String, Value>) {
     let path = config_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let payload = json!({ "pwmAutoModes": modes, "manual": manual });
+    let payload = json!({ "pwmAutoModes": modes, "manual": manual, "fanRoles": roles });
     let temporary = path.with_extension("json.tmp");
     if fs::write(&temporary, payload.to_string()).is_ok() {
         let _ = fs::rename(&temporary, &path);
     }
+}
+
+fn store_state(modes: &serde_json::Map<String, Value>, manual: &[String]) {
+    write_controls(modes, manual, &saved_roles());
+}
+
+/// Fan roles the user picked on the Controls page ("hwmon6/pwm1" → "cpu", …).
+fn saved_roles() -> serde_json::Map<String, Value> {
+    fs::read(config_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value.get("fanRoles").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+fn remember_role(id: &str, role: &str) {
+    let (modes, manual) = saved_state();
+    let mut roles = saved_roles();
+    if role.is_empty() {
+        roles.remove(id);
+    } else {
+        roles.insert(id.to_string(), json!(role));
+    }
+    write_controls(&modes, &manual, &roles);
 }
 
 fn remember_mode(id: &str, mode: u32) {
@@ -449,6 +474,200 @@ struct FanRecord {
     max: Option<u32>,
     rpm: Option<u32>,
     mode: &'static str,
+    role: Option<String>,
+    role_saved: Option<String>,
+}
+
+/// Fan roles: what a header or pump is, from a kernel label, an lm-sensors label or the user's pick.
+const ROLE_CODES: [&str; 14] = [
+    "cpu", "cpu_opt", "chassis", "chassis1", "chassis2", "chassis3", "chassis4",
+    "aio", "water", "gpu", "chipset", "m2", "vrm", "psu",
+];
+
+fn role_label(role: &str) -> Option<&'static str> {
+    match role {
+        "cpu" => Some("CPU fan"),
+        "cpu_opt" => Some("CPU optional fan"),
+        "chassis" => Some("Chassis fan"),
+        "chassis1" => Some("Chassis fan 1"),
+        "chassis2" => Some("Chassis fan 2"),
+        "chassis3" => Some("Chassis fan 3"),
+        "chassis4" => Some("Chassis fan 4"),
+        "aio" => Some("AIO pump"),
+        "water" => Some("Water pump"),
+        "gpu" => Some("GPU fan"),
+        "chipset" => Some("Chipset fan"),
+        "m2" => Some("M.2 fan"),
+        "vrm" => Some("VRM fan"),
+        "psu" => Some("PSU fan"),
+        _ => None,
+    }
+}
+
+/// Turn a hwmon or lm-sensors label ("CPU Fan", "CHA_FAN1", "AIO_PUMP", "PCH FAN", …) into a role code.
+fn classify_label(label: &str) -> Option<String> {
+    let clean: String = label.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.contains("cpu") {
+        return Some(if clean.contains("opt") { "cpu_opt" } else { "cpu" }.to_string());
+    }
+    if clean.contains("aio") {
+        return Some("aio".to_string());
+    }
+    if clean.contains("pump") || clean.contains("water") {
+        return Some("water".to_string());
+    }
+    if clean.contains("chassis") || clean.starts_with("cha") || clean.contains("case") || clean.contains("sys") {
+        let digits: String = clean.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<String>().chars().rev().collect();
+        if let Ok(number) = digits.parse::<u32>() {
+            if (1..=4).contains(&number) {
+                return Some(format!("chassis{number}"));
+            }
+        }
+        return Some("chassis".to_string());
+    }
+    if clean.contains("gpu") || clean.contains("vga") {
+        return Some("gpu".to_string());
+    }
+    if clean.contains("chipset") || clean.contains("pch") {
+        return Some("chipset".to_string());
+    }
+    if clean.contains("m2") || clean.contains("nvme") {
+        return Some("m2".to_string());
+    }
+    if clean.contains("vrm") || clean.contains("mos") {
+        return Some("vrm".to_string());
+    }
+    if clean.contains("psu") {
+        return Some("psu".to_string());
+    }
+    None
+}
+
+/// hwmon drivers whose fan is the CPU fan without exposing a label.
+fn driver_role(driver: &str) -> Option<&'static str> {
+    match driver {
+        "thinkpad" | "dell_smm" => Some("cpu"),
+        _ => None,
+    }
+}
+
+fn resolve_role(
+    id: &str,
+    kernel_label: Option<&str>,
+    config_label: Option<&str>,
+    driver: &str,
+    saved: &serde_json::Map<String, Value>,
+) -> (Option<String>, Option<String>) {
+    let stored = saved
+        .get(id)
+        .and_then(Value::as_str)
+        .filter(|role| role_label(role).is_some())
+        .map(str::to_string);
+    if stored.is_some() {
+        return (stored.clone(), stored);
+    }
+    let detected = kernel_label
+        .and_then(classify_label)
+        .or_else(|| config_label.and_then(classify_label))
+        .or_else(|| driver_role(driver).map(str::to_string));
+    (detected, None)
+}
+
+fn fan_title(role: &Option<String>, label: Option<&str>, fallback: String) -> String {
+    if let Some(name) = role.as_deref().and_then(role_label) {
+        return name.to_string();
+    }
+    match label.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => text.to_string(),
+        None => fallback,
+    }
+}
+
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    fn go(p: &[u8], n: &[u8]) -> bool {
+        if p.is_empty() {
+            return n.is_empty();
+        }
+        if p[0] == b'*' {
+            return go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..]));
+        }
+        !n.is_empty() && p[0].eq_ignore_ascii_case(&n[0]) && go(&p[1..], &n[1..])
+    }
+    go(pattern.as_bytes(), name.as_bytes())
+}
+
+/// lm-sensors chip blocks use names like "nct6798-*" (chip-bus-address), while hwmon reports "nct6798".
+fn chip_pattern_matches(pattern: &str, chip: &str) -> bool {
+    glob_matches(pattern, chip) || glob_matches(pattern, &format!("{chip}-isa-0290"))
+}
+
+/// Read `label fanN "…"` / `label pwmN "…"` from one lm-sensors config text for a matching chip block.
+fn parse_sensors_config(text: &str, chip: &str, labels: &mut HashMap<u32, String>) {
+    let mut active = false;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("chip") {
+            if rest.starts_with(char::is_whitespace) {
+                active = false;
+                let mut cursor = rest.trim();
+                while let Some(start) = cursor.find('"') {
+                    let Some(end) = cursor[start + 1..].find('"') else { break };
+                    if chip_pattern_matches(&cursor[start + 1..start + 1 + end], chip) {
+                        active = true;
+                    }
+                    cursor = &cursor[start + 1 + end + 1..];
+                }
+                continue;
+            }
+        }
+        if !active {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        if parts.next() != Some("label") {
+            continue;
+        }
+        let rest = parts.next().unwrap_or("").trim();
+        let mut tokens = rest.splitn(2, char::is_whitespace);
+        let attr = tokens.next().unwrap_or("");
+        let value = tokens.next().unwrap_or("").trim().trim_matches('"');
+        let channel = attr
+            .strip_prefix("pwm")
+            .or_else(|| attr.strip_prefix("fan"))
+            .and_then(|digits| digits.parse::<u32>().ok());
+        if let Some(channel) = channel {
+            if (1..=16).contains(&channel) && !value.is_empty() {
+                labels.insert(channel, value.to_string());
+            }
+        }
+    }
+}
+
+/// Labels from the standard lm-sensors configuration (`/etc/sensors3.conf`, then `/etc/sensors.d/*.conf`).
+fn sensors_labels(chip: &str) -> HashMap<u32, String> {
+    let mut labels = HashMap::new();
+    let mut files = vec![PathBuf::from("/etc/sensors3.conf")];
+    if let Ok(entries) = fs::read_dir("/etc/sensors.d") {
+        let mut extra: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().map(|ext| ext == "conf").unwrap_or(false))
+            .collect();
+        extra.sort();
+        files.extend(extra);
+    }
+    for path in files {
+        if let Ok(text) = fs::read_to_string(&path) {
+            parse_sensors_config(&text, chip, &mut labels);
+        }
+    }
+    labels
 }
 
 fn chip_display(name: &str) -> String {
@@ -491,9 +710,12 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
         .filter(|name| parse_hwmon(name).is_some())
         .collect();
     devices.sort_by_key(|name| hwmon_index(name));
+    let saved = saved_roles();
     for name in devices {
         let directory = hwmon_directory(&name);
-        let chip = chip_display(&read_trimmed(directory.join("name")).unwrap_or_default());
+        let driver = read_trimmed(directory.join("name")).unwrap_or_default();
+        let chip = chip_display(&driver);
+        let config_labels = sensors_labels(&driver);
         let Ok(files) = fs::read_dir(&directory) else { continue };
         let mut pwm_channels: Vec<u32> = Vec::new();
         for file in files.flatten() {
@@ -517,19 +739,25 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
             }
             let percent = pwm_value.map(|value| ((value.clamp(0.0, 255.0)) * 100.0 / 255.0).round() as u32);
             let rpm = tachometer.filter(|value| *value > 0.0).map(|value| value.round() as u32);
-            let label = read_trimmed(directory.join(format!("pwm{pwm}_label")))
+            let kernel_label = read_trimmed(directory.join(format!("pwm{pwm}_label")))
                 .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| format!("Fan {pwm}"));
+                .or_else(|| read_trimmed(directory.join(format!("fan{pwm}_label"))).filter(|label| !label.is_empty()));
+            let config_label = config_labels.get(&pwm);
+            let id = format!("{name}/pwm{pwm}");
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &driver, &saved);
+            let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {pwm}"));
             fans.push(FanRecord {
-                id: format!("{name}/pwm{pwm}"),
+                id,
                 kind: "pwm",
-                title: format!("{chip} · {label}"),
-                detail: None,
+                title,
+                detail: Some(chip.clone()),
                 percent,
                 min: Some(0),
                 max: Some(100),
                 rpm,
                 mode: if enable == 1 { "manual" } else { "auto" },
+                role,
+                role_saved,
             });
         }
         // Fan tachometers without a PWM channel are shown read-only.
@@ -561,19 +789,23 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
             else {
                 continue;
             };
-            let label = read_trimmed(directory.join(format!("fan{index}_label")))
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| format!("Fan {index}"));
+            let kernel_label = read_trimmed(directory.join(format!("fan{index}_label"))).filter(|label| !label.is_empty());
+            let config_label = config_labels.get(&index);
+            let id = format!("{name}/fan{index}");
+            let (role, role_saved) = resolve_role(&id, kernel_label.as_deref(), config_label.map(String::as_str), &driver, &saved);
+            let title = fan_title(&role, kernel_label.as_deref().or(config_label.map(String::as_str)), format!("Fan {index}"));
             fans.push(FanRecord {
-                id: format!("{name}/fan{index}"),
+                id,
                 kind: "rpm",
-                title: format!("{chip} · {label}"),
-                detail: None,
+                title,
+                detail: Some(chip.clone()),
                 percent: None,
                 min: None,
                 max: None,
                 rpm: Some(rpm),
                 mode: "read",
+                role,
+                role_saved,
             });
         }
     }
@@ -604,6 +836,8 @@ fn gpu_fans(fans: &mut Vec<FanRecord>) {
                         max: Some(high),
                         rpm: nvml.fan_speed_rpm(device, fan),
                         mode,
+                        role: None,
+                        role_saved: None,
                     });
                 }
             }
@@ -626,6 +860,7 @@ pub fn fans_state() -> Value {
             json!({
                 "id": fan.id, "kind": fan.kind, "title": fan.title, "detail": fan.detail,
                 "percent": fan.percent, "min": fan.min, "max": fan.max, "rpm": fan.rpm, "mode": fan.mode,
+                "role": fan.role, "role_saved": fan.role_saved,
             })
         })
         .collect();
@@ -679,6 +914,22 @@ fn mark_gpu_percent(state: &mut Value, ids: &[String], percent: Option<u32>) {
 }
 
 pub fn set_fan(body: &Value) -> Result<Value, String> {
+    // {"id": "hwmon6/pwm1", "role": "cpu" | ""} names a motherboard fan; no root needed.
+    if let Some(role) = body.get("role").and_then(Value::as_str) {
+        let role = role.trim();
+        if !role.is_empty() && !ROLE_CODES.contains(&role) {
+            return Err("Choose a fan type from the list.".to_string());
+        }
+        let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
+        if !id.starts_with("hwmon") {
+            return Err("Fan names can only be set for motherboard fans.".to_string());
+        }
+        if !collect_fans().iter().any(|fan| fan.id == id && fan.kind != "gpu") {
+            return Err("That fan is no longer available on this host.".to_string());
+        }
+        remember_role(id, role);
+        return Ok(fans_state());
+    }
     let mode = body.get("mode").and_then(Value::as_str).unwrap_or("manual").to_string();
     if mode != "manual" && mode != "auto" {
         return Err("Choose automatic or manual fan control.".to_string());
@@ -799,6 +1050,95 @@ mod tests {
     #[test]
     fn nvml_fan_speed_info_version_matches_the_v1_struct() {
         assert_eq!(12 | (1 << 24), 0x0100_000C);
+    }
+
+    #[test]
+    fn labels_classify_into_fan_roles() {
+        assert_eq!(classify_label("CPU Fan").as_deref(), Some("cpu"));
+        assert_eq!(classify_label("cpu_fan").as_deref(), Some("cpu"));
+        assert_eq!(classify_label("CPU_OPT").as_deref(), Some("cpu_opt"));
+        assert_eq!(classify_label("CPU Optional Fan").as_deref(), Some("cpu_opt"));
+        assert_eq!(classify_label("CHA_FAN1").as_deref(), Some("chassis1"));
+        assert_eq!(classify_label("Chassis Fan 2").as_deref(), Some("chassis2"));
+        assert_eq!(classify_label("System Fan #3").as_deref(), Some("chassis3"));
+        assert_eq!(classify_label("Sys Fan").as_deref(), Some("chassis"));
+        assert_eq!(classify_label("AIO_PUMP").as_deref(), Some("aio"));
+        assert_eq!(classify_label("W_PUMP+").as_deref(), Some("water"));
+        assert_eq!(classify_label("PCH_FAN").as_deref(), Some("chipset"));
+        assert_eq!(classify_label("M.2_FAN").as_deref(), Some("m2"));
+        assert_eq!(classify_label("VRM Fan").as_deref(), Some("vrm"));
+        assert_eq!(classify_label("GPU Fan").as_deref(), Some("gpu"));
+        assert_eq!(classify_label("PSU fan").as_deref(), Some("psu"));
+        assert_eq!(classify_label("Chipset").as_deref(), Some("chipset"));
+        assert_eq!(classify_label("Fan 1"), None);
+    }
+
+    #[test]
+    fn role_labels_cover_every_code() {
+        for code in ROLE_CODES {
+            assert!(role_label(code).is_some(), "missing label for {code}");
+        }
+        assert_eq!(role_label("chassis1"), Some("Chassis fan 1"));
+        assert!(role_label("nope").is_none());
+    }
+
+    #[test]
+    fn glob_matches_chip_patterns() {
+        assert!(chip_pattern_matches("nct6798-*", "nct6798"));
+        assert!(chip_pattern_matches("nct6798*", "nct6798"));
+        assert!(chip_pattern_matches("nct6798", "nct6798"));
+        assert!(glob_matches("*6798", "nct6798"));
+        assert!(glob_matches("nct6798", "nct6798"));
+        assert!(!glob_matches("nct6775-*", "nct6798"));
+        assert!(!glob_matches("it87*", "nct6798"));
+    }
+
+    #[test]
+    fn sensors_config_labels_apply_to_matching_chip_only() {
+        let text = r#"
+chip "nct6775-*" "nct6798-*"
+    label fan1 "CPU Fan"
+    label pwm2 "CHA_FAN1"
+    label temp1 "System"
+    ignore fan3
+
+chip "it8728-*"
+    label fan1 "SYSFAN"
+"#;
+        let mut labels = HashMap::new();
+        parse_sensors_config(text, "nct6798", &mut labels);
+        assert_eq!(labels.get(&1).map(String::as_str), Some("CPU Fan"));
+        assert_eq!(labels.get(&2).map(String::as_str), Some("CHA_FAN1"));
+        assert_eq!(labels.get(&3), None);
+        let mut other = HashMap::new();
+        parse_sensors_config(text, "it8728", &mut other);
+        assert_eq!(other.get(&1).map(String::as_str), Some("SYSFAN"));
+        let mut none = HashMap::new();
+        parse_sensors_config(text, "k10temp", &mut none);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn saved_role_overrides_labels() {
+        let mut saved = serde_json::Map::new();
+        saved.insert("hwmon6/pwm1".to_string(), json!("cpu"));
+        let (role, stored) = resolve_role("hwmon6/pwm1", Some("CHA_FAN1"), None, "nct6798", &saved);
+        assert_eq!(role.as_deref(), Some("cpu"));
+        assert_eq!(stored.as_deref(), Some("cpu"));
+        let (role, stored) = resolve_role("hwmon6/pwm2", None, Some("CPU Fan"), "nct6798", &saved);
+        assert_eq!(role.as_deref(), Some("cpu"));
+        assert_eq!(stored, None);
+        let (role, _) = resolve_role("hwmon6/pwm3", None, None, "thinkpad", &saved);
+        assert_eq!(role.as_deref(), Some("cpu"));
+        let (role, _) = resolve_role("hwmon6/pwm3", None, None, "nct6798", &saved);
+        assert_eq!(role, None);
+    }
+
+    #[test]
+    fn fan_title_prefers_role_then_label_then_number() {
+        assert_eq!(fan_title(&Some("chassis1".to_string()), Some("CHA_FAN1"), "Fan 1".into()), "Chassis fan 1");
+        assert_eq!(fan_title(&None, Some("Header 4"), "Fan 4".into()), "Header 4");
+        assert_eq!(fan_title(&None, None, "Fan 4".into()), "Fan 4");
     }
 
     #[test]

@@ -17,7 +17,8 @@ public sealed partial class MainWindow
     PowerInfo? powerInfo;
     FansInfo? fansInfo;
     string controlsError = "";
-    bool controlsBusy, controlDragging, controlsLoading;
+    string controlsBusyKey = "";
+    bool controlDragging, controlsLoading;
     DateTime controlsFetched = DateTime.MinValue;
     readonly Dictionary<int, double> powerDraft = new();
     readonly Dictionary<string, double> fanDraft = new();
@@ -55,7 +56,7 @@ public sealed partial class MainWindow
             if (existing != null) store.Hosts.Remove(existing);
         }
         host = null; hostInfo = null; reading = null; hostError = null;
-        powerInfo = null; fansInfo = null; controlsError = ""; controlsBusy = false; controlDragging = false;
+        powerInfo = null; fansInfo = null; controlsError = ""; controlsBusyKey = ""; controlDragging = false; controlsSync.Clear(); controlsSignature = "";
         controlsFetched = DateTime.MinValue; powerDraft.Clear(); fanDraft.Clear();
         pollTimer?.Stop();
         vitalsHistory.Clear();

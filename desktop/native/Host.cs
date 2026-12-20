@@ -48,6 +48,7 @@ public sealed class FanInfo
 {
     public string Id = "", Kind = "", Title = "", Detail = "", Mode = "read";
     public double? Percent, Min, Max, Rpm;
+    public string? Role, RoleSaved;
     public bool Controllable => Kind != "rpm";
 }
 
@@ -175,6 +176,8 @@ public sealed class HostClient
                     Min = Json.Num(Json.Field(item, "min")) ?? 0,
                     Max = Json.Num(Json.Field(item, "max")) ?? 100,
                     Rpm = Json.Num(Json.Field(item, "rpm")),
+                    Role = (Json.Field(item, "role") as JsonValue)?.TryGetValue<string>(out var role) == true ? role : null,
+                    RoleSaved = (Json.Field(item, "role_saved") as JsonValue)?.TryGetValue<string>(out var saved) == true ? saved : null,
                 });
             }
         return info;

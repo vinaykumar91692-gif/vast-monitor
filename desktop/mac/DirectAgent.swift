@@ -296,6 +296,8 @@ struct FanControl: Identifiable, Sendable {
     let max: Double
     let rpm: Double?
     let mode: String
+    var role: String? = nil
+    var roleSaved: String? = nil
     var controllable: Bool { kind != "rpm" }
 }
 
@@ -311,7 +313,8 @@ struct FansState: Sendable {
             guard !id.isEmpty else { return nil }
             return FanControl(id: id, kind: text(item["kind"]), title: text(item["title"]), detail: text(item["detail"]),
                               percent: number(item["percent"]), min: number(item["min"]) ?? 0, max: number(item["max"]) ?? 100,
-                              rpm: number(item["rpm"]), mode: text(item["mode"]))
+                              rpm: number(item["rpm"]), mode: text(item["mode"]),
+                              role: item["role"] as? String, roleSaved: item["role_saved"] as? String)
         }
         return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans)
     }
