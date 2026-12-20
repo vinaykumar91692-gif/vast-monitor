@@ -77,11 +77,17 @@ if [ "$mode" = enable ] || [ "$mode" = disable ]; then
         if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
     }
     if [ "$mode" = enable ]; then
-        # May run through sudo: resolve the installing account's home and name.
+        # May run through sudo: keep the caller's HOME when it holds the agent, else use SUDO_USER's home.
         source_user="${SUDO_USER:-$(id -un)}"
-        source_home=$(getent passwd "$source_user" 2>/dev/null | cut -d: -f6 || true)
-        [ -n "$source_home" ] || source_home="$HOME"
+        source_home="${HOME:-}"
         source_binary="$source_home/.local/bin/vast-monitor-agent"
+        if [ ! -x "$source_binary" ] && [ -n "${SUDO_USER:-}" ]; then
+            fallback_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)
+            if [ -n "$fallback_home" ] && [ -x "$fallback_home/.local/bin/vast-monitor-agent" ]; then
+                source_home="$fallback_home"
+                source_binary="$source_home/.local/bin/vast-monitor-agent"
+            fi
+        fi
         if [ ! -x "$source_binary" ]; then
             echo "Install the Vast Monitor agent first." >&2
             exit 1
