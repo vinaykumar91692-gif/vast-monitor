@@ -274,6 +274,7 @@ public static class Ico
     public const string Trend = "M23 6l-9.5 9.5-5-5L1 18M17 6h6v6";
     public const string Ellipsis = "M5 12h.01M12 12h.01M19 12h.01";
     public const string Fan = "M12 12c0-3 1.5-6 4.5-6 1.7 0 3 1.3 3 3 0 3-3 3-7.5 3zM12 12c3 0 6 1.5 6 4.5 0 1.7-1.3 3-3 3-3 0-3-3-3-7.5zM12 12c0 3-1.5 6-4.5 6-1.7 0-3-1.3-3-3 0-3 3-3 7.5-3zM12 12c-3 0-6-1.5-6-4.5C6 5.8 7.3 4.5 9 4.5c3 0 3 3 3 7.5z";
+    public const string Sliders = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6";
 }
 
 /// <summary>Daily earnings bars — fat rounded bars, light fill, last bar emphasised, hover readout.</summary>

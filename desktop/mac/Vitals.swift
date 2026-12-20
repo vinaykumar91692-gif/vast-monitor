@@ -97,7 +97,6 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                 gpuSection
                 storageSection
                 sensorsSection
-                fansSection
                 dockerSection
             }
         }
@@ -106,15 +105,6 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
             gpu = nil
             temperature = nil
             fan = nil
-        }
-        .task(id: store.vitalsSource.map { $0.label + $0.address }) {
-            guard store.vitalsSource != nil else { return }
-            await store.loadControls()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
-                if Task.isCancelled { return }
-                await store.loadControls()
-            }
         }
     }
 
@@ -233,14 +223,6 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                           gpuSeries { $0.gpuTemperature($1) })
                 }
             }
-            PowerLimitsCard(store: store)
-        }
-    }
-
-    private var fansSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            SectionLabel(title: "Fans", icon: "fanblades")
-            FansCard(store: store)
         }
     }
 

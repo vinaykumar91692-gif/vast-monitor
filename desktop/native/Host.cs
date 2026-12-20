@@ -192,12 +192,7 @@ public sealed class HostClient
 
     public async Task<FansInfo> FansAsync() => ParseFans(await AgentSendAsync(HttpMethod.Get, "fans", null));
 
-    public async Task<FansInfo> SetFanAsync(string id, string mode, double? percent = null)
-    {
-        var body = new JsonObject { ["id"] = id, ["mode"] = mode };
-        if (percent is { } value) body["percent"] = Math.Round(value);
-        return ParseFans(await AgentSendAsync(HttpMethod.Post, "fans", body));
-    }
+    public async Task<FansInfo> SetFanAsync(JsonObject body) => ParseFans(await AgentSendAsync(HttpMethod.Post, "fans", body));
 
     async Task ConnectAgentAsync(string password)
     {

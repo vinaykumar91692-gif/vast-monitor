@@ -3,13 +3,14 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", machines = "Machines", vitals = "Vitals", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
+    case overview = "Overview", machines = "Machines", vitals = "Vitals", controls = "Controls", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
         case .machines: return "server.rack"
         case .vitals: return "waveform.path.ecg"
+        case .controls: return "slider.horizontal.3"
         case .earnings: return "chart.bar"
         case .alerts: return "bell"
         case .settings: return "gearshape"
@@ -243,8 +244,10 @@ enum Page: String, CaseIterable, Identifiable {
     }
     func refreshCurrentPage() async {
         if page == .settings { return }
-        if page == .vitals {
-            if vitalsSource == nil { await restoreVitals() } else { await updateHistory(); await loadControls() }
+        if page == .controls {
+            if vitalsSource == nil { await restoreVitals() } else { await loadControls() }
+        } else if page == .vitals {
+            if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
         } else if connected {
             if page == .machines { await refreshMachines() }
             else { await refresh(forcePayout: true) }
@@ -601,7 +604,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func export() {
-        guard page != .settings, page != .vitals else { return }
+        guard page != .settings, page != .vitals, page != .controls else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = "Vast-\(page.rawValue)-\(moneyUnit).csv"

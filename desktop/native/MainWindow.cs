@@ -156,6 +156,7 @@ public sealed partial class MainWindow : Window
         foreach (var (key, label, icon) in new[]
                  {
                      ("overview", "Overview", Ico.Grid), ("machines", "Machines", Ico.Monitor), ("vitals", "Vitals", Ico.Pulse),
+                     ("controls", "Controls", Ico.Sliders),
                      ("earnings", "Earnings", Ico.Bars), ("alerts", "Alerts", Ico.Bell), ("settings", "Settings", Ico.Gear)
                  })
         {
@@ -222,7 +223,7 @@ public sealed partial class MainWindow : Window
         var refreshCap = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(3), BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1) };
         refreshCap.Child = IconBtn(Ico.Refresh, () =>
         {
-            if (page == "vitals") { _ = PollAsync(); _ = LoadControlsAsync(true); }
+            if (page == "controls") { _ = PollAsync(); _ = LoadControlsAsync(true); }
             else _ = RefreshAsync();
         }, "Refresh");
         actions.Children.Add(refreshCap);
@@ -381,7 +382,7 @@ public sealed partial class MainWindow : Window
     {
         page = next;
         animatePage = true;
-        if (next == "vitals" && host != null && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+        if (next == "controls" && host != null && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
             (DateTime.Now - controlsFetched).TotalSeconds >= 15)
             _ = LoadControlsAsync();
         Render();
@@ -428,8 +429,8 @@ public sealed partial class MainWindow : Window
                 }
             }
             RefreshNotifyButton();
-            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
-            var filters = page != "vitals" && page != "settings";
+            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "controls" => "Controls", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
+            var filters = page != "vitals" && page != "controls" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
             accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
             var mode = snap == null ? "" : demo ? "Sample data" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
@@ -456,6 +457,7 @@ public sealed partial class MainWindow : Window
                 case "earnings": BuildEarnings(); break;
                 case "alerts": BuildAlerts(); break;
                 case "vitals": BuildVitals(); break;
+                case "controls": BuildControls(); break;
                 case "settings": BuildSettings(); break;
             }
             if (enter)
@@ -1438,7 +1440,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { hostError = ex.Message; }
         EvaluateAlerts();
-        if (page == "vitals" && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+        if (page == "controls" && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
             (DateTime.Now - controlsFetched).TotalSeconds >= 15)
             _ = LoadControlsAsync();
         if (controlDragging) return;

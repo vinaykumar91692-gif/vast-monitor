@@ -26,7 +26,8 @@ settings: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 
  refresh:'M20 10A8 8 0 0 0 6 6L3 9m0-6v6h6 M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
  export:'M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5',
  close:'M6 6l12 12M18 6L6 18',
- bell:'M6 17h12l-1.5-3V10a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0'
+ bell:'M6 17h12l-1.5-3V10a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
+ controls:'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'
 };
 const icon = (k, size = 18) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k] || ''}"/></svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,7 +42,7 @@ const money = (v, precision = 2) => displayMoney(convert(v), precision);
 const hourly = v => v == null ? '—' : money(v, inr() ? 2 : 3);
 const total = a => a?.length ? a.reduce((s, v) => s + (v || 0), 0) : null;
 const labels = ['GPU rental', 'Storage', 'Bandwidth'];
-const titles = {overview: 'Host overview', machines: 'Machines', vitals: 'Vitals', earnings: 'Earnings', alerts: 'Alerts', settings: 'Settings'};
+const titles = {overview: 'Host overview', machines: 'Machines', vitals: 'Vitals', controls: 'Controls', earnings: 'Earnings', alerts: 'Alerts', settings: 'Settings'};
 const zeroPad = n => String(n).padStart(2, '0');
 const date = (day, full = false) => new Date(day * 86400000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: full ? 'numeric' : undefined, timeZone: 'UTC'});
 const utcDate = ts => new Date(ts * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
@@ -411,11 +412,12 @@ function render(animate = false) {
  $('#connect').innerHTML = icon('key', 15) + (data.demo ? 'Connect Vast.ai' : 'Account #' + esc(data.uid));
  $('#notice').innerHTML = [err, ...(data.errors || [])].filter(Boolean).map(e => '<div>' + esc(e) + '</div>').join('');
  $('#time').textContent = (data.demo ? 'Preview ' : 'Updated ') + new Date(data.timestamp * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
- document.body.classList.toggle('vitals', page === 'vitals');
- $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
+ document.body.classList.toggle('vitals', page === 'vitals' || page === 'controls');
+ $('#page').innerHTML = page === 'vitals' ? '<section id="vitals"></section>' : page === 'controls' ? '<section id="controls"></section>' : page === 'overview' ? overview() : page === 'earnings' ? earningsPage() : page === 'machines' ? machinesPage() : page === 'settings' ? settingsPage() : alertsPage();
  if (page === 'machines') bindMachineControls();
  if (page === 'settings') bindSettings();
  if (typeof drawVitals === 'function') drawVitals();
+ if (typeof drawControls === 'function') drawControls();
  if (animate || previous !== page) revealPage(previous !== page, Boolean(previous));
  evaluateAlerts();
  $('#export').title = 'Export ' + (page === 'alerts' ? 'alerts' : page === 'earnings' ? 'daily earnings' : 'machines') + ' as CSV';
@@ -460,6 +462,7 @@ access.onclose = () => $('#secret').value = '';
 access.oncancel = e => { if (busy) e.preventDefault(); };
 $('#access form').onsubmit = e => { e.preventDefault(); request('connect'); };
 $('#refresh').onclick = () => {
+ if (page === 'controls') { if (typeof ctrlLoad === 'function') ctrlLoad(true); return; }
  if (page !== 'vitals') request();
  if ((page === 'vitals' || page === 'overview') && typeof hubRequest === 'function') hubRequest();
 };
@@ -503,7 +506,7 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0};
+const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0, showFanRpm: true};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }

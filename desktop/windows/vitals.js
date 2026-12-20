@@ -70,7 +70,9 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', stopFeed);
 setInterval(() => {
- if (document.hidden || !['overview', 'vitals'].includes(page)) return;
+ if (document.hidden) return;
+ if (page === 'controls') { if (hub && !hubBusy) ctrlLoad(); return; }
+ if (!['overview', 'vitals'].includes(page)) return;
  if (stream && Date.now() - Math.max(streamStarted, (latestTick?.updated ?? 0) * 1000) > 17000) {
   stopFeed();
   retryAt = Date.now() + 15000;
@@ -197,24 +199,36 @@ async function ctrlLoad(force = false) {
   ctrlError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
  } finally {
   ctrlLoading = false;
-  if (!document.hidden) drawVitals();
+  ctrlRefreshViews();
  }
+}
+function ctrlRefreshViews() {
+ if (document.hidden) return;
+ if ($('#vitals') || $('#miniVitals')) drawVitals();
+ if ($('#controls')) drawControls();
 }
 function ctrlApplySample(action, body) {
  if (action === 'power' && ctrlPower) {
   const gpu = ctrlPower.gpus.find(g => g.index === body.index);
   if (gpu) gpu.limit = body.default ? gpu.default : body.watts;
  } else if (action === 'fans' && ctrlFans) {
-  const fan = ctrlFans.fans.find(f => f.id === body.id);
-  if (fan) { fan.mode = body.mode; if (body.mode === 'manual') fan.percent = body.percent; }
+  ctrlFans.fans.forEach(fan => {
+   if (body.group === 'gpu' ? fan.kind === 'gpu' : fan.id === body.id) {
+    fan.mode = body.mode;
+    if (body.mode === 'manual') fan.percent = body.percent;
+   }
+  });
  }
+}
+function ctrlDraftKey(body) {
+ return body.group === 'gpu' ? 'gpu' : body.id;
 }
 async function ctrlSend(action, body) {
  if (ctrlBusy) return;
  if (preview) {
   ctrlApplySample(action, body);
-  if (action === 'power') delete ctrlPowerDraft[body.index]; else delete ctrlFanDraft[body.id];
-  drawVitals();
+  if (action === 'power') delete ctrlPowerDraft[body.index]; else delete ctrlFanDraft[ctrlDraftKey(body)];
+  ctrlRefreshViews();
   return;
  }
  if (!hub || hub.source !== 'agent') return;
@@ -222,13 +236,13 @@ async function ctrlSend(action, body) {
  try {
   const result = await postHub(action, body);
   if (action === 'power') { ctrlPower = result; delete ctrlPowerDraft[body.index]; }
-  else { ctrlFans = result; delete ctrlFanDraft[body.id]; }
+  else { ctrlFans = result; delete ctrlFanDraft[ctrlDraftKey(body)]; }
   ctrlError = '';
  } catch (error) {
   ctrlError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
  } finally {
   ctrlBusy = false;
-  drawVitals();
+  ctrlRefreshViews();
  }
 }
 function ctrlPowerCard() {
@@ -255,34 +269,73 @@ function ctrlPowerCard() {
  }
  return `<div class="ctrl-card"><div class="ctrl-head"><h3>GPU power limits</h3>${ctrlBusy ? '<small class="hint">Applying…</small>' : ''}</div>${body}</div>`;
 }
+function ctrlFanRpmHtml(rpm) {
+ return Number.isFinite(rpm) ? `<span class="ctrl-rpm">${Math.round(rpm)} RPM</span>` : '';
+}
+function ctrlFanReadout(fan) {
+ const showRpm = settings.showFanRpm !== false;
+ const info = `<div class="ctrl-info"><b>${esc(fan.title)}</b>${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
+ const ctl = `<div class="ctrl-ctl">${Number.isFinite(fan.percent) ? `<b class="ctrl-val">${Math.round(fan.percent)} %</b>` : ''}${showRpm ? ctrlFanRpmHtml(fan.rpm) : ''}</div>`;
+ return `<div class="ctrl-row">${info}${ctl}</div>`;
+}
+function ctrlFanRow(fan, control) {
+ const showRpm = settings.showFanRpm !== false;
+ const info = `<div class="ctrl-info"><b>${esc(fan.title)}</b>${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
+ const rpm = showRpm ? ctrlFanRpmHtml(fan.rpm) : '';
+ let ctl;
+ if (fan.kind === 'rpm') {
+  ctl = `<div class="ctrl-ctl"><span class="hint">Read only</span>${Number.isFinite(fan.rpm) ? `<b class="ctrl-val">${Math.round(fan.rpm)} RPM</b>` : ''}</div>`;
+ } else if (!control) {
+  ctl = `<div class="ctrl-ctl">${Number.isFinite(fan.percent) ? `<b class="ctrl-val">${Math.round(fan.percent)} %</b>` : ''}${rpm}</div>`;
+ } else {
+  const value = Math.round(ctrlFanDraft[fan.id] ?? fan.percent ?? fan.min ?? 0);
+  const manual = fan.mode === 'manual';
+  ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="${esc(fan.title)} mode">` +
+   `<button type="button" data-fan-mode="auto" data-fan-id="${esc(fan.id)}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
+   `<button type="button" data-fan-mode="manual" data-fan-id="${esc(fan.id)}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
+   `<input type="range" class="ctrl-range" data-fan-range="${esc(fan.id)}" min="${fan.min ?? 0}" max="${fan.max ?? 100}" step="5" value="${value}" aria-label="${esc(fan.title)} speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
+   `<b class="ctrl-val">${value} %</b>${rpm}</div>`;
+ }
+ return `<div class="ctrl-row">${info}${ctl}</div>`;
+}
+function ctrlGpuGroupRow(fans) {
+ const manual = fans.some(f => f.mode === 'manual');
+ const lower = Math.min(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
+ const upper = Math.max(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
+ const percents = fans.map(f => f.percent).filter(Number.isFinite);
+ const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
+ const value = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
+ const gpuCount = new Set(fans.map(f => String(f.title).split(' · ')[0])).size;
+ const info = `<div class="ctrl-info"><b>GPU fans</b><small>${fans.length} fan${fans.length === 1 ? '' : 's'} · ${gpuCount} GPU${gpuCount === 1 ? '' : 's'}</small></div>`;
+ const ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="GPU fan mode">` +
+  `<button type="button" data-gpu-fan-mode="auto" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
+  `<button type="button" data-gpu-fan-mode="manual" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
+  `<input type="range" class="ctrl-range" data-gpu-fan-range min="${lower}" max="${upper}" step="5" value="${value}" aria-label="GPU fan speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
+  `<b class="ctrl-val">${value} %</b></div>`;
+ return `<div class="ctrl-row" data-gpu-fans>${info}${ctl}</div>`;
+}
 function ctrlFanCard() {
  const beszel = !preview && hub && hub.source !== 'agent';
+ const showRpm = settings.showFanRpm !== false;
+ const toggle = `<span class="ctrl-head-opt"><span class="hint">Show RPM</span><button type="button" class="ctrl-btn${showRpm ? ' primary' : ''}" data-fan-rpm-toggle aria-pressed="${showRpm}" aria-label="Show RPM">${showRpm ? 'On' : 'Off'}</button></span>`;
  let body;
  if (beszel) body = '<p class="hint ctrl-note">Power and fan controls need a Direct agent host.</p>';
  else if (!ctrlFans) body = `<p class="hint ctrl-note">${esc(ctrlError || 'Reading host fans…')}</p>`;
  else if (!ctrlFans.fans?.length) body = '<p class="hint ctrl-note">No fan sensors reported.</p>';
  else {
   const control = ctrlFans.control;
-  const rows = ctrlFans.fans.map(fan => {
-   const info = `<div class="ctrl-info"><b>${esc(fan.title)}</b>${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
-   let ctl;
-   if (fan.kind === 'rpm') ctl = '<div class="ctrl-ctl"><span class="hint">Read only</span></div>';
-   else if (!control) ctl = `<div class="ctrl-ctl"><b class="ctrl-val">${Number.isFinite(fan.percent) ? Math.round(fan.percent) + ' %' : '—'}</b></div>`;
-   else {
-    const value = Math.round(ctrlFanDraft[fan.id] ?? fan.percent ?? fan.min ?? 0);
-    const manual = fan.mode === 'manual';
-    ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="${esc(fan.title)} mode">` +
-     `<button type="button" data-fan-mode="auto" data-fan-id="${esc(fan.id)}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
-     `<button type="button" data-fan-mode="manual" data-fan-id="${esc(fan.id)}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
-     `<input type="range" class="ctrl-range" data-fan-range="${esc(fan.id)}" min="${fan.min ?? 0}" max="${fan.max ?? 100}" step="5" value="${value}" aria-label="${esc(fan.title)} speed"${manual && !ctrlBusy ? '' : ' disabled'}>` +
-     `<b class="ctrl-val">${value} %</b></div>`;
-   }
-   return `<div class="ctrl-row">${info}${ctl}</div>`;
-  }).join('');
-  body = rows + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
+  const gpuFans = ctrlFans.fans.filter(f => f.kind === 'gpu');
+  const otherFans = ctrlFans.fans.filter(f => f.kind !== 'gpu');
+  const parts = [];
+  if (gpuFans.length) {
+   if (control) parts.push(ctrlGpuGroupRow(gpuFans));
+   gpuFans.forEach(fan => parts.push(ctrlFanReadout(fan)));
+  }
+  otherFans.forEach(fan => parts.push(ctrlFanRow(fan, control)));
+  body = parts.join('') + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
    (ctrlError ? `<p class="hint ctrl-note ctrl-error">${esc(ctrlError)}</p>` : '');
  }
- return `<div class="ctrl-card">${body}</div>`;
+ return `<div class="ctrl-card"><div class="ctrl-head"><h3>Fans</h3>${ctrlBusy ? '<small class="hint">Applying…</small>' : ''}${toggle}</div>${body}</div>`;
 }
 function ctrlSyncRanges(box) {
  box.querySelectorAll('input[data-power-range]').forEach(el => {
@@ -293,6 +346,47 @@ function ctrlSyncRanges(box) {
   const fan = ctrlFans?.fans?.find(f => f.id === el.dataset.fanRange);
   if (fan) el.value = String(Math.round(ctrlFanDraft[fan.id] ?? fan.percent ?? fan.min ?? 0));
  });
+ const group = box.querySelector('input[data-gpu-fan-range]');
+ if (group && ctrlFans) {
+  const fans = ctrlFans.fans.filter(f => f.kind === 'gpu');
+  if (fans.length) {
+   const percents = fans.map(f => f.percent).filter(Number.isFinite);
+   const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : Number(group.min);
+   group.value = String(Math.round(Math.min(Number(group.max), Math.max(Number(group.min), ctrlFanDraft.gpu ?? mean))));
+  }
+ }
+}
+function drawControls() {
+ const box = $('#controls');
+ if (!box) return;
+ if (ctrlDragging) return;
+ if (preview) {
+  if (!ctrlPower) ctrlPower = ctrlSamplePower();
+  if (!ctrlFans) ctrlFans = ctrlSampleFans();
+ } else if (hub) ctrlLoad();
+ const selected = hosts.find(host => host.id === selectedHost);
+ const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
+ const status = preview ? 'Sample data' : liveFresh() ? 'Live' :
+  reading?.updated && clock() - reading.updated <= 180 && reading.status === 'up' ? 'History' :
+  reading ? 'Stale' : savedHost ? 'Reconnecting' : 'Disconnected';
+ const label = `<span class="tag ${status === 'Live' ? 'good' : status === 'Stale' ? 'bad' : ''}">${status}</span>`;
+ const host = reading?.name ?? selected?.name ?? 'Host controls';
+ const warning = hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
+ const switcher = hosts.length > 1 ? `<select id="switchHost" aria-label="Switch host">${hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
+ const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
+ const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
+ const subtitle = preview ? `<small>Sample data · ${esc(host)}</small>` : hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port + (reading?.updated ? ' · ' + timeText(reading.updated) : ''))}</small>` : '';
+ const connected = preview || !!hub;
+ const body = !connected
+  ? `<div class="ctrl-card"><div class="ctrl-head"><h3>Host controls</h3>${label}</div><p class="hint ctrl-note">Connect a host on the Vitals page to control GPU power limits and fan speeds.</p><p class="hint ctrl-note">Controls work with a Direct agent host that has the control helper enabled.</p></div>`
+  : (warning ? `<p class="warning">${esc(warning)}</p>` : '') + ctrlPowerCard() + ctrlFanCard();
+ updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${subtitle}</div><div class="actions">${label}${switcher}${action}${forget}</div></div>` + body);
+ ctrlSyncRanges(box);
+ for (const [selector, value] of [['#switchHost', selectedHost]]) {
+  const control = $(selector);
+  if (control) { control.value = [...control.options].some(option => option.value === value) ? value : ''; control.disabled = hubBusy; }
+ }
+ box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
 }
 
 function vitalBody(reading) {
@@ -351,10 +445,9 @@ function vitalBody(reading) {
  return `<div class="row vital-period"><small>${live ? 'Live · last 60 seconds' : 'Last hour · 1-minute samples'}</small>
   <div class="feedModes" role="group" aria-label="Chart time range"><button data-range="60" aria-pressed="${live}" ${!ticks.length || preview ? 'disabled' : ''}>Live</button>
   <button data-range="3600" aria-pressed="${!live}">1 hour</button></div></div>` +
-  section('System', grid(system)) + section('Graphics', gpuTable(reading) + ctrlPowerCard() + grid(graphics), gpuSelect) +
+  section('System', grid(system)) + section('Graphics', gpuTable(reading) + grid(graphics), gpuSelect) +
   section('Storage and network', grid(storage)) +
   section('Sensors', sensorBlock ? `<div class="probes vital-sensors">${sensorBlock}</div>` : '', '', 'No sensors reporting.') +
-  section('Fans', ctrlFanCard()) +
   section('Docker', grid(docker), containerSelect, 'No container metrics in this range.');
 }
 
@@ -381,12 +474,6 @@ function drawVitals(advance = 0) {
  const box = $('#vitals'), mini = $('#miniVitals');
  if (!box && !mini) return;
  if (ctrlDragging) return;
- if (box) {
-  if (preview) {
-   if (!ctrlPower) ctrlPower = ctrlSamplePower();
-   if (!ctrlFans) ctrlFans = ctrlSampleFans();
-  } else if (hub) ctrlLoad();
- }
  const selected = hosts.find(host => host.id === selectedHost);
  const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
  const status = preview ? 'Sample data' : liveFresh() ? 'Live' :
@@ -446,7 +533,6 @@ function drawVitals(advance = 0) {
   <div class="actions">${switcher}${retry}${action}${forget}</div></div>` +
   (reading ? vitalBody(reading) : '<div class="standby"><h2>Connect a host</h2><p>Choose the Linux agent or a Beszel system to see hardware telemetry.</p><button data-hub="preview">Preview sample readings</button></div>') +
   (preview ? '<button data-hub="end">Close sample readings</button>' : ''));
- if (box && (ctrlPower || ctrlFans)) ctrlSyncRanges(box);
  for (const [selector, value] of [['#switchHost', selectedHost], ['#gpuFilter', gpuFilter], ['#containerFilter', containerFilter]]) {
   const control = $(selector);
   if (control) {
@@ -526,7 +612,7 @@ async function hubRequest(action = 'view', id = null) {
   hubBusy = false;
   hubSubmit.disabled = false;
   if (!identifiedHost) hubSubmit.textContent = 'Connect host';
-  drawVitals();
+  ctrlRefreshViews();
  }
 }
 function resetIdentity() {
@@ -565,6 +651,24 @@ $('#page').addEventListener('click', event => {
  }
  const powerReset = event.target.closest('[data-power-reset]');
  if (powerReset) { ctrlSend('power', {index: Number(powerReset.dataset.powerReset), default: true}); return; }
+ const rpmToggle = event.target.closest('[data-fan-rpm-toggle]');
+ if (rpmToggle) { settings.showFanRpm = settings.showFanRpm === false; saveSettings(); ctrlRefreshViews(); return; }
+ const gpuMode = event.target.closest('[data-gpu-fan-mode]');
+ if (gpuMode) {
+  const mode = gpuMode.dataset.gpuFanMode;
+  const fans = ctrlFans?.fans?.filter(f => f.kind === 'gpu') ?? [];
+  const manual = fans.some(f => f.mode === 'manual');
+  if (fans.length && mode !== (manual ? 'manual' : 'auto')) {
+   if (mode === 'manual') {
+    const lower = Math.max(...fans.map(f => f.min ?? 0)), upper = Math.min(...fans.map(f => f.max ?? 100));
+    const percents = fans.map(f => f.percent).filter(Number.isFinite);
+    const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
+    const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
+    ctrlSend('fans', {group: 'gpu', mode, percent});
+   } else ctrlSend('fans', {group: 'gpu', mode: 'auto'});
+  }
+  return;
+ }
  const fanMode = event.target.closest('[data-fan-mode]');
  if (fanMode) {
   const id = fanMode.dataset.fanId, mode = fanMode.dataset.fanMode;
@@ -598,7 +702,7 @@ $('#page').addEventListener('click', event => {
   ctrlError = '';
   for (const key of Object.keys(ctrlPowerDraft)) delete ctrlPowerDraft[key];
   for (const key of Object.keys(ctrlFanDraft)) delete ctrlFanDraft[key];
-  drawVitals();
+  ctrlRefreshViews();
  }
 });
 $('#page').addEventListener('change', event => {
@@ -612,6 +716,17 @@ $('#page').addEventListener('change', event => {
   if (fan) {
    const value = Math.round(ctrlFanDraft[id] ?? fan.percent ?? fan.min ?? 0);
    ctrlSend('fans', {id, mode: 'manual', percent: value});
+  }
+ }
+ const gpuRange = event.target.closest?.('[data-gpu-fan-range]');
+ if (gpuRange) {
+  const fans = ctrlFans?.fans?.filter(f => f.kind === 'gpu') ?? [];
+  if (fans.length) {
+   const lower = Math.max(...fans.map(f => f.min ?? 0)), upper = Math.min(...fans.map(f => f.max ?? 100));
+   const percents = fans.map(f => f.percent).filter(Number.isFinite);
+   const mean = percents.length ? percents.reduce((a, b) => a + b, 0) / percents.length : lower;
+   const percent = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft.gpu ?? mean)));
+   ctrlSend('fans', {group: 'gpu', mode: 'manual', percent});
   }
  }
 });
@@ -633,12 +748,20 @@ $('#page').addEventListener('input', event => {
   ctrlFanDraft[id] = value;
   const readout = fanRange.closest('.ctrl-row')?.querySelector('.ctrl-val');
   if (readout) readout.textContent = Math.round(value) + ' %';
+  return;
+ }
+ const gpuRange = event.target.closest?.('[data-gpu-fan-range]');
+ if (gpuRange) {
+  const value = Number(gpuRange.value);
+  ctrlFanDraft.gpu = value;
+  const readout = gpuRange.closest('.ctrl-row')?.querySelector('.ctrl-val');
+  if (readout) readout.textContent = Math.round(value) + ' %';
  }
 });
 $('#page').addEventListener('pointerdown', event => {
  if (event.target.closest?.('.ctrl-range')) ctrlDragging = true;
 });
-const ctrlRelease = () => { if (ctrlDragging) { ctrlDragging = false; drawVitals(); } };
+const ctrlRelease = () => { if (ctrlDragging) { ctrlDragging = false; ctrlRefreshViews(); } };
 document.addEventListener('pointerup', ctrlRelease);
 document.addEventListener('pointercancel', ctrlRelease);
 hubRequest();

@@ -508,7 +508,7 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 id: format!("{name}/pwm{pwm}"),
                 kind: "pwm",
                 title: format!("{chip} · {label}"),
-                detail: rpm.map(|value| format!("{value} RPM")),
+                detail: None,
                 percent,
                 min: Some(0),
                 max: Some(100),
@@ -552,7 +552,7 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
                 id: format!("{name}/fan{index}"),
                 kind: "rpm",
                 title: format!("{chip} · {label}"),
-                detail: Some(format!("{rpm} RPM")),
+                detail: None,
                 percent: None,
                 min: None,
                 max: None,
@@ -619,13 +619,75 @@ pub fn fans_state() -> Value {
     })
 }
 
+fn requested_percent(body: &Value, low: u32, high: u32) -> Result<Option<u32>, String> {
+    let value = match body.get("percent") {
+        Some(Value::Number(number)) => number.as_f64(),
+        Some(Value::String(text)) => parse_number(text),
+        _ => None,
+    }
+    .ok_or_else(|| "Enter a fan speed between 0 % and 100 %.".to_string())?;
+    if value < low as f64 - 0.5 || value > high as f64 + 0.5 {
+        return Err(format!("Set a fan speed between {low} % and {high} %."));
+    }
+    Ok(Some(value.round().clamp(0.0, 100.0) as u32))
+}
+
+fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
+    let parts: Vec<&str> = id.split('/').collect();
+    let gpu = parts.first().and_then(|part| part.strip_prefix("gpu")).and_then(|digits| digits.parse::<u32>().ok())
+        .ok_or_else(|| "Invalid GPU fan.".to_string())?;
+    let index = parts.get(1).and_then(|part| part.strip_prefix("fan")).and_then(|digits| digits.parse::<u32>().ok())
+        .ok_or_else(|| "Invalid GPU fan.".to_string())?;
+    match percent {
+        Some(value) => run_control(&["fan-gpu", &gpu.to_string(), &index.to_string(), &value.to_string()])?,
+        None => run_control(&["fan-gpu-auto", &gpu.to_string(), &index.to_string()])?,
+    }
+    remember_gpu_manual(id, percent.is_some());
+    Ok(())
+}
+
+/// GPU fans take a moment to reach a new speed; show the requested speed right away.
+fn mark_gpu_percent(state: &mut Value, ids: &[String], percent: Option<u32>) {
+    let Some(value) = percent else { return };
+    let Some(Value::Array(items)) = state.get_mut("fans") else { return };
+    for item in items.iter_mut() {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+        if ids.iter().any(|wanted| wanted == id) {
+            item["percent"] = json!(value);
+        }
+    }
+}
+
 pub fn set_fan(body: &Value) -> Result<Value, String> {
-    let id = body.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     let mode = body.get("mode").and_then(Value::as_str).unwrap_or("manual").to_string();
     if mode != "manual" && mode != "auto" {
         return Err("Choose automatic or manual fan control.".to_string());
     }
     let fans = collect_fans();
+    // All GPU fans are controlled together through one slider on the Controls page.
+    if body.get("group").and_then(Value::as_str) == Some("gpu") {
+        let group: Vec<FanRecord> = fans.into_iter().filter(|fan| fan.kind == "gpu").collect();
+        if group.is_empty() {
+            return Err("No GPU fans are available to control on this host.".to_string());
+        }
+        if !can_control() {
+            return Err(control_reason().to_string());
+        }
+        let low = group.iter().filter_map(|fan| fan.min).max().unwrap_or(0).max(0);
+        let high = group.iter().filter_map(|fan| fan.max).min().unwrap_or(100).min(100);
+        let percent = if mode == "manual" { requested_percent(body, low, high)? } else { None };
+        for fan in &group {
+            apply_gpu_fan(&fan.id, percent)?;
+        }
+        let mut state = fans_state();
+        let ids: Vec<String> = group.into_iter().map(|fan| fan.id).collect();
+        mark_gpu_percent(&mut state, &ids, percent);
+        return Ok(state);
+    }
+    if body.get("group").is_some() {
+        return Err("Unknown fan group.".to_string());
+    }
+    let id = body.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     let fan = fans.into_iter().find(|fan| fan.id == id)
         .ok_or_else(|| "That fan is no longer available on this host.".to_string())?;
     if fan.kind == "rpm" {
@@ -635,39 +697,13 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         return Err(control_reason().to_string());
     }
     let percent = if mode == "manual" {
-        let value = match body.get("percent") {
-            Some(Value::Number(number)) => number.as_f64(),
-            Some(Value::String(text)) => parse_number(text),
-            _ => None,
-        }
-        .ok_or_else(|| "Enter a fan speed between 0 % and 100 %.".to_string())?;
-        let low = fan.min.unwrap_or(0) as f64;
-        let high = fan.max.unwrap_or(100) as f64;
-        if value < low - 0.5 || value > high + 0.5 {
-            return Err(format!("Set a fan speed between {:.0} % and {:.0} %.", low, high));
-        }
-        Some(value.round().clamp(0.0, 100.0) as u32)
+        requested_percent(body, fan.min.unwrap_or(0), fan.max.unwrap_or(100))?
     } else {
         None
     };
     let parts: Vec<&str> = fan.id.split('/').collect();
     match fan.kind {
-        "gpu" => {
-            let gpu = parts.first().and_then(|part| part.strip_prefix("gpu")).and_then(|digits| digits.parse::<u32>().ok())
-                .ok_or_else(|| "Invalid GPU fan.".to_string())?;
-            let index = parts.get(1).and_then(|part| part.strip_prefix("fan")).and_then(|digits| digits.parse::<u32>().ok())
-                .ok_or_else(|| "Invalid GPU fan.".to_string())?;
-            match percent {
-                Some(value) => {
-                    run_control(&["fan-gpu", &gpu.to_string(), &index.to_string(), &value.to_string()])?;
-                    remember_gpu_manual(&fan.id, true);
-                }
-                None => {
-                    run_control(&["fan-gpu-auto", &gpu.to_string(), &index.to_string()])?;
-                    remember_gpu_manual(&fan.id, false);
-                }
-            }
-        }
+        "gpu" => apply_gpu_fan(&fan.id, percent)?,
         "pwm" => {
             let hwmon = parse_hwmon(parts.first().copied().unwrap_or_default()).ok_or_else(|| "Invalid fan sensor.".to_string())?;
             let pwm = parts.get(1).and_then(|part| part.strip_prefix("pwm")).and_then(|digits| digits.parse::<u32>().ok())
@@ -690,17 +726,8 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         _ => return Err("This fan is read-only on this host.".to_string()),
     }
     let mut state = fans_state();
-    // GPU fans take a few seconds to reach the new speed; report the requested speed right away.
     if fan.kind == "gpu" {
-        if let Some(value) = percent {
-            if let Some(Value::Array(items)) = state.get_mut("fans") {
-                for item in items.iter_mut() {
-                    if item.get("id").and_then(Value::as_str) == Some(fan.id.as_str()) {
-                        item["percent"] = json!(value);
-                    }
-                }
-            }
-        }
+        mark_gpu_percent(&mut state, std::slice::from_ref(&fan.id), percent);
     }
     Ok(state)
 }

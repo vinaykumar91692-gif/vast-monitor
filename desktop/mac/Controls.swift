@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// GPU power limits and fan control — shared logic for the Vitals page (same cards on every app).
+/// GPU power limits and fan control live on the Controls page (same page on every app).
 extension Dashboard {
     var directAgent: DirectAgent? {
         if case let .direct(agent, _) = vitalsSource { return agent }
@@ -79,20 +79,36 @@ extension Dashboard {
     }
 
     func setFan(id: String, mode: String, percent: Double? = nil) async {
+        var body: Row = ["id": id, "mode": mode]
+        if let percent { body["percent"] = percent.rounded() }
+        await changeFans(body)
+    }
+
+    /// One slider drives every GPU fan; the agent applies the speed to all of them.
+    func setGpuFans(mode: String, percent: Double? = nil) async {
+        var body: Row = ["group": "gpu", "mode": mode]
+        if let percent { body["percent"] = percent.rounded() }
+        await changeFans(body)
+    }
+
+    private func changeFans(_ body: Row) async {
         guard !controlsBusy else { return }
         if case .demo = vitalsSource, var state = fansState {
-            if let position = state.fans.firstIndex(where: { $0.id == id }) {
+            let target = text(body["id"])
+            let group = (body["group"] as? String) == "gpu"
+            let mode = text(body["mode"])
+            let percent = number(body["percent"])
+            for position in state.fans.indices {
                 let fan = state.fans[position]
+                guard group ? fan.kind == "gpu" : fan.id == target else { continue }
                 state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: fan.title, detail: fan.detail,
                                                   percent: mode == "manual" ? (percent ?? fan.percent) : fan.percent,
                                                   min: fan.min, max: fan.max, rpm: fan.rpm, mode: mode)
-                fansState = state
             }
+            fansState = state
             return
         }
         guard let agent = directAgent else { return }
-        var body: Row = ["id": id, "mode": mode]
-        if let percent { body["percent"] = percent.rounded() }
         let key = controlsSourceKey
         controlsBusy = true
         defer { controlsBusy = false }
@@ -108,6 +124,140 @@ extension Dashboard {
 }
 
 private func wattsText(_ value: Double) -> String { "\(Int(value.rounded())) W" }
+
+@MainActor struct ControlsPage: View {
+    @ObservedObject var store: Dashboard
+    let connect: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 19) {
+            header
+            if !store.restoreWarning.isEmpty {
+                Text(store.restoreWarning).font(.callout).foregroundStyle(.orange)
+            }
+            if store.vitalsSource != nil {
+                PowerLimitsCard(store: store)
+                FansCard(store: store)
+            } else if store.loadingHost {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Restoring saved host connection…").foregroundStyle(.secondary)
+                }.panel()
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connect a host to control GPU power limits and fan speeds.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Text("Controls work with a Direct agent host that has the control helper enabled.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panel()
+            }
+        }
+        .task(id: store.vitalsSource.map { $0.label + $0.address }) {
+            guard store.vitalsSource != nil else { return }
+            await store.loadControls()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                if Task.isCancelled { return }
+                await store.loadControls()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "server.rack")
+                .font(.title3.weight(.medium)).frame(width: 42, height: 42)
+                .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(store.vitalsSource?.name ?? store.savedHosts.first { $0.id == store.selectedHost }?.name ?? "Host controls")
+                    .font(.title3.weight(.semibold))
+                if let source = store.vitalsSource {
+                    HStack(spacing: 7) {
+                        Text("\(source.label) · \(source.address)")
+                        if let sample = store.reading ?? store.archivedReadings.last {
+                            Text("·").accessibilityHidden(true)
+                            Text(sample.date, format: .dateTime.hour().minute().second())
+                                .monospacedDigit()
+                        }
+                    }.font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(store.loadingHost ? "Restoring saved host connection…" :
+                         store.vitalsNeedsApproval ? "Keychain approval required" :
+                         store.savedVitals ? "Last selected host" : "Connect a host to control GPU power limits and fan speeds.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            if store.savedHosts.count > 1 {
+                Menu("Switch host") {
+                    ForEach(store.savedHosts) { host in
+                        Button {
+                            Task { await store.selectHost(host.id) }
+                        } label: {
+                            if host.id == store.selectedHost {
+                                Label(host.label, systemImage: "checkmark")
+                            } else {
+                                Text(host.label)
+                            }
+                        }
+                    }
+                }
+                .disabled(store.connecting)
+            }
+            if store.vitalsSource != nil {
+                let status = controlsStatus(store)
+                ControlsStatusChip(label: status.label, color: status.color)
+                Menu {
+                    Button("Add or update host", action: connect)
+                    Button("Forget this host", role: .destructive) { Task { await store.disconnectVitals() } }
+                } label: {
+                    Label("Host connection", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
+                }
+                .menuIndicator(.hidden)
+                .help("Host connection")
+                .disabled(store.connecting)
+            } else if store.loadingHost {
+                ProgressView().controlSize(.small).accessibilityLabel("Restoring saved host")
+            } else if store.savedVitals {
+                Button(store.vitalsNeedsApproval ? "Allow Keychain access…" : "Retry") {
+                    Task { await store.restoreVitals(interactive: store.vitalsNeedsApproval) }
+                }
+                Menu("Connection") {
+                    Button("Add or update host", action: connect)
+                    Button("Forget connection", role: .destructive) { Task { await store.disconnectVitals() } }
+                }
+            } else {
+                Button("Connect host", action: connect)
+            }
+        }
+        .panel()
+    }
+}
+
+@MainActor private func controlsStatus(_ store: Dashboard) -> (label: String, color: Color) {
+    if let last = store.ticks.last, last.date.timeIntervalSinceNow >= -15 { return ("Live", .moss) }
+    if let last = store.ticks.last ?? store.history.last {
+        return last.date.timeIntervalSinceNow >= -180 ? ("1 min samples", .secondary) : ("Stale", .orange)
+    }
+    return ("Waiting for readings", .orange)
+}
+
+private struct ControlsStatusChip: View {
+    let label: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.caption.weight(.medium))
+        }
+        .padding(.vertical, 5).padding(.horizontal, 8)
+        .background(color.opacity(0.12), in: Capsule())
+        .lineLimit(1)
+    }
+}
 
 @MainActor struct PowerLimitsCard: View {
     @ObservedObject var store: Dashboard
@@ -195,20 +345,50 @@ private func wattsText(_ value: Double) -> String { "\(Int(value.rounded())) W" 
 
 @MainActor struct FansCard: View {
     @ObservedObject var store: Dashboard
+    @AppStorage("controls.showRpm") private var showRpm = true
     @State private var drafts: [String: Double] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Fans").font(.headline)
+                Spacer()
+                if store.controlsBusy { ProgressView().controlSize(.small) }
+                Text("Show RPM").font(.caption).foregroundStyle(.secondary)
+                Button(showRpm ? "On" : "Off") { showRpm.toggle() }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .tint(showRpm ? Color.accentColor : Color.secondary.opacity(0.55))
+                    .accessibilityLabel("Show RPM")
+            }
             if case .beszel = store.vitalsSource {
                 Text("Power and fan controls need a Direct agent host.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let state = store.fansState {
+                let gpuFans = state.fans.filter { $0.kind == "gpu" }
+                let otherFans = state.fans.filter { $0.kind != "gpu" }
                 if state.fans.isEmpty {
                     Text("No fan sensors reported.").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(state.fans.enumerated()), id: \.element.id) { index, fan in
+                    if !gpuFans.isEmpty {
+                        if state.control {
+                            gpuGroup(gpuFans)
+                            Divider()
+                        }
+                        ForEach(Array(gpuFans.enumerated()), id: \.element.id) { index, fan in
+                            if index > 0 { Divider() }
+                            readoutRow(fan)
+                        }
+                        if !otherFans.isEmpty { Divider() }
+                    }
+                    ForEach(Array(otherFans.enumerated()), id: \.element.id) { index, fan in
                         if index > 0 { Divider() }
-                        row(fan, control: state.control)
+                        if fan.controllable && state.control {
+                            controlRow(fan)
+                        } else if fan.controllable {
+                            readoutRow(fan)
+                        } else {
+                            readOnlyRow(fan)
+                        }
                     }
                 }
                 if !state.control, !state.reason.isEmpty {
@@ -226,11 +406,56 @@ private func wattsText(_ value: Double) -> String { "\(Int(value.rounded())) W" 
         .panel()
     }
 
-    @ViewBuilder private func row(_ fan: FanControl, control: Bool) -> some View {
-        let manual = fan.mode == "manual"
-        let lower = min(fan.min, fan.max)
-        let upper = max(fan.min, fan.max)
-        let value = drafts[fan.id] ?? fan.percent ?? lower
+    @ViewBuilder private func gpuGroup(_ fans: [FanControl]) -> some View {
+        let manual = fans.contains { $0.mode == "manual" }
+        let lower = min(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
+        let upper = max(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
+        let percents = fans.compactMap(\.percent)
+        let mean = percents.isEmpty ? lower : percents.reduce(0, +) / Double(percents.count)
+        let value = min(upper, max(lower, drafts["gpu"] ?? mean))
+        let gpuCount = Set(fans.map { $0.title.components(separatedBy: " · ").first ?? $0.title }).count
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("GPU fans").font(.callout.weight(.medium))
+                Text("\(fans.count) fan\(fans.count == 1 ? "" : "s") · \(gpuCount) GPU\(gpuCount == 1 ? "" : "s")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Picker("GPU fan mode", selection: Binding(
+                get: { manual ? "manual" : "auto" },
+                set: { mode in
+                    guard mode != (manual ? "manual" : "auto") else { return }
+                    Task {
+                        var percent: Double?
+                        if mode == "manual" { percent = min(upper, max(lower, (drafts["gpu"] ?? mean).rounded())) }
+                        await store.setGpuFans(mode: mode, percent: percent)
+                        drafts["gpu"] = nil
+                    }
+                }
+            )) {
+                Text("Auto").tag("auto")
+                Text("Manual").tag("manual")
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 116)
+            Slider(value: Binding(
+                get: { min(upper, max(lower, drafts["gpu"] ?? mean)) },
+                set: { drafts["gpu"] = ($0 / 5).rounded() * 5 }
+            ), in: lower...upper, step: 5, onEditingChanged: { editing in
+                guard !editing, manual else { return }
+                let percent = min(upper, max(lower, (drafts["gpu"] ?? mean).rounded()))
+                Task {
+                    await store.setGpuFans(mode: "manual", percent: percent)
+                    drafts["gpu"] = nil
+                }
+            }, label: { Text("GPU fan speed") })
+                .labelsHidden().frame(width: 130).controlSize(.small)
+                .disabled(!manual || store.controlsBusy)
+            Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
+                .frame(minWidth: 42, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func readoutRow(_ fan: FanControl) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
@@ -239,48 +464,71 @@ private func wattsText(_ value: Double) -> String { "\(Int(value.rounded())) W" 
                 }
             }
             Spacer(minLength: 8)
-            if fan.controllable {
-                if control {
-                    Picker("Fan mode", selection: Binding(
-                        get: { manual ? "manual" : "auto" },
-                        set: { mode in
-                            let current = manual ? "manual" : "auto"
-                            guard mode != current else { return }
-                            Task {
-                                var percent: Double?
-                                if mode == "manual" {
-                                    percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded()))
-                                }
-                                await store.setFan(id: fan.id, mode: mode, percent: percent)
-                                drafts[fan.id] = nil
-                            }
-                        }
-                    )) {
-                        Text("Auto").tag("auto")
-                        Text("Manual").tag("manual")
+            if let percent = fan.percent {
+                Text("\(Int(percent.rounded())) %").font(.callout.weight(.semibold)).monospacedDigit()
+            }
+            if showRpm, let rpm = fan.rpm {
+                Text("\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(minWidth: 62, alignment: .trailing)
+            }
+        }
+    }
+
+    @ViewBuilder private func controlRow(_ fan: FanControl) -> some View {
+        let manual = fan.mode == "manual"
+        let lower = min(fan.min, fan.max)
+        let upper = max(fan.min, fan.max)
+        let value = min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower))
+        HStack(spacing: 10) {
+            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Picker("Fan mode", selection: Binding(
+                get: { manual ? "manual" : "auto" },
+                set: { mode in
+                    let current = manual ? "manual" : "auto"
+                    guard mode != current else { return }
+                    Task {
+                        var percent: Double?
+                        if mode == "manual" { percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded())) }
+                        await store.setFan(id: fan.id, mode: mode, percent: percent)
+                        drafts[fan.id] = nil
                     }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 116)
-                    Slider(value: Binding(
-                        get: { drafts[fan.id] ?? fan.percent ?? lower },
-                        set: { drafts[fan.id] = ($0 / 5).rounded() * 5 }
-                    ), in: lower...upper, step: 5, onEditingChanged: { editing in
-                        guard !editing, manual else { return }
-                        let percent = (drafts[fan.id] ?? fan.percent ?? lower).rounded()
-                        Task {
-                            await store.setFan(id: fan.id, mode: "manual", percent: percent)
-                            drafts[fan.id] = nil
-                        }
-                    }, label: { Text("Fan speed") })
-                        .labelsHidden().frame(width: 130).controlSize(.small)
-                        .disabled(!manual || store.controlsBusy)
-                    Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
-                        .frame(width: 44, alignment: .trailing)
-                } else {
-                    Text("\(Int((fan.percent ?? lower).rounded())) %").font(.callout).monospacedDigit()
-                        .frame(minWidth: 44, alignment: .trailing)
                 }
-            } else {
-                Text("Read only").font(.caption).foregroundStyle(.secondary)
+            )) {
+                Text("Auto").tag("auto")
+                Text("Manual").tag("manual")
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 116)
+            Slider(value: Binding(
+                get: { min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower)) },
+                set: { drafts[fan.id] = ($0 / 5).rounded() * 5 }
+            ), in: lower...upper, step: 5, onEditingChanged: { editing in
+                guard !editing, manual else { return }
+                let percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded()))
+                Task {
+                    await store.setFan(id: fan.id, mode: "manual", percent: percent)
+                    drafts[fan.id] = nil
+                }
+            }, label: { Text("Fan speed") })
+                .labelsHidden().frame(width: 130).controlSize(.small)
+                .disabled(!manual || store.controlsBusy)
+            Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
+                .frame(minWidth: 42, alignment: .trailing)
+            if showRpm, let rpm = fan.rpm {
+                Text("\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(minWidth: 62, alignment: .trailing)
+            }
+        }
+    }
+
+    @ViewBuilder private func readOnlyRow(_ fan: FanControl) -> some View {
+        HStack(spacing: 10) {
+            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Text("Read only").font(.caption).foregroundStyle(.secondary)
+            if let rpm = fan.rpm {
+                Text("\(Int(rpm.rounded())) RPM").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(minWidth: 62, alignment: .trailing)
             }
         }
     }
