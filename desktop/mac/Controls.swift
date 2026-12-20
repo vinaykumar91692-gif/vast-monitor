@@ -9,10 +9,24 @@ extension Dashboard {
 
     var controlsSourceKey: String { vitalsSource.map { $0.label + $0.address } ?? "" }
 
+    private func nextControlsRevision() -> UInt64 {
+        controlsRevision &+= 1
+        return controlsRevision
+    }
+
+    private func beginControlsChange(_ row: String) -> UInt64 {
+        let revision = nextControlsRevision()
+        controlsBusyKey = row
+        return revision
+    }
+
+    private func endControlsChange(_ revision: UInt64) {
+        if controlsRevision == revision { controlsBusyKey = "" }
+    }
+
     func loadControls() async {
-        guard let source = vitalsSource else { return }
-        guard controlsBusyKey.isEmpty else { return }
-        let key = controlsSourceKey
+        guard let source = vitalsSource, controlsBusyKey.isEmpty, !controlsDragging else { return }
+        let revision = nextControlsRevision()
         switch source {
         case .demo:
             if powerState == nil || fansState == nil {
@@ -29,31 +43,29 @@ extension Dashboard {
                 async let power = agent.power()
                 async let fans = agent.fans()
                 let (powerState, fansState) = try await (power, fans)
-                guard controlsSourceKey == key else { return }
+                guard controlsRevision == revision, !Task.isCancelled, !controlsDragging else { return }
+                controlsRefreshError = ""
                 self.powerState = powerState
                 self.fansState = fansState
-                controlsError = ""
             } catch is CancellationError {
                 return
             } catch {
-                guard controlsSourceKey == key else { return }
-                powerState = nil
-                fansState = nil
-                controlsError = error.localizedDescription
+                guard controlsRevision == revision, !Task.isCancelled else { return }
+                controlsRefreshError = error.localizedDescription
             }
         }
     }
 
-    func applyPower(index: Int, watts: Double) async {
+    func applyPower(index: Int, watts: Double) async -> Bool {
         await changePower(["index": index, "watts": watts.rounded()], key: "power\(index)")
     }
 
-    func resetPower(index: Int) async {
+    func resetPower(index: Int) async -> Bool {
         await changePower(["index": index, "default": true], key: "power\(index)")
     }
 
-    private func changePower(_ body: Row, key: String) async {
-        guard controlsBusyKey.isEmpty else { return }
+    private func changePower(_ body: Row, key: String) async -> Bool {
+        guard controlsBusyKey.isEmpty else { return false }
         if case .demo = vitalsSource, var state = powerState {
             let index = integer(body["index"]) ?? -1
             if let position = state.gpus.firstIndex(where: { $0.index == index }) {
@@ -62,20 +74,22 @@ extension Dashboard {
                 state.gpus[position] = PowerGPU(index: gpu.index, name: gpu.name, limit: limit,
                                                 defaultLimit: gpu.defaultLimit, min: gpu.min, max: gpu.max, draw: gpu.draw)
                 powerState = state
+                return true
             }
-            return
+            return false
         }
-        guard let agent = directAgent else { return }
-        let key = controlsSourceKey
-        controlsBusyKey = key
-        defer { controlsBusyKey = "" }
+        guard let agent = directAgent else { return false }
+        let revision = beginControlsChange(key)
+        defer { endControlsChange(revision) }
         do {
             let state = try await agent.setPower(body)
-            guard controlsSourceKey == key else { return }
+            guard controlsRevision == revision else { return false }
             powerState = state
             controlsError = ""
+            return true
         } catch {
-            controlsError = error.localizedDescription
+            if controlsRevision == revision { controlsError = error.localizedDescription }
+            return false
         }
     }
 
@@ -116,16 +130,15 @@ extension Dashboard {
             return
         }
         guard let agent = directAgent else { return }
-        let key = controlsSourceKey
-        controlsBusyKey = busy
-        defer { controlsBusyKey = "" }
+        let revision = beginControlsChange(busy)
+        defer { endControlsChange(revision) }
         do {
             let state = try await agent.setFan(["id": id, "role": role])
-            guard controlsSourceKey == key else { return }
+            guard controlsRevision == revision else { return }
             fansState = state
             controlsError = ""
         } catch {
-            controlsError = error.localizedDescription
+            if controlsRevision == revision { controlsError = error.localizedDescription }
         }
     }
 
@@ -149,16 +162,15 @@ extension Dashboard {
             return
         }
         guard let agent = directAgent else { return }
-        let key = controlsSourceKey
-        controlsBusyKey = busyKey
-        defer { controlsBusyKey = "" }
+        let revision = beginControlsChange(busyKey)
+        defer { endControlsChange(revision) }
         do {
             let state = try await agent.setFan(body)
-            guard controlsSourceKey == key else { return }
+            guard controlsRevision == revision else { return }
             fansState = state
             controlsError = ""
         } catch {
-            controlsError = error.localizedDescription
+            if controlsRevision == revision { controlsError = error.localizedDescription }
         }
     }
 }
@@ -218,8 +230,12 @@ func fanGPUIndex(_ fan: FanControl) -> Int? {
                 Text(store.restoreWarning).font(.callout).foregroundStyle(.orange)
             }
             if store.vitalsSource != nil {
-                PowerLimitsCard(store: store)
-                FansCard(store: store)
+                if !store.controlsRefreshError.isEmpty {
+                    Text("Could not refresh controls. \(store.controlsRefreshError)")
+                        .font(.callout).foregroundStyle(.orange)
+                }
+                PowerLimitsCard(store: store).id(store.controlsSourceKey)
+                FansCard(store: store).id(store.controlsSourceKey)
             } else if store.loadingHost {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -236,7 +252,8 @@ func fanGPUIndex(_ fan: FanControl) -> Int? {
                 .panel()
             }
         }
-        .task(id: store.vitalsSource.map { $0.label + $0.address }) {
+        .onDisappear { store.controlsDragging = false }
+        .task(id: store.controlsSourceKey) {
             guard store.vitalsSource != nil else { return }
             await store.loadControls()
             while !Task.isCancelled {
@@ -400,21 +417,19 @@ private struct ControlsStatusChip: View {
                     Slider(value: Binding(
                         get: { drafts[gpu.index] ?? gpu.limit },
                         set: { drafts[gpu.index] = ($0 / 5).rounded() * 5 }
-                    ), in: lower...upper) { Text("Power limit") }
-                        .labelsHidden().controlSize(.small)
+                    ), in: lower...upper, onEditingChanged: { store.controlsDragging = $0 }) { Text("Power limit") }
+                        .labelsHidden().controlSize(.small).disabled(busy)
                     Button("Apply") {
                         let watts = drafts[gpu.index] ?? gpu.limit
                         Task {
-                            await store.applyPower(index: gpu.index, watts: watts)
-                            if store.controlsError.isEmpty { drafts[gpu.index] = nil }
+                            if await store.applyPower(index: gpu.index, watts: watts) { drafts[gpu.index] = nil }
                         }
                     }
                     .buttonStyle(.borderedProminent).controlSize(.small)
                     .disabled(!changed || busy)
                     Button("Reset") {
                         Task {
-                            await store.resetPower(index: gpu.index)
-                            if store.controlsError.isEmpty { drafts[gpu.index] = nil }
+                            if await store.resetPower(index: gpu.index) { drafts[gpu.index] = nil }
                         }
                     }
                     .buttonStyle(.bordered).controlSize(.small)
@@ -528,6 +543,7 @@ private struct ControlsStatusChip: View {
                 get: { min(upper, max(lower, drafts[draftKey] ?? mean)) },
                 set: { drafts[draftKey] = ($0 / 5).rounded() * 5 }
             ), in: lower...upper, onEditingChanged: { editing in
+                store.controlsDragging = editing
                 guard !editing, manual else { return }
                 let percent = min(upper, max(lower, (drafts[draftKey] ?? mean).rounded()))
                 Task {
@@ -540,8 +556,8 @@ private struct ControlsStatusChip: View {
             }
             Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
-            if showRpm, let rpmText {
-                Text(verbatim: rpmText).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            if showRpm {
+                Text(verbatim: rpmText ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
@@ -599,8 +615,8 @@ private struct ControlsStatusChip: View {
             if let percent = fan.percent {
                 Text("\(Int(percent.rounded())) %").font(.callout.weight(.semibold)).monospacedDigit()
             }
-            if showRpm, let rpm = fan.rpm {
-                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            if showRpm {
+                Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
@@ -636,6 +652,7 @@ private struct ControlsStatusChip: View {
                 get: { min(upper, max(lower, drafts[fan.id] ?? fan.percent ?? lower)) },
                 set: { drafts[fan.id] = ($0 / 5).rounded() * 5 }
             ), in: lower...upper, onEditingChanged: { editing in
+                store.controlsDragging = editing
                 guard !editing, manual else { return }
                 let percent = min(upper, max(lower, (drafts[fan.id] ?? fan.percent ?? lower).rounded()))
                 Task {
@@ -647,8 +664,8 @@ private struct ControlsStatusChip: View {
                 .disabled(!manual || busy)
             Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
-            if showRpm, let rpm = fan.rpm {
-                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            if showRpm {
+                Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 62, alignment: .trailing)
             }
         }
@@ -659,10 +676,9 @@ private struct ControlsStatusChip: View {
             fanInfo(fan)
             Spacer(minLength: 8)
             Text("Read only").font(.caption).foregroundStyle(.secondary)
-            if let rpm = fan.rpm {
-                Text(verbatim: "\(Int(rpm.rounded())) RPM").font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    .frame(minWidth: 62, alignment: .trailing)
-            }
+            Text(verbatim: fan.rpm.map { "\(Int($0.rounded())) RPM" } ?? "—")
+                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .frame(minWidth: 62, alignment: .trailing)
         }
     }
 }

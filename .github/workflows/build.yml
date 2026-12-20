@@ -72,6 +72,8 @@ jobs:
           python-version: '3.12'
       - name: Test the backend and Vitals data
         run: python -B -m unittest discover -s desktop/windows -v
+      - name: Test Controls request ordering
+        run: node --test desktop/windows/test_controls_order.js
       - name: Check the installer scripts
         run: |
           sh -n install-agent.sh

@@ -55,7 +55,10 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var powerState: PowerState?
     @Published var fansState: FansState?
     @Published var controlsError = ""
+    @Published var controlsRefreshError = ""
+    var controlsDragging = false
     @Published var controlsBusyKey = ""
+    var controlsRevision: UInt64 = 0
     var controlsBusy: Bool { !controlsBusyKey.isEmpty }
     @Published var ticks = [Reading]()
     @Published var history = [Reading]()
@@ -444,6 +447,9 @@ enum Page: String, CaseIterable, Identifiable {
         powerState = nil
         fansState = nil
         controlsError = ""
+        controlsRefreshError = ""
+        controlsDragging = false
+        controlsRevision &+= 1
         controlsBusyKey = ""
     }
     func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {

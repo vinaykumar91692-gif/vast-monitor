@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.24"
+VERSION = "0.2.25"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -798,6 +798,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             session = HUB_SESSIONS.get(sid, (None, 0))[0]
         if not session:
             return self.reply({"error": "Host session expired. Reconnect the host."}, 401)
+        expected = body.pop("expected_host", None)
+        if expected is not None and expected != {"source": session.source, "ip": session.target[0], "port": session.target[1]}:
+            return self.reply({"error": "The selected host changed. Refresh Controls and try again."}, 409)
         result = session.control(action, body)
         with LOCK:
             if sid in HUB_SESSIONS:

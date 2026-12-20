@@ -16,8 +16,9 @@ public sealed partial class MainWindow
     static readonly string[] VitalsRanges = { "Live", "15 minutes", "1 hour", "6 hours", "12 hours", "24 hours" };
     PowerInfo? powerInfo;
     FansInfo? fansInfo;
-    string controlsError = "";
+    string controlsError = "", controlsRefreshError = "";
     string controlsBusyKey = "";
+    long controlsRevision;
     bool controlDragging, controlsLoading;
     DateTime controlsFetched = DateTime.MinValue;
     readonly Dictionary<int, double> powerDraft = new();
@@ -56,8 +57,7 @@ public sealed partial class MainWindow
             if (existing != null) store.Hosts.Remove(existing);
         }
         host = null; hostInfo = null; reading = null; hostError = null;
-        powerInfo = null; fansInfo = null; controlsError = ""; controlsBusyKey = ""; controlDragging = false; controlsSync.Clear(); controlsSignature = "";
-        controlsFetched = DateTime.MinValue; powerDraft.Clear(); fanDraft.Clear();
+        ResetControls();
         pollTimer?.Stop();
         vitalsHistory.Clear();
         store.SelectedHost = "";

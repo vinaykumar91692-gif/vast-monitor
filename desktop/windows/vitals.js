@@ -1,6 +1,6 @@
 'use strict';
 const login = $('#hubLogin'), loginForm = $('#beszelForm'), hubSubmit = $('#hubSubmit');
-let hub = null, hubBusy = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
+let hub = null, hubBusy = false, hubSwitching = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
 let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
 let gpuFilter = '', containerFilter = '', preview = false, identifiedHost = null;
 const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits) + unit : '—';
@@ -22,6 +22,7 @@ const gpuName = g => {
 };
 /* GPU power limits and fan control (same cards as macOS / Windows native). */
 let ctrlPower = null, ctrlFans = null, ctrlError = '', ctrlFetched = 0, ctrlBusyKey = '', ctrlLoading = false, ctrlDragging = false;
+let ctrlRevision = 0, ctrlRefreshError = '';
 const ctrlPowerDraft = {}, ctrlFanDraft = {};
 /* Fan types: the name of each motherboard fan is a picker (Automatic = detect from labels). */
 const CTRL_ROLES = [
@@ -36,10 +37,10 @@ const ctrlSampleAuto = id => ({'hwmon6/pwm1': ['cpu', 'CPU fan'], 'hwmon6/pwm2':
 function ctrlRoleTaken(code, id) {
  return !!code && !!ctrlFans?.fans?.some(fan => fan.kind !== 'gpu' && fan.id !== id && fan.role === code);
 }
-function ctrlRolePicker(fan) {
+function ctrlRolePicker(fan, busy) {
  const saved = fan.role_saved || '';
  const option = (value, label, selected, taken = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}${taken ? ' disabled' : ''}>${esc(taken ? label + ' (in use)' : label)}</option>`;
- return `<span class="ctrl-role-wrap"><b aria-hidden="true">${esc(fan.title)}</b><select class="ctrl-role" data-fan-role="${esc(fan.id)}" aria-label="Identify ${esc(fan.title)}">` +
+ return `<span class="ctrl-role-wrap"><b aria-hidden="true">${esc(fan.title)}</b><select class="ctrl-role" data-fan-role="${esc(fan.id)}" aria-label="Identify ${esc(fan.title)}"${busy ? ' disabled' : ''}>` +
   option('', 'Automatic', saved === '', ctrlRoleTaken(fan.role_auto, fan.id)) +
   CTRL_ROLES.map(([code, label]) => option(code, label, saved === code, ctrlRoleTaken(code, fan.id))).join('') + '</select></span>';
 }
@@ -91,7 +92,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', stopFeed);
 setInterval(() => {
  if (document.hidden) return;
- if (page === 'controls') { if (hub && !hubBusy) ctrlLoad(); return; }
+ if (page === 'controls') { if (hub && !hubSwitching) ctrlLoad(); return; }
  if (!['overview', 'vitals'].includes(page)) return;
  if (stream && Date.now() - Math.max(streamStarted, (latestTick?.updated ?? 0) * 1000) > 17000) {
   stopFeed();
@@ -182,7 +183,10 @@ function sensorTable(source, format) {
 }
 
 function ctrlReset() {
- ctrlPower = null; ctrlFans = null; ctrlError = ''; ctrlFetched = 0;
+ ++ctrlRevision;
+ ctrlLoading = ctrlDragging = false;
+ ctrlBusyKey = '';
+ ctrlPower = null; ctrlFans = null; ctrlError = ''; ctrlRefreshError = ''; ctrlFetched = 0;
  for (const key of Object.keys(ctrlPowerDraft)) delete ctrlPowerDraft[key];
  for (const key of Object.keys(ctrlFanDraft)) delete ctrlFanDraft[key];
 }
@@ -210,17 +214,26 @@ async function ctrlLoad(force = false) {
   return;
  }
  if (!hub || hub.source !== 'agent') { ctrlPower = null; ctrlFans = null; ctrlError = ''; return; }
- if (ctrlLoading || (!force && Date.now() - ctrlFetched < 15000)) return;
+ if (hubSwitching || ctrlBusyKey || ctrlLoading || ctrlDragging || (!force && Date.now() - ctrlFetched < 15000)) return;
+ const revision = ++ctrlRevision;
  ctrlLoading = true; ctrlFetched = Date.now();
  try {
-  const [power, fans] = await Promise.all([postHub('power', {}), postHub('fans', {})]);
-  ctrlPower = power; ctrlFans = fans; ctrlError = '';
+  const expected_host = ctrlExpectedHost();
+  const [power, fans] = await Promise.all([postHub('power', {expected_host}), postHub('fans', {expected_host})]);
+  if (revision !== ctrlRevision || ctrlDragging) return;
+  ctrlRefreshError = '';
+  ctrlPower = power; ctrlFans = fans;
  } catch (error) {
-  ctrlError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
+  if (revision === ctrlRevision) ctrlRefreshError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
  } finally {
-  ctrlLoading = false;
-  ctrlRefreshViews();
+  if (revision === ctrlRevision) {
+   ctrlLoading = false;
+   ctrlRefreshViews();
+  }
  }
+}
+function ctrlExpectedHost() {
+ return {source: hub.source, ip: hub.ip, port: hub.port};
 }
 function ctrlRefreshViews() {
  if ($('#vitals') || $('#miniVitals')) drawVitals();
@@ -270,7 +283,7 @@ function ctrlSendKey(action, body) {
  return body.role != null ? 'role:' + body.id : String(body.id);
 }
 async function ctrlSend(action, body) {
- if (ctrlBusyKey) return;
+ if (hubSwitching || ctrlBusyKey) { ctrlRefreshViews(); return; }
  if (action === 'fans' && body.role != null) {
   if (ctrlFans?.exclusive_fan_roles !== true) return;
   const desired = body.role || ctrlFans?.fans?.find(fan => fan.id === body.id)?.role_auto;
@@ -288,17 +301,24 @@ async function ctrlSend(action, body) {
   return;
  }
  if (!hub || hub.source !== 'agent') return;
+ const revision = ++ctrlRevision;
+ ctrlLoading = false;
  ctrlBusyKey = ctrlSendKey(action, body);
+ ctrlError = '';
+ ctrlRefreshViews();
  try {
-  const result = await postHub(action, body);
+  const result = await postHub(action, {...body, expected_host: ctrlExpectedHost()});
+  if (revision !== ctrlRevision) return;
   if (action === 'power') { ctrlPower = result; delete ctrlPowerDraft[body.index]; }
-  else { ctrlFans = result; delete ctrlFanDraft[ctrlDraftKey(body)]; }
-  ctrlError = '';
+  else ctrlFans = result;
  } catch (error) {
-  ctrlError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
+  if (revision === ctrlRevision) ctrlError = error instanceof TypeError ? 'Local server unreachable.' : error.message;
  } finally {
-  ctrlBusyKey = '';
-  ctrlRefreshViews();
+  if (revision === ctrlRevision) {
+   if (action === 'fans' && body.role == null) delete ctrlFanDraft[ctrlDraftKey(body)];
+   ctrlBusyKey = '';
+   ctrlRefreshViews();
+  }
  }
 }
 function ctrlPowerCard() {
@@ -317,7 +337,7 @@ function ctrlPowerCard() {
    const busy = ctrlBusyKey === 'p' + g.index;
    const info = `<div class="ctrl-info"><b>${esc('GPU ' + g.index + ' · ' + g.name)}</b><small>Limit ${Math.round(g.limit)} W · Default ${Math.round(g.default)} W · Range ${Math.round(g.min)}–${Math.round(g.max)} W</small></div>`;
    const ctl = control
-    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" value="${value}" aria-label="GPU ${g.index} power limit"><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !busy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !busy ? '' : ' disabled'}>Reset</button></div>`
+    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" value="${value}" aria-label="GPU ${g.index} power limit"${busy ? ' disabled' : ''}><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !busy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !busy ? '' : ' disabled'}>Reset</button></div>`
     : `<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(g.limit)} W</b></div>`;
    return `<div class="ctrl-row" data-power-row="${g.index}">${info}${ctl}</div>`;
   }).join('');
@@ -327,17 +347,17 @@ function ctrlPowerCard() {
  return `<div class="ctrl-card"><div class="ctrl-head"><h3>GPU power limits</h3></div>${body}</div>`;
 }
 function ctrlFanRpmHtml(rpm) {
- return Number.isFinite(rpm) ? `<span class="ctrl-rpm">${Math.round(rpm)} RPM</span>` : '';
+ return `<span class="ctrl-rpm">${Number.isFinite(rpm) ? Math.round(rpm) + ' RPM' : '—'}</span>`;
 }
 function ctrlFanRow(fan, control) {
  const showRpm = settings.showFanRpm !== false;
  const busy = ctrlBusyKey === fan.id || ctrlBusyKey === 'role:' + fan.id;
- const name = ctrlFans?.exclusive_fan_roles === true ? ctrlRolePicker(fan) : `<b>${esc(fan.title)}</b>`;
+ const name = ctrlFans?.exclusive_fan_roles === true ? ctrlRolePicker(fan, busy) : `<b>${esc(fan.title)}</b>`;
  const info = `<div class="ctrl-info">${name}${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
  const rpm = showRpm ? ctrlFanRpmHtml(fan.rpm) : '';
  let ctl;
  if (fan.kind === 'rpm') {
-  ctl = `<div class="ctrl-ctl"><span class="hint">Read only</span>${Number.isFinite(fan.rpm) ? `<b class="ctrl-val">${Math.round(fan.rpm)} RPM</b>` : ''}</div>`;
+  ctl = `<div class="ctrl-ctl"><span class="hint">Read only</span>${ctrlFanRpmHtml(fan.rpm)}</div>`;
  } else if (!control) {
   ctl = `<div class="ctrl-ctl">${Number.isFinite(fan.percent) ? `<b class="ctrl-val">${Math.round(fan.percent)} %</b>` : ''}${rpm}</div>`;
  } else {
@@ -355,7 +375,7 @@ function ctrlGpuGroupRow(index, fans, control) {
  const mean = ctrlGpuMean(fans);
  const model = fans.map(f => f.detail).find(d => d) || '';
  const rpms = fans.map(f => f.rpm).filter(Number.isFinite);
- const rpmHtml = settings.showFanRpm !== false && rpms.length ? ctrlFanRpmHtml(rpms.reduce((a, b) => a + b, 0) / rpms.length) : '';
+ const rpmHtml = settings.showFanRpm !== false ? ctrlFanRpmHtml(rpms.length ? rpms.reduce((a, b) => a + b, 0) / rpms.length : null) : '';
  const info = `<div class="ctrl-info"><b>${esc(model ? `GPU ${index} · ${model}` : `GPU ${index}`)}</b></div>`;
  if (!control) return `<div class="ctrl-row">${info}<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(mean)} %</b>${rpmHtml}</div></div>`;
  const manual = fans.some(f => f.mode === 'manual');
@@ -441,9 +461,10 @@ function drawControls() {
  const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
  const subtitle = preview ? `<small>Sample data · ${esc(host)}</small>` : hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port + (reading?.updated ? ' · ' + timeText(reading.updated) : ''))}</small>` : '';
  const connected = preview || !!hub;
+ const refreshWarning = `<p class="warning" role="status"${ctrlRefreshError ? '' : ' hidden'}>${ctrlRefreshError ? esc('Could not refresh controls. ' + ctrlRefreshError) : ''}</p>`;
  const body = !connected
   ? `<div class="ctrl-card"><div class="ctrl-head"><h3>Host controls</h3>${label}</div><p class="hint ctrl-note">Connect a host on the Vitals page to control GPU power limits and fan speeds.</p><p class="hint ctrl-note">Controls work with a Direct agent host that has the control helper enabled.</p></div>`
-  : (warning ? `<p class="warning">${esc(warning)}</p>` : '') + ctrlPowerCard() + ctrlFanCard();
+  : `<p class="warning"${warning ? '' : ' hidden'}>${esc(warning || '')}</p>` + refreshWarning + ctrlPowerCard() + ctrlFanCard();
  updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${subtitle}</div><div class="actions">${label}${switcher}${action}${forget}</div></div>` + body);
  ctrlSyncRanges(box);
  for (const [selector, value] of [['#switchHost', selectedHost]]) {
@@ -451,6 +472,7 @@ function drawControls() {
   if (control) { control.value = [...control.options].some(option => option.value === value) ? value : ''; control.disabled = hubBusy; }
  }
  box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
+ if (hubSwitching) box.querySelectorAll('.ctrl-card button:not([data-fan-rpm-toggle]), .ctrl-card input, .ctrl-role').forEach(el => el.disabled = true);
 }
 
 function vitalBody(reading) {
@@ -626,6 +648,9 @@ async function postHub(action, body) {
 async function hubRequest(action = 'view', id = null) {
  if (hubBusy) return;
  hubBusy = true;
+ const switching = action !== 'view';
+ if (switching) hubSwitching = true;
+ if (page === 'controls') drawControls();
  hubSubmit.disabled = true;
  $('#hubProblem').textContent = '';
  try {
@@ -674,6 +699,7 @@ async function hubRequest(action = 'view', id = null) {
   }
  } finally {
   hubBusy = false;
+  if (switching) hubSwitching = false;
   hubSubmit.disabled = false;
   if (!identifiedHost) hubSubmit.textContent = 'Connect host';
   ctrlRefreshViews();
@@ -759,12 +785,8 @@ $('#page').addEventListener('click', event => {
  }
  if (['disconnect', 'view'].includes(action)) hubRequest(action);
  if (['preview', 'end'].includes(action)) {
+  ctrlReset();
   preview = action === 'preview'; chartRange = 60;
-  ctrlPower = preview ? ctrlSamplePower() : null;
-  ctrlFans = preview ? ctrlSampleFans() : null;
-  ctrlError = '';
-  for (const key of Object.keys(ctrlPowerDraft)) delete ctrlPowerDraft[key];
-  for (const key of Object.keys(ctrlFanDraft)) delete ctrlFanDraft[key];
   ctrlRefreshViews();
  }
 });

@@ -27,9 +27,18 @@ public sealed partial class MainWindow
         fansInfo?.Fans.Any(f => f.Kind != "gpu" && f.Id != id && f.Role == role) == true;
 
     string controlsSignature = "";
+    bool controlsRenderPending;
     readonly List<Action> controlsSync = new();
 
     bool ControlsBusy => controlsBusyKey.Length > 0;
+
+    /// Rebuild the Controls page only once the slider drag has finished.
+    void FlushControlsRender()
+    {
+        if (!controlsRenderPending) return;
+        controlsRenderPending = false;
+        Render();
+    }
 
     string ControlsSignature()
     {
@@ -42,7 +51,7 @@ public sealed partial class MainWindow
     /// Update the existing Controls rows in place; only a structural change (new fans, roles, errors) rebuilds.
     void RefreshControls()
     {
-        if (page != "controls") return;
+        if (page != "controls" || controlDragging) return;
         if (controlsSync.Count == 0 || ControlsSignature() != controlsSignature) { Render(); return; }
         foreach (var sync in controlsSync) sync();
     }
@@ -52,6 +61,15 @@ public sealed partial class MainWindow
         controlsSync.Clear();
         controlsSignature = ControlsSignature();
         pageHost.Children.Add(VitalsHostHeader(false));
+        var refreshWarning = Ui.T("", 12.5, fg: Ui.BadBrush, wrap: true);
+        void UpdateRefreshWarning()
+        {
+            refreshWarning.IsVisible = controlsRefreshError.Length > 0;
+            refreshWarning.Text = $"Could not refresh controls. {controlsRefreshError}";
+        }
+        UpdateRefreshWarning();
+        controlsSync.Add(UpdateRefreshWarning);
+        pageHost.Children.Add(refreshWarning);
         if (host == null && reading == null)
         {
             var note = new StackPanel { Spacing = 6 };
@@ -70,6 +88,32 @@ public sealed partial class MainWindow
         button.Foreground = active ? Ui.BgBrush : Ui.InkBrush;
     }
 
+    void ResetControls()
+    {
+        ++controlsRevision;
+        controlsLoading = controlDragging = controlsRenderPending = false;
+        controlsFetched = DateTime.MinValue;
+        controlsBusyKey = controlsError = controlsRefreshError = controlsSignature = "";
+        powerInfo = null; fansInfo = null;
+        powerDraft.Clear(); fanDraft.Clear(); controlsSync.Clear();
+    }
+
+    long BeginControlsChange(string row)
+    {
+        var revision = ++controlsRevision;
+        controlsLoading = false;
+        controlsBusyKey = row;
+        RefreshControls();
+        return revision;
+    }
+
+    void EndControlsChange(long revision)
+    {
+        if (controlsRevision != revision) return;
+        controlsBusyKey = "";
+        RefreshControls();
+    }
+
     async Task LoadControlsAsync(bool force = false)
     {
         if (demo) return;
@@ -77,22 +121,29 @@ public sealed partial class MainWindow
         if (client == null || hostInfo?.Source != "agent") return;
         if (ControlsBusy || controlDragging) return;
         if (controlsLoading || (!force && (DateTime.Now - controlsFetched).TotalSeconds < 15)) return;
+        var revision = ++controlsRevision;
         controlsLoading = true;
         controlsFetched = DateTime.Now;
         try
         {
             var power = await client.PowerAsync();
             var fans = await client.FansAsync();
-            if (host != client) return;
-            powerInfo = power; fansInfo = fans; controlsError = "";
+            if (controlsRevision != revision || controlDragging) return;
+            controlsRefreshError = "";
+            powerInfo = power; fansInfo = fans;
         }
         catch (Exception ex)
         {
-            if (host != client) return;
-            powerInfo = null; fansInfo = null; controlsError = ex.Message;
+            if (controlsRevision == revision) controlsRefreshError = ex.Message;
         }
-        finally { controlsLoading = false; }
-        RefreshControls();
+        finally
+        {
+            if (controlsRevision == revision)
+            {
+                controlsLoading = false;
+                RefreshControls();
+            }
+        }
     }
 
     async Task ApplyPowerAsync(int index, double? watts, bool reset)
@@ -106,16 +157,17 @@ public sealed partial class MainWindow
             RefreshControls();
             return;
         }
-        if (host == null) return;
-        controlsBusyKey = $"p{index}";
+        if (host is not { } client) return;
+        var revision = BeginControlsChange($"p{index}");
         try
         {
-            powerInfo = await host.SetPowerAsync(index, watts, reset);
+            var result = await client.SetPowerAsync(index, watts, reset);
+            if (controlsRevision != revision) return;
+            powerInfo = result;
             powerDraft.Remove(index);
         }
-        catch (Exception ex) { controlsError = ex.Message; }
-        finally { controlsBusyKey = ""; }
-        RefreshControls();
+        catch (Exception ex) { if (controlsRevision == revision) controlsError = ex.Message; }
+        finally { EndControlsChange(revision); }
     }
 
     async Task SetFanAsync(string id, string mode, double? percent = null)
@@ -144,7 +196,7 @@ public sealed partial class MainWindow
     {
         if (ControlsBusy) return;
         controlsError = "";
-        int? group = body["gpu"] is JsonValue gv && gv.TryGetValue<double>(out var gd) ? (int)Math.Round(gd) : null;
+        int? group = body["gpu"] is JsonValue gv && gv.TryGetValue<int>(out var gpu) ? gpu : null;
         var id = body["id"]?.GetValue<string>() ?? "";
         var draftKey = group is { } g ? $"gpu{g}" : id;
         if (demo && fansInfo != null)
@@ -161,16 +213,20 @@ public sealed partial class MainWindow
             RefreshControls();
             return;
         }
-        if (host == null) return;
-        controlsBusyKey = group is { } k ? $"gpu{k}" : id;
+        if (host is not { } client) return;
+        var revision = BeginControlsChange(draftKey);
         try
         {
-            fansInfo = await host.SetFanAsync(body);
-            fanDraft.Remove(draftKey);
+            var result = await client.SetFanAsync(body);
+            if (controlsRevision != revision) return;
+            fansInfo = result;
         }
-        catch (Exception ex) { controlsError = ex.Message; }
-        finally { controlsBusyKey = ""; }
-        RefreshControls();
+        catch (Exception ex) { if (controlsRevision == revision) controlsError = ex.Message; }
+        finally
+        {
+            if (controlsRevision == revision) fanDraft.Remove(draftKey);
+            EndControlsChange(revision);
+        }
     }
 
     /// <summary>Name a motherboard fan ("cpu", "chassis1", …; "" = automatic from labels). Stored on the host.</summary>
@@ -198,15 +254,15 @@ public sealed partial class MainWindow
             RefreshControls();
             return;
         }
-        if (host == null) return;
-        controlsBusyKey = $"role:{id}";
+        if (host is not { } client) return;
+        var revision = BeginControlsChange($"role:{id}");
         try
         {
-            fansInfo = await host.SetFanAsync(new JsonObject { ["id"] = id, ["role"] = role });
+            var result = await client.SetFanAsync(new JsonObject { ["id"] = id, ["role"] = role });
+            if (controlsRevision == revision) fansInfo = result;
         }
-        catch (Exception ex) { controlsError = ex.Message; }
-        finally { controlsBusyKey = ""; }
-        RefreshControls();
+        catch (Exception ex) { if (controlsRevision == revision) controlsError = ex.Message; }
+        finally { EndControlsChange(revision); }
     }
 
     Control PowerLimitsCard()
@@ -297,6 +353,9 @@ public sealed partial class MainWindow
             var live = Live();
             if (live != null) apply.IsEnabled = Math.Abs(value - live.Limit) >= 0.5 && controlsBusyKey != $"p{index}";
         };
+        slider.DragStart = () => { controlDragging = true; };
+        slider.DragEnd = () => { controlDragging = false; FlushControlsRender(); RefreshControls(); };
+        slider.DragCancel = () => { controlDragging = false; FlushControlsRender(); RefreshControls(); };
         apply.Click += (_, _) => _ = ApplyPowerAsync(index, powerDraft.TryGetValue(index, out var w) ? w : (Live()?.Limit ?? 0), false);
         reset.Click += (_, _) => _ = ApplyPowerAsync(index, null, true);
         row.Children.Add(Ui.PointerHost(slider));
@@ -451,7 +510,8 @@ public sealed partial class MainWindow
                 var mean = percents.Count > 0 ? percents.Average() : Math.Min(current.Max(f => f.Min ?? 0), current.Min(f => f.Max ?? 100));
                 var rpms = current.Where(f => f.Rpm.HasValue).Select(f => f.Rpm!.Value).ToList();
                 valueText.Text = $"{Math.Round(mean):0} %";
-                plainRpm.Text = store.ShowFanRpm && rpms.Count > 0 ? $"{Math.Round(rpms.Average()):0} RPM" : "";
+                plainRpm.Text = rpms.Count > 0 ? $"{Math.Round(rpms.Average()):0} RPM" : "—";
+                plainRpm.IsVisible = store.ShowFanRpm;
             });
             return row;
         }
@@ -483,7 +543,8 @@ public sealed partial class MainWindow
             autoBtn.IsEnabled = !busy; manualBtn.IsEnabled = !busy;
             slider.IsEnabled = manual && !busy;
             var rpms = current.Where(f => f.Rpm.HasValue).Select(f => f.Rpm!.Value).ToList();
-            rpmText.Text = store.ShowFanRpm && rpms.Count > 0 ? $"{Math.Round(rpms.Average()):0} RPM" : "";
+            rpmText.Text = rpms.Count > 0 ? $"{Math.Round(rpms.Average()):0} RPM" : "—";
+            rpmText.IsVisible = store.ShowFanRpm;
         }
         slider.ValueChanged = v =>
         {
@@ -493,9 +554,11 @@ public sealed partial class MainWindow
             readout.Text = $"{rounded:0} %";
         };
         slider.DragStart = () => { controlDragging = true; };
+        slider.DragCancel = () => { fanDraft.Remove(draftKey); controlDragging = false; FlushControlsRender(); RefreshControls(); };
         slider.DragEnd = () =>
         {
             controlDragging = false;
+            FlushControlsRender();
             var current = Live(); if (current.Count == 0) return;
             var lower = Math.Min(current.Max(f => f.Min ?? 0), current.Min(f => f.Max ?? 100));
             var upper = Math.Max(current.Max(f => f.Min ?? 0), current.Min(f => f.Max ?? 100));
@@ -543,9 +606,9 @@ public sealed partial class MainWindow
         {
             var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == id); if (live == null) return;
             percentText.Text = live.Percent is { } pct ? $"{Math.Round(pct):0} %" : "";
-            rpmText.Text = store.ShowFanRpm && live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "";
+            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
             percentText.IsVisible = live.Percent.HasValue;
-            rpmText.IsVisible = store.ShowFanRpm && live.Rpm.HasValue;
+            rpmText.IsVisible = store.ShowFanRpm;
         });
         return row;
     }
@@ -581,8 +644,8 @@ public sealed partial class MainWindow
             SetToggle(autoBtn, !manual); SetToggle(manualBtn, manual);
             autoBtn.IsEnabled = !busy; manualBtn.IsEnabled = !busy;
             slider.IsEnabled = manual && !busy;
-            rpmText.Text = store.ShowFanRpm && live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "";
-            rpmText.IsVisible = store.ShowFanRpm && live.Rpm.HasValue;
+            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
+            rpmText.IsVisible = store.ShowFanRpm;
         }
         slider.ValueChanged = v =>
         {
@@ -592,9 +655,11 @@ public sealed partial class MainWindow
             readout.Text = $"{rounded:0} %";
         };
         slider.DragStart = () => { controlDragging = true; };
+        slider.DragCancel = () => { fanDraft.Remove(id); controlDragging = false; FlushControlsRender(); RefreshControls(); };
         slider.DragEnd = () =>
         {
             controlDragging = false;
+            FlushControlsRender();
             var live = Live(); if (live == null) return;
             var lower = Math.Min(live.Min ?? 0, live.Max ?? 100);
             var upper = Math.Max(live.Min ?? 0, live.Max ?? 100);
@@ -630,7 +695,7 @@ public sealed partial class MainWindow
         row.Children.Add(info);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(Ui.T("Read only", 11.5, fg: Ui.MutedBrush));
-        var rpmText = Ui.T(fan.Rpm is { } start ? $"{Math.Round(start):0} RPM" : "", 12.5, fg: Ui.MutedBrush);
+        var rpmText = Ui.T(fan.Rpm is { } start ? $"{Math.Round(start):0} RPM" : "—", 12.5, fg: Ui.MutedBrush);
         rpmText.MinWidth = 62; rpmText.TextAlignment = TextAlignment.Right;
         right.Children.Add(rpmText);
         Grid.SetColumn(right, 1);
@@ -638,7 +703,7 @@ public sealed partial class MainWindow
         controlsSync.Add(() =>
         {
             var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == id); if (live == null) return;
-            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "";
+            rpmText.Text = live.Rpm is { } rpm ? $"{Math.Round(rpm):0} RPM" : "—";
         });
         return row;
     }

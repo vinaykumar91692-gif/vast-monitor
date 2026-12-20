@@ -444,6 +444,14 @@ public sealed partial class MainWindow : Window
             noticeText.Text = string.Join("   ·   ", notes);
             noticeText.IsVisible = notes.Count > 0;
 
+            // Never rebuild the Controls page mid-drag: replacing the captured slider cancels the drag
+            // and drops the draft. Finish the drag first, then rebuild (FlushControlsRender).
+            if (page == "controls" && controlDragging && lastRenderedPage == "controls" && pageHost.Children.Count > 0)
+            {
+                controlsRenderPending = true;
+                return;
+            }
+
             var hasData = snap != null || reading != null;
             var enter = animatePage || page != lastRenderedPage || (!hadData && hasData);
             animatePage = false;
@@ -1415,8 +1423,7 @@ public sealed partial class MainWindow : Window
         store.SelectedHost = HostKey(info);
         Store.Save(store);
         vitalsHistory.Clear();
-        powerInfo = null; fansInfo = null; controlsError = ""; controlsFetched = DateTime.MinValue;
-        powerDraft.Clear(); fanDraft.Clear();
+        ResetControls();
         try { foreach (var point in (await client.HistoryAsync()).OrderBy(h => h.Time)) RecordReading(point); } catch { /* history is optional */ }
         await PollAsync();
         _ = LoadControlsAsync(true);

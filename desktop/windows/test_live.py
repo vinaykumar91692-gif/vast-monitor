@@ -126,6 +126,9 @@ class LiveTests(unittest.TestCase):
 
     def test_control_routes(self):
         class Session:
+            source = "agent"
+            target = ("192.0.2.20", 9455)
+
             def __init__(self):
                 self.calls = []
 
@@ -150,7 +153,12 @@ class LiveTests(unittest.TestCase):
                     return c.getresponse()
 
                 with patch.dict(monitor.HUB_SESSIONS, {"test": (session, time.monotonic())}):
-                    with post("/api/hub/power", {"index": 0, "watts": 250}) as res:
+                    with post("/api/hub/power", {"index": 0, "watts": 250,
+                                                 "expected_host": {"source": "agent", "ip": "192.0.2.10", "port": 9455}}) as res:
+                        self.assertEqual(res.status, 409)
+                        self.assertEqual(session.calls, [])
+                    with post("/api/hub/power", {"index": 0, "watts": 250,
+                                                 "expected_host": {"source": "agent", "ip": "192.0.2.20", "port": 9455}}) as res:
                         self.assertEqual(res.status, 200)
                         self.assertEqual(json.loads(res.read())["action"], "power")
                     with post("/api/hub/fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60}) as res:
