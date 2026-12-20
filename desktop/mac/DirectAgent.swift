@@ -298,6 +298,7 @@ struct FanControl: Identifiable, Sendable {
     let mode: String
     var role: String? = nil
     var roleSaved: String? = nil
+    var roleAuto: String? = nil
     var controllable: Bool { kind != "rpm" }
 }
 
@@ -305,6 +306,7 @@ struct FansState: Sendable {
     var control: Bool
     var reason: String
     var fans: [FanControl]
+    var exclusiveFanRoles = false
 
     static func parse(_ row: Row) -> FansState? {
         guard let items = row["fans"] as? [Row] else { return nil }
@@ -314,9 +316,10 @@ struct FansState: Sendable {
             return FanControl(id: id, kind: text(item["kind"]), title: text(item["title"]), detail: text(item["detail"]),
                               percent: number(item["percent"]), min: number(item["min"]) ?? 0, max: number(item["max"]) ?? 100,
                               rpm: number(item["rpm"]), mode: text(item["mode"]),
-                              role: item["role"] as? String, roleSaved: item["role_saved"] as? String)
+                              role: item["role"] as? String, roleSaved: item["role_saved"] as? String, roleAuto: item["role_auto"] as? String)
         }
-        return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans)
+        return FansState(control: (row["control"] as? Bool) ?? false, reason: text(row["reason"]), fans: fans,
+                         exclusiveFanRoles: (row["exclusive_fan_roles"] as? Bool) == true)
     }
 }
 

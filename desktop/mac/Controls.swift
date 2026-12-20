@@ -94,7 +94,14 @@ extension Dashboard {
 
     /// Name a motherboard fan ("cpu", "chassis1", …; "" = automatic from labels).
     func setFanRole(id: String, role: String) async {
-        guard controlsBusyKey.isEmpty else { return }
+        guard controlsBusyKey.isEmpty, fansState?.exclusiveFanRoles == true else { return }
+        let fans = fansState?.fans ?? []
+        let desired = role.isEmpty ? fans.first { $0.id == id }?.roleAuto : role
+        if let desired, FanRoles.isTaken(desired, except: id, in: fans) {
+            controlsError = "\(FanRoles.label(desired) ?? "This fan type") is already assigned to another controller."
+            return
+        }
+        controlsError = ""
         let busy = "role:\(id)"
         if case .demo = vitalsSource, var state = fansState {
             if let position = state.fans.firstIndex(where: { $0.id == id }) {
@@ -103,7 +110,7 @@ extension Dashboard {
                 let title = role.isEmpty ? auto.title : (FanRoles.label(role) ?? fan.title)
                 state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: title, detail: fan.detail,
                                                   percent: fan.percent, min: fan.min, max: fan.max, rpm: fan.rpm, mode: fan.mode,
-                                                  role: role.isEmpty ? auto.role : role, roleSaved: role.isEmpty ? nil : role)
+                                                  role: role.isEmpty ? auto.role : role, roleSaved: role.isEmpty ? nil : role, roleAuto: fan.roleAuto)
                 fansState = state
             }
             return
@@ -136,7 +143,7 @@ extension Dashboard {
                 state.fans[position] = FanControl(id: fan.id, kind: fan.kind, title: fan.title, detail: fan.detail,
                                                   percent: mode == "manual" ? (percent ?? fan.percent) : fan.percent,
                                                   min: fan.min, max: fan.max, rpm: fan.rpm, mode: mode,
-                                                  role: fan.role, roleSaved: fan.roleSaved)
+                                                  role: fan.role, roleSaved: fan.roleSaved, roleAuto: fan.roleAuto)
             }
             fansState = state
             return
@@ -181,6 +188,11 @@ enum FanRoles {
         FanRoleOption(code: "vrm", title: "VRM fan"),
         FanRoleOption(code: "psu", title: "PSU fan"),
     ]
+
+    static func isTaken(_ code: String?, except id: String, in fans: [FanControl]) -> Bool {
+        guard let code, !code.isEmpty else { return false }
+        return fans.contains { $0.kind != "gpu" && $0.id != id && $0.role == code }
+    }
 
     static func label(_ code: String) -> String? {
         all.first { !$0.code.isEmpty && $0.code == code }?.title
@@ -462,6 +474,9 @@ private struct ControlsStatusChip: View {
                         }
                     }
                 }
+                if !state.exclusiveFanRoles, !otherFans.isEmpty {
+                    Text("Update the Vast Monitor agent to change fan types.").font(.caption).foregroundStyle(.secondary)
+                }
                 if !state.control, !state.reason.isEmpty {
                     Text(state.reason).font(.caption).foregroundStyle(.secondary)
                 }
@@ -534,18 +549,30 @@ private struct ControlsStatusChip: View {
 
     /// Fan name is the Identify menu: pick CPU fan / chassis fan / pump / … (stored on the host).
     @ViewBuilder private func fanName(_ fan: FanControl) -> some View {
+        if store.fansState?.exclusiveFanRoles == true {
+            fanRoleMenu(fan)
+        } else {
+            Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)
+        }
+    }
+
+    private func fanRoleMenu(_ fan: FanControl) -> some View {
         let selected = fan.roleSaved ?? ""
-        Menu {
+        return Menu {
             ForEach(FanRoles.all) { option in
+                let code = option.code.isEmpty ? fan.roleAuto : option.code
+                let taken = FanRoles.isTaken(code, except: fan.id, in: store.fansState?.fans ?? [])
+                let title = taken ? "\(option.title) (in use)" : option.title
                 Button {
                     Task { await store.setFanRole(id: fan.id, role: option.code) }
                 } label: {
                     if option.code == selected {
-                        Label(option.title, systemImage: "checkmark")
+                        Label(title, systemImage: "checkmark")
                     } else {
-                        Text(option.title)
+                        Text(title)
                     }
                 }
+                .disabled(taken)
             }
         } label: {
             Text(fan.title).font(.callout.weight(.medium)).lineLimit(1)

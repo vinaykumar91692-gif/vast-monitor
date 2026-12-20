@@ -23,6 +23,9 @@ public sealed partial class MainWindow
 
     static string FanRoleLabel(string code) => FanRoleOptions.FirstOrDefault(o => o.Code == code && code.Length > 0).Title ?? "";
 
+    bool FanRoleTaken(string? role, string id) => !string.IsNullOrEmpty(role) &&
+        fansInfo?.Fans.Any(f => f.Kind != "gpu" && f.Id != id && f.Role == role) == true;
+
     string controlsSignature = "";
     readonly List<Action> controlsSync = new();
 
@@ -31,8 +34,8 @@ public sealed partial class MainWindow
     string ControlsSignature()
     {
         var power = powerInfo == null ? "none" : $"{powerInfo.Control}:{powerInfo.Reason}:{string.Join(",", powerInfo.Gpus.Select(g => g.Index))}";
-        var fans = fansInfo == null ? "none" : $"{fansInfo.Control}:{fansInfo.Reason}:" +
-            string.Join(",", fansInfo.Fans.Select(f => $"{f.Id},{f.Kind},{f.Title},{f.Detail}"));
+        var fans = fansInfo == null ? "none" : $"{fansInfo.Control}:{fansInfo.ExclusiveFanRoles}:{fansInfo.Reason}:" +
+            string.Join(",", fansInfo.Fans.Select(f => $"{f.Id},{f.Kind},{f.Detail}"));
         return $"{hostInfo?.Source}|{host?.Info.Ip}|{power}|{fans}|{(store.ShowFanRpm ? 1 : 0)}|{controlsError}";
     }
 
@@ -173,7 +176,14 @@ public sealed partial class MainWindow
     /// <summary>Name a motherboard fan ("cpu", "chassis1", …; "" = automatic from labels). Stored on the host.</summary>
     async Task SetFanRoleAsync(string id, string role)
     {
-        if (ControlsBusy) return;
+        if (ControlsBusy || fansInfo?.ExclusiveFanRoles != true) return;
+        var desired = role.Length == 0 ? fansInfo?.Fans.FirstOrDefault(f => f.Id == id)?.RoleAuto : role;
+        if (desired != null && FanRoleTaken(desired, id))
+        {
+            controlsError = $"{FanRoleLabel(desired)} is already assigned to another controller.";
+            RefreshControls();
+            return;
+        }
         controlsError = "";
         if (demo && fansInfo != null)
         {
@@ -350,6 +360,7 @@ public sealed partial class MainWindow
                     sp.Children.Add(fan.Controllable && info.Control ? FanControlRow(fan) : fan.Controllable ? FanReadoutRow(fan) : FanReadOnlyRow(fan));
                 }
             }
+            if (!info.ExclusiveFanRoles && otherFans.Count > 0) sp.Children.Add(Ui.T("Update the Vast Monitor agent to change fan types.", 12, fg: Ui.MutedBrush, wrap: true));
             if (!info.Control && info.Reason.Length > 0) sp.Children.Add(Ui.T(info.Reason, 12, fg: Ui.MutedBrush, wrap: true));
             if (controlsError.Length > 0) sp.Children.Add(Ui.T(controlsError, 12, fg: Ui.BadBrush, wrap: true));
         }
@@ -363,16 +374,29 @@ public sealed partial class MainWindow
     {
         var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         var name = Ui.T(fan.Title, 13, FontWeight.Medium);
+        if (fansInfo?.ExclusiveFanRoles != true)
+        {
+            info.Children.Add(name);
+            if (fan.Detail.Length > 0) info.Children.Add(Ui.T(fan.Detail, 11.5, fg: Ui.MutedBrush));
+            controlsSync.Add(() =>
+            {
+                var live = fansInfo?.Fans.FirstOrDefault(f => f.Id == fan.Id);
+                if (live != null) name.Text = live.Title;
+            });
+            return info;
+        }
         var chevron = Ui.T(" ▾", 10, fg: Ui.MutedBrush);
         var label = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         label.Children.Add(name);
         label.Children.Add(chevron);
         var menu = new MenuFlyout();
+        FanInfo? Live() => fansInfo?.Fans.FirstOrDefault(f => f.Id == fan.Id);
+        var items = new List<(string Code, string Title, MenuItem Item)>();
         foreach (var (code, title) in FanRoleOptions)
         {
-            var chosen = code;
-            var item = new MenuItem { Header = (fan.RoleSaved ?? "") == code ? "✓ " + title : title };
-            item.Click += (_, _) => { if ((fan.RoleSaved ?? "") != chosen) _ = SetFanRoleAsync(fan.Id, chosen); };
+            var item = new MenuItem();
+            item.Click += (_, _) => { if ((Live()?.RoleSaved ?? "") != code) _ = SetFanRoleAsync(fan.Id, code); };
+            items.Add((code, title, item));
             menu.Items.Add(item);
         }
         var button = new Button
@@ -381,7 +405,21 @@ public sealed partial class MainWindow
             Padding = new Thickness(0), Focusable = false, Flyout = menu,
             Cursor = new Cursor(StandardCursorType.Hand), HorizontalAlignment = HorizontalAlignment.Left,
         };
-        Avalonia.Automation.AutomationProperties.SetName(button, "Identify " + fan.Title);
+        void Update()
+        {
+            var live = Live(); if (live == null) return;
+            name.Text = live.Title;
+            Avalonia.Automation.AutomationProperties.SetName(button, "Identify " + live.Title);
+            foreach (var (code, title, item) in items)
+            {
+                var taken = FanRoleTaken(code.Length == 0 ? live.RoleAuto : code, live.Id);
+                var itemTitle = taken ? $"{title} (in use)" : title;
+                item.Header = (live.RoleSaved ?? "") == code ? "✓ " + itemTitle : itemTitle;
+                item.IsEnabled = !taken;
+            }
+        }
+        controlsSync.Add(Update);
+        Update();
         ToolTip.SetTip(button, "Identify fan");
         info.Children.Add(button);
         if (fan.Detail.Length > 0) info.Children.Add(Ui.T(fan.Detail, 11.5, fg: Ui.MutedBrush));

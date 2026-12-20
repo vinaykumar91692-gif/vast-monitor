@@ -333,9 +333,10 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
 .ctrl-info{display:grid;gap:2px;min-width:0;flex:1 1 200px}
 .ctrl-info b{font-size:13px;font-weight:500;overflow-wrap:anywhere}
 .ctrl-info small{font-size:12px;color:var(--muted)}
-.ctrl-role-wrap{position:relative;display:inline-block;justify-self:start;max-width:100%;vertical-align:top}
+.ctrl-role-wrap{position:relative;display:inline-block;justify-self:start;max-width:100%;vertical-align:top;padding-right:14px;line-height:1.35}
 .ctrl-role-wrap::after{content:"";position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-3.5px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);pointer-events:none}
-.ctrl-role{-webkit-appearance:none;appearance:none;border:0;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:500;cursor:pointer;padding:0 14px 0 0;margin:0;max-width:100%;text-align:left;line-height:1.35}
+.ctrl-role{-webkit-appearance:none;appearance:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;color:transparent;font:inherit;font-size:13px;cursor:pointer;margin:0;padding:0}
+.ctrl-role option:disabled{color:#767676}
 .ctrl-role:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .ctrl-role option{color:#111;background:#fff}
 .ctrl-ctl{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}

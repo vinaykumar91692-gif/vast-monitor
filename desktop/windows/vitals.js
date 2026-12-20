@@ -33,14 +33,15 @@ const CTRL_ROLES = [
 const ctrlRoleLabel = code => (CTRL_ROLES.find(([c]) => c === code) || ['', ''])[1];
 const ctrlSampleAuto = id => ({'hwmon6/pwm1': ['cpu', 'CPU fan'], 'hwmon6/pwm2': ['chassis1', 'Chassis fan 1'],
  'hwmon6/pwm3': ['chassis2', 'Chassis fan 2'], 'hwmon3/fan1': ['chipset', 'Chipset fan']}[id] || [null, '']);
+function ctrlRoleTaken(code, id) {
+ return !!code && !!ctrlFans?.fans?.some(fan => fan.kind !== 'gpu' && fan.id !== id && fan.role === code);
+}
 function ctrlRolePicker(fan) {
  const saved = fan.role_saved || '';
- const current = fan.role || '';
- const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
- const autoLabel = saved ? 'Automatic' : (fan.title || 'Automatic');
- return `<span class="ctrl-role-wrap"><select class="ctrl-role" data-fan-role="${esc(fan.id)}" aria-label="Identify ${esc(fan.title)}">` +
-  option('', autoLabel, saved === '') +
-  CTRL_ROLES.map(([code, label]) => option(code, label, saved === code)).join('') + '</select></span>';
+ const option = (value, label, selected, taken = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}${taken ? ' disabled' : ''}>${esc(taken ? label + ' (in use)' : label)}</option>`;
+ return `<span class="ctrl-role-wrap"><b aria-hidden="true">${esc(fan.title)}</b><select class="ctrl-role" data-fan-role="${esc(fan.id)}" aria-label="Identify ${esc(fan.title)}">` +
+  option('', 'Automatic', saved === '', ctrlRoleTaken(fan.role_auto, fan.id)) +
+  CTRL_ROLES.map(([code, label]) => option(code, label, saved === code, ctrlRoleTaken(code, fan.id))).join('') + '</select></span>';
 }
 
 function stopFeed() {
@@ -192,14 +193,14 @@ function ctrlSamplePower() {
  ]};
 }
 function ctrlSampleFans() {
- return {version: 1, control: true, reason: '', fans: [
+ return {version: 1, control: true, exclusive_fan_roles: true, reason: '', fans: [
   {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1450, mode: 'auto'},
   {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1430, mode: 'auto'},
   {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 4090', percent: 54, min: 30, max: 100, rpm: 1180, mode: 'auto'},
-  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'CPU fan', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto', role: 'cpu', role_saved: null},
-  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Chassis fan 1', detail: 'Nuvoton NCT6798', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto', role: 'chassis1', role_saved: null},
-  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Chassis fan 2', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto', role: 'chassis2', role_saved: null},
-  {id: 'hwmon3/fan1', kind: 'rpm', title: 'Chipset fan', detail: 'ASUS EC', percent: null, min: null, max: null, rpm: 2210, mode: 'read', role: 'chipset', role_saved: null},
+  {id: 'hwmon6/pwm1', kind: 'pwm', title: 'CPU fan', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1120, mode: 'auto', role: 'cpu', role_auto: 'cpu', role_saved: null},
+  {id: 'hwmon6/pwm2', kind: 'pwm', title: 'Chassis fan 1', detail: 'Nuvoton NCT6798', percent: 50, min: 0, max: 100, rpm: 980, mode: 'auto', role: 'chassis1', role_auto: 'chassis1', role_saved: null},
+  {id: 'hwmon6/pwm3', kind: 'pwm', title: 'Chassis fan 2', detail: 'Nuvoton NCT6798', percent: 55, min: 0, max: 100, rpm: 1040, mode: 'auto', role: 'chassis2', role_auto: 'chassis2', role_saved: null},
+  {id: 'hwmon3/fan1', kind: 'rpm', title: 'Chipset fan', detail: 'ASUS EC', percent: null, min: null, max: null, rpm: 2210, mode: 'read', role: 'chipset', role_auto: 'chipset', role_saved: null},
  ]};
 }
 async function ctrlLoad(force = false) {
@@ -270,7 +271,17 @@ function ctrlSendKey(action, body) {
 }
 async function ctrlSend(action, body) {
  if (ctrlBusyKey) return;
+ if (action === 'fans' && body.role != null) {
+  if (ctrlFans?.exclusive_fan_roles !== true) return;
+  const desired = body.role || ctrlFans?.fans?.find(fan => fan.id === body.id)?.role_auto;
+  if (ctrlRoleTaken(desired, body.id)) {
+   ctrlError = `${ctrlRoleLabel(desired)} is already assigned to another controller.`;
+   ctrlRefreshViews();
+   return;
+  }
+ }
  if (preview) {
+  ctrlError = '';
   ctrlApplySample(action, body);
   if (action === 'power') delete ctrlPowerDraft[body.index]; else delete ctrlFanDraft[ctrlDraftKey(body)];
   ctrlRefreshViews();
@@ -321,7 +332,8 @@ function ctrlFanRpmHtml(rpm) {
 function ctrlFanRow(fan, control) {
  const showRpm = settings.showFanRpm !== false;
  const busy = ctrlBusyKey === fan.id || ctrlBusyKey === 'role:' + fan.id;
- const info = `<div class="ctrl-info">${ctrlRolePicker(fan)}${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
+ const name = ctrlFans?.exclusive_fan_roles === true ? ctrlRolePicker(fan) : `<b>${esc(fan.title)}</b>`;
+ const info = `<div class="ctrl-info">${name}${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
  const rpm = showRpm ? ctrlFanRpmHtml(fan.rpm) : '';
  let ctl;
  if (fan.kind === 'rpm') {
@@ -381,6 +393,7 @@ function ctrlFanCard() {
    [...groups.keys()].sort((a, b) => a - b).forEach(key => parts.push(ctrlGpuGroupRow(key, groups.get(key), control)));
   }
   otherFans.forEach(fan => parts.push(ctrlFanRow(fan, control)));
+  if (otherFans.length && ctrlFans.exclusive_fan_roles !== true) parts.push('<p class="hint ctrl-note">Update the Vast Monitor agent to change fan types.</p>');
   body = parts.join('') + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
    (ctrlError ? `<p class="hint ctrl-note ctrl-error">${esc(ctrlError)}</p>` : '');
  }
@@ -405,16 +418,7 @@ function ctrlSyncRanges(box) {
  box.querySelectorAll('select[data-fan-role]').forEach(el => {
   const fan = ctrlFans?.fans?.find(f => f.id === el.dataset.fanRole);
   if (fan) el.value = fan.role_saved || '';
-  ctrlFitRole(el);
  });
-}
-let ctrlMeasure;
-function ctrlFitRole(el) {
- const label = el.options[el.selectedIndex]?.text || '';
- const cs = getComputedStyle(el);
- if (!ctrlMeasure) ctrlMeasure = document.createElement('canvas').getContext('2d');
- ctrlMeasure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
- el.style.width = Math.ceil(ctrlMeasure.measureText(label).width + 16) + 'px';
 }
 function drawControls() {
  const box = $('#controls');
