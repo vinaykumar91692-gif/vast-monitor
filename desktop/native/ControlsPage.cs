@@ -244,16 +244,7 @@ public sealed partial class MainWindow
                         var key = gpuKeys[g];
                         var fans = gpuFans.Where(f => (FanGpu(f) ?? 0) == key).ToList();
                         if (g > 0) sp.Children.Add(Ui.Divider());
-                        if (info.Control)
-                        {
-                            sp.Children.Add(GpuFanGroupRow(key, fans));
-                            sp.Children.Add(Ui.Divider());
-                        }
-                        for (var i = 0; i < fans.Count; i++)
-                        {
-                            if (i > 0) sp.Children.Add(Ui.Divider());
-                            sp.Children.Add(FanReadoutRow(fans[i]));
-                        }
+                        sp.Children.Add(GpuFanGroupRow(key, fans, info.Control));
                     }
                     if (otherFans.Count > 0) sp.Children.Add(Ui.Divider());
                 }
@@ -280,7 +271,7 @@ public sealed partial class MainWindow
         return (info, fan.Title, fan.Detail);
     }
 
-    Control GpuFanGroupRow(int gpuIndex, List<FanInfo> fans)
+    Control GpuFanGroupRow(int gpuIndex, List<FanInfo> fans, bool control)
     {
         var manual = fans.Any(f => f.Mode == "manual");
         var lower = Math.Min(fans.Max(f => f.Min ?? 0), fans.Min(f => f.Max ?? 100));
@@ -292,10 +283,16 @@ public sealed partial class MainWindow
         var model = fans.Select(f => f.Detail).FirstOrDefault(d => d.Length > 0) ?? "";
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(Ui.T($"GPU {gpuIndex} fans", 13, FontWeight.Medium));
-        info.Children.Add(Ui.T($"{fans.Count} fan{(fans.Count == 1 ? "" : "s")}" + (model.Length > 0 ? $" · {model}" : ""), 11.5, fg: Ui.MutedBrush));
-        row.Children.Add(info);
+        var title = Ui.T(model.Length > 0 ? $"GPU {gpuIndex} · {model}" : $"GPU {gpuIndex}", 13, FontWeight.Medium);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(title);
+        if (!control)
+        {
+            var plain = Ui.T($"{Math.Round(mean):0} %", 13, FontWeight.SemiBold);
+            Grid.SetColumn(plain, 1);
+            row.Children.Add(plain);
+            return row;
+        }
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var autoBtn = Ui.Btn("Auto", () => { }, !manual, 11.5);
         var manualBtn = Ui.Btn("Manual", () => { }, manual, 11.5);

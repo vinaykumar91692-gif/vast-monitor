@@ -384,16 +384,8 @@ private struct ControlsStatusChip: View {
                 } else {
                     if !gpuKeys.isEmpty {
                         ForEach(Array(gpuKeys.enumerated()), id: \.element) { position, key in
-                            let fans = grouped[key] ?? []
                             if position > 0 { Divider() }
-                            if state.control {
-                                gpuGroup(key, fans)
-                                Divider()
-                            }
-                            ForEach(Array(fans.enumerated()), id: \.element.id) { index, fan in
-                                if index > 0 { Divider() }
-                                readoutRow(fan)
-                            }
+                            gpuRow(key, grouped[key] ?? [], control: state.control)
                         }
                         if !otherFans.isEmpty { Divider() }
                     }
@@ -423,7 +415,7 @@ private struct ControlsStatusChip: View {
         .panel()
     }
 
-    @ViewBuilder private func gpuGroup(_ index: Int, _ fans: [FanControl]) -> some View {
+    @ViewBuilder private func gpuRow(_ index: Int, _ fans: [FanControl], control: Bool) -> some View {
         let manual = fans.contains { $0.mode == "manual" }
         let lower = min(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
         let upper = max(fans.compactMap(\.min).max() ?? 0, fans.compactMap(\.max).min() ?? 100)
@@ -433,12 +425,9 @@ private struct ControlsStatusChip: View {
         let value = min(upper, max(lower, drafts[draftKey] ?? mean))
         let model = fans.first?.detail ?? ""
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("GPU \(index) fans").font(.callout.weight(.medium))
-                Text("\(fans.count) fan\(fans.count == 1 ? "" : "s")" + (model.isEmpty ? "" : " · \(model)"))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            Text(model.isEmpty ? "GPU \(index)" : "GPU \(index) · \(model)").font(.callout.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
+            if control {
             Picker("GPU fan mode", selection: Binding(
                 get: { manual ? "manual" : "auto" },
                 set: { mode in
@@ -468,6 +457,7 @@ private struct ControlsStatusChip: View {
             }, label: { Text("GPU fan speed") })
                 .labelsHidden().frame(width: 130).controlSize(.small)
                 .disabled(!manual || store.controlsBusy)
+            }
             Text("\(Int(value.rounded())) %").font(.callout).monospacedDigit()
                 .frame(minWidth: 42, alignment: .trailing)
         }

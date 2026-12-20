@@ -283,12 +283,6 @@ function ctrlPowerCard() {
 function ctrlFanRpmHtml(rpm) {
  return Number.isFinite(rpm) ? `<span class="ctrl-rpm">${Math.round(rpm)} RPM</span>` : '';
 }
-function ctrlFanReadout(fan) {
- const showRpm = settings.showFanRpm !== false;
- const info = `<div class="ctrl-info"><b>${esc(fan.title)}</b>${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
- const ctl = `<div class="ctrl-ctl">${Number.isFinite(fan.percent) ? `<b class="ctrl-val">${Math.round(fan.percent)} %</b>` : ''}${showRpm ? ctrlFanRpmHtml(fan.rpm) : ''}</div>`;
- return `<div class="ctrl-row">${info}${ctl}</div>`;
-}
 function ctrlFanRow(fan, control) {
  const showRpm = settings.showFanRpm !== false;
  const info = `<div class="ctrl-info"><b>${esc(fan.title)}</b>${fan.detail ? `<small>${esc(fan.detail)}</small>` : ''}</div>`;
@@ -309,14 +303,15 @@ function ctrlFanRow(fan, control) {
  }
  return `<div class="ctrl-row">${info}${ctl}</div>`;
 }
-function ctrlGpuGroupRow(index, fans) {
+function ctrlGpuGroupRow(index, fans, control) {
+ const mean = ctrlGpuMean(fans);
+ const model = fans.map(f => f.detail).find(d => d) || '';
+ const info = `<div class="ctrl-info"><b>${esc(model ? `GPU ${index} · ${model}` : `GPU ${index}`)}</b></div>`;
+ if (!control) return `<div class="ctrl-row">${info}<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(mean)} %</b></div></div>`;
  const manual = fans.some(f => f.mode === 'manual');
  const lower = Math.min(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
  const upper = Math.max(Math.max(...fans.map(f => f.min ?? 0)), Math.min(...fans.map(f => f.max ?? 100)));
- const mean = ctrlGpuMean(fans);
  const value = Math.round(Math.min(upper, Math.max(lower, ctrlFanDraft['gpu' + index] ?? mean)));
- const model = fans.map(f => f.detail).find(d => d) || '';
- const info = `<div class="ctrl-info"><b>GPU ${index} fans</b><small>${fans.length} fan${fans.length === 1 ? '' : 's'}${model ? ' · ' + esc(model) : ''}</small></div>`;
  const ctl = `<div class="ctrl-ctl"><span class="ctrl-seg" role="group" aria-label="GPU ${index} fan mode">` +
   `<button type="button" data-gpu-fan-mode="auto" data-gpu-index="${index}" aria-pressed="${!manual}"${ctrlBusy ? ' disabled' : ''}>Auto</button>` +
   `<button type="button" data-gpu-fan-mode="manual" data-gpu-index="${index}" aria-pressed="${manual}"${ctrlBusy ? ' disabled' : ''}>Manual</button></span>` +
@@ -344,11 +339,7 @@ function ctrlFanCard() {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(fan);
    });
-   [...groups.keys()].sort((a, b) => a - b).forEach(key => {
-    const fans = groups.get(key);
-    if (control) parts.push(ctrlGpuGroupRow(key, fans));
-    fans.forEach(fan => parts.push(ctrlFanReadout(fan)));
-   });
+   [...groups.keys()].sort((a, b) => a - b).forEach(key => parts.push(ctrlGpuGroupRow(key, groups.get(key), control)));
   }
   otherFans.forEach(fan => parts.push(ctrlFanRow(fan, control)));
   body = parts.join('') + (control ? '' : `<p class="hint ctrl-note">${esc(ctrlFans.reason || '')}</p>`) +
