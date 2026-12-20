@@ -15,7 +15,7 @@ def digest(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
 
 
-def request(target, path, *, fingerprint=None, token=None):
+def request(target, path, *, fingerprint=None, token=None, method="GET", body=None):
     if token is not None and (not digest(fingerprint) or not digest(token)):
         raise beszel.HubError("The saved agent credentials or certificate are invalid.")
     # The user verifies the certificate fingerprint. Check it before sending a secret.
@@ -32,15 +32,29 @@ def request(target, path, *, fingerprint=None, token=None):
         headers = {"Accept": "application/json"}
         if token is not None:
             headers["Authorization"] = "Bearer " + token
-        connection.request("GET", "/v1/" + path, headers=headers)
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        connection.request(method, "/v1/" + path, body=payload, headers=headers)
         with connection.getresponse() as response:
             if response.status == 401:
                 raise beszel.AccessDenied("The agent rejected the saved credentials. Check the password.")
-            if response.status == 503:
-                raise beszel.HubError("The agent is waiting for its first reading. Try again shortly.")
+            raw = response.read(8_000_001)
             if response.status != 200:
-                raise beszel.HubError(f"The agent returned HTTP {response.status}.")
-            data = json.loads(response.read(8_000_001))
+                message = ""
+                try:
+                    error = json.loads(raw)
+                    if isinstance(error, dict) and isinstance(error.get("error"), str):
+                        message = error["error"]
+                except ValueError:
+                    pass
+                if response.status == 404 and path in ("power", "fans"):
+                    raise beszel.HubError("Update the agent on this host to control power and fans.")
+                if response.status == 503 and not message:
+                    raise beszel.HubError("The agent is waiting for its first reading. Try again shortly.")
+                raise beszel.HubError(message or f"The agent returned HTTP {response.status}.")
+            data = json.loads(raw)
         if not isinstance(data, dict) or data.get("version") != 1:
             raise beszel.HubError("The host returned an unsupported agent response.")
         return data, observed
@@ -104,6 +118,32 @@ def history(target, fingerprint, token):
         if sample is not None:
             points[sample["updated"]] = sample["point"]
     return dict(current, history=[points[timestamp] for timestamp in sorted(points)])
+
+
+def control_state(data, key):
+    if not isinstance(data.get(key), list):
+        raise beszel.HubError("The host returned an unexpected control response.")
+    return data
+
+
+def power(target, fingerprint, token):
+    data, _ = request(target, "power", fingerprint=fingerprint, token=token)
+    return control_state(data, "gpus")
+
+
+def set_power(target, fingerprint, token, body):
+    data, _ = request(target, "power", fingerprint=fingerprint, token=token, method="POST", body=body)
+    return control_state(data, "gpus")
+
+
+def fans(target, fingerprint, token):
+    data, _ = request(target, "fans", fingerprint=fingerprint, token=token)
+    return control_state(data, "fans")
+
+
+def set_fan(target, fingerprint, token, body):
+    data, _ = request(target, "fans", fingerprint=fingerprint, token=token, method="POST", body=body)
+    return control_state(data, "fans")
 
 
 def live_samples(target, fingerprint, token):

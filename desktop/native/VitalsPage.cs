@@ -14,6 +14,13 @@ public sealed partial class MainWindow
     string gpuFilter = "";
     string containerFilter = "";
     static readonly string[] VitalsRanges = { "Live", "15 minutes", "1 hour", "6 hours", "12 hours", "24 hours" };
+    PowerInfo? powerInfo;
+    FansInfo? fansInfo;
+    string controlsError = "";
+    bool controlsBusy, controlDragging, controlsLoading;
+    DateTime controlsFetched = DateTime.MinValue;
+    readonly Dictionary<int, double> powerDraft = new();
+    readonly Dictionary<string, double> fanDraft = new();
 
     sealed record VSeries(string Name, Color Color, double?[] Values);
 
@@ -48,6 +55,8 @@ public sealed partial class MainWindow
             if (existing != null) store.Hosts.Remove(existing);
         }
         host = null; hostInfo = null; reading = null; hostError = null;
+        powerInfo = null; fansInfo = null; controlsError = ""; controlsBusy = false; controlDragging = false;
+        controlsFetched = DateTime.MinValue; powerDraft.Clear(); fanDraft.Clear();
         pollTimer?.Stop();
         vitalsHistory.Clear();
         store.SelectedHost = "";
@@ -155,7 +164,7 @@ public sealed partial class MainWindow
         return Ui.Box(sp);
     }
 
-    Control VitalsHostHeader()
+    Control VitalsHostHeader(bool showRange = true)
     {
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
         g.Children.Add(new Border
@@ -184,30 +193,36 @@ public sealed partial class MainWindow
         g.Children.Add(info);
 
         var col = 2;
-        if (reading != null)
+        if (host != null || demo || reading != null)
         {
-            var rangeBox = new ComboBox
+            if (showRange && reading != null)
             {
-                ItemsSource = VitalsRanges, SelectedIndex = Math.Max(0, Array.IndexOf(VitalsRanges, vitalsRange)),
-                FontSize = 12, MinWidth = 116, VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(6, 0, 8, 0)
-            };
-            ToolTip.SetTip(rangeBox, "Time range");
-            rangeBox.SelectionChanged += (_, _) =>
-            {
-                if (building || rangeBox.SelectedIndex < 0) return;
-                var next = (string)rangeBox.SelectedItem!;
-                if (next == vitalsRange) return;
-                vitalsRange = next;
-                Render();
-            };
-            Grid.SetColumn(rangeBox, col++);
-            g.Children.Add(rangeBox);
+                var rangeBox = new ComboBox
+                {
+                    ItemsSource = VitalsRanges, SelectedIndex = Math.Max(0, Array.IndexOf(VitalsRanges, vitalsRange)),
+                    FontSize = 12, MinWidth = 116, VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(6, 0, 8, 0)
+                };
+                ToolTip.SetTip(rangeBox, "Time range");
+                rangeBox.SelectionChanged += (_, _) =>
+                {
+                    if (building || rangeBox.SelectedIndex < 0) return;
+                    var next = (string)rangeBox.SelectedItem!;
+                    if (next == vitalsRange) return;
+                    vitalsRange = next;
+                    Render();
+                };
+                Grid.SetColumn(rangeBox, col++);
+                g.Children.Add(rangeBox);
+            }
 
-            var fresh = demo || Math.Abs((DateTime.Now - reading.Time.ToLocalTime()).TotalSeconds) <= 15 || Math.Abs((DateTime.UtcNow - reading.Time).TotalSeconds) <= 15;
-            var chip = StatusChip(fresh ? "Live" : "Stale", fresh ? Ui.GoodColor : Color.Parse("#E0A040"));
-            Grid.SetColumn(chip, col++);
-            g.Children.Add(chip);
+            if (reading != null)
+            {
+                var fresh = demo || Math.Abs((DateTime.Now - reading.Time.ToLocalTime()).TotalSeconds) <= 15 || Math.Abs((DateTime.UtcNow - reading.Time).TotalSeconds) <= 15;
+                var chip = StatusChip(fresh ? "Live" : "Stale", fresh ? Ui.GoodColor : Color.Parse("#E0A040"));
+                Grid.SetColumn(chip, col++);
+                g.Children.Add(chip);
+            }
 
             var menu = IconBtn(Ico.Ellipsis, () => { }, "Vitals connection");
             menu.HorizontalAlignment = HorizontalAlignment.Right;

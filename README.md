@@ -40,12 +40,19 @@ curl -fsSL https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/d
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 ```
 
-The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release binary for x86_64 or ARM64, checks its SHA-256 and falls back to building from source (Rust) when no release binary matches.
+The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, asks whether to allow **GPU power and fan control**, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release binary for x86_64 or ARM64, checks its SHA-256 and falls back to building from source (Rust) when no release binary matches.
+
+Power limits and fan speeds are changed through a small root helper (`/usr/local/libexec/vast-monitor-agent-helper`, allowed by a sudoers rule limited to `--control` calls) so the agent itself keeps running as your user. When you answer **y** the installer asks for your administrator password once to install that helper; you can enable or revoke it later from the agent folder:
+
+```sh
+sudo ./install-user.sh --enable-controls     # enable GPU power and fan control
+sudo ./install-user.sh --disable-controls    # revoke it again
+```
 
 ```sh
 # update to the latest release — keeps the address, certificate and Host ID
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
-# stop the agent and remove its service, binary and configuration
+# stop the agent and remove its service, binary, configuration and control helper
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
 ```
 
@@ -86,13 +93,14 @@ The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop a
 - **Overview** — today's and period earnings, account balance, rented GPUs, a daily earnings chart, the GPU rental panel with the next payout, and **System vitals** with seven live tiles (CPU, RAM, busiest GPU, GPU power, root disk, network, Docker) plus a per-GPU readings table.
 - **Machines** — filterable machine cards with GPU / CPU / network / storage / motherboard specs, offer terms, average earnings and expandable active contracts.
 - **Vitals** — CPU, RAM, GPU, storage, network, sensors and Docker charts with live streaming, range filters, per-GPU and per-container breakdowns.
+- **Controls** — a dedicated **Controls** tab on macOS, Windows and Linux: **GPU power limits** (per-GPU slider with Apply / Reset) and **Fans** — one Auto / Manual + speed slider per GPU for that GPU's fans, separate Auto / Manual + speed for each motherboard CPU / system fan, read-only fans, and a **Show RPM** toggle to see fan % and RPM (GPU fan RPM comes from NVML when the driver reports it). Needs the Vast Monitor agent with its control helper enabled on the host.
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %. Trigger levels, switches, repeat cooldown and refresh cadence live in the **Settings** page of every app.
 - **macOS widgets** — Overview (Large / Extra Large), GPU fleet, Earnings and **Host vitals** (Small / Medium / Large, system vitals only — no money). Add them from *Edit Widgets* on the desktop.
 - **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon, a Settings page and the same motion as the macOS build (sliding tab pill, fading/sliding page blocks, growing bars, counting figures).
 - **Community themes** — nine selectable looks in **Settings → Themes** across macOS, Windows and Linux: Graphite plus eight community suggestions (Arc Reactor, Terminal Green, Solar Charge, River & Stone, Gold Rush, Campaign Red, Playroom and Sakura Pop), each with its own palette, accent, chart colours, sharp full-screen wallpaper and glass info panels.
 - **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
-- **Linux telemetry agent** — single release binary (x86_64 and ARM64) speaking the direct agent protocol or connecting through a [Beszel](https://beszel.dev) Hub; one-line install, update and uninstall.
+- **Vast Monitor agent** (Linux host telemetry) — single release binary (x86_64 and ARM64) speaking the direct agent protocol or connecting through a [Beszel](https://beszel.dev) Hub; one-line install, update and uninstall, plus optional GPU power and fan control.
 
 ## Quick start
 
@@ -110,6 +118,7 @@ macOS stores saved connections in a private file (`~/Library/Application Support
 | **Overview** | Summary bar (today, period earnings, balance, GPUs rented), daily earnings chart, GPU rental card, next payout, System vitals and latest GPU readings. |
 | **Machines** | Search and filters (GPU model, status, verification, listing state, sort), machine cards with five spec groups, terms chips, average earnings and expandable active contracts. |
 | **Vitals** | Live host telemetry: CPU, memory, GPU, disk, network, sensors and Docker charts, latest GPU and container tables, source details and host switcher. |
+| **Controls** | GPU **power limits** (per-GPU slider, Apply / Reset, default and range) and **fans**: one Auto / Manual + speed slider per GPU driving all of its fans, Auto / Manual + speed for each system PWM fan, read-only fan sensors, and a **Show RPM** toggle for fan % and RPM readouts. |
 | **Earnings** | Period figures, daily earnings chart, daily breakdown table and payout history with the next pending payout. |
 | **Alerts** | Machine and host issues found in the available readings — offline machines, hot GPUs, low reliability, host reports and resource thresholds. |
 | **Settings** | Alert trigger levels (GPU temperature, reliability, CPU, memory, root disk), offline and host-report switches, repeat cooldown, notification toggle, refresh cadence, appearance (dark / light), currency, period, the **Themes** gallery (nine themes: default Graphite stays solid; the eight image themes have full-frame wallpapers and glass panels) and one **Glass transparency** slider (0–100 %, hidden on Graphite) on every app. Saved on each device. |

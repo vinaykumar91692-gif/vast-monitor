@@ -97,6 +97,25 @@ enum DemoData {
         return Reading(date: date, values: values, containers: ContainerReading(date: date, payload: payload))
     }
 
+    static var powerState: PowerState {
+        PowerState(control: true, reason: "", gpus: [
+            PowerGPU(index: 0, name: "RTX 4090", limit: 310, defaultLimit: 450, min: 150, max: 450, draw: 310),
+            PowerGPU(index: 1, name: "RTX 4090", limit: 285, defaultLimit: 450, min: 150, max: 450, draw: 295),
+        ])
+    }
+
+    static var fansState: FansState {
+        FansState(control: true, reason: "", fans: [
+            FanControl(id: "gpu0/fan0", kind: "gpu", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
+            FanControl(id: "gpu0/fan1", kind: "gpu", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
+            FanControl(id: "gpu1/fan0", kind: "gpu", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
+            FanControl(id: "hwmon6/pwm1", kind: "pwm", title: "Nuvoton NCT6798 · Fan 1", detail: "", percent: 55, min: 0, max: 100, rpm: 1120, mode: "auto"),
+            FanControl(id: "hwmon6/pwm2", kind: "pwm", title: "Nuvoton NCT6798 · Fan 2", detail: "", percent: 50, min: 0, max: 100, rpm: 980, mode: "auto"),
+            FanControl(id: "hwmon6/pwm3", kind: "pwm", title: "Nuvoton NCT6798 · Fan 3", detail: "", percent: 55, min: 0, max: 100, rpm: 1040, mode: "auto"),
+            FanControl(id: "hwmon3/fan1", kind: "rpm", title: "ASUS EC · Chipset", detail: "", percent: nil, min: 0, max: 100, rpm: 2210, mode: "read"),
+        ])
+    }
+
     static func history(now: Date = Date(), count: Int = 30) -> [Reading] {
         (0..<count).map { i in
             let date = now.addingTimeInterval(Double(i - count + 1) * 60)

@@ -6,6 +6,8 @@ usage() {
     echo "Usage: ./install-user.sh [PRIVATE_IPV4 [PORT] [--docker|--no-docker] [--no-service]]" >&2
     echo "       ./install-user.sh --update" >&2
     echo "       ./install-user.sh --uninstall" >&2
+    echo "       ./install-user.sh --enable-controls" >&2
+    echo "       ./install-user.sh --disable-controls" >&2
     exit 2
 }
 
@@ -16,11 +18,19 @@ unit_dir="$HOME/.config/systemd/user"
 unit_file="$unit_dir/vast-monitor-agent.service"
 bin_dir="$HOME/.local/bin"
 destination="$bin_dir/vast-monitor-agent"
+helper_dir="$HOME/.local/libexec"
+helper="$helper_dir/vast-monitor-agent-helper"
+# Must match controls::HELPER in agent/src/controls.rs.
+system_helper=/usr/local/libexec/vast-monitor-agent-helper
+sudoers_dir=/etc/sudoers.d
+sudoers_file="$sudoers_dir/vast-monitor-agent"
 
 mode=install
 case "${1:-}" in
     --update) mode=update; shift ;;
     --uninstall) mode=uninstall; shift ;;
+    --enable-controls) mode=enable; shift ;;
+    --disable-controls) mode=disable; shift ;;
 esac
 if [ "$mode" != install ] && [ "$#" -gt 0 ]; then usage; fi
 
@@ -46,7 +56,76 @@ if [ "$mode" = uninstall ]; then
     if [ -n "${HOME:-}" ] && [ "$config" = "$HOME/.config/vast-monitor-agent" ]; then
         rm -rf "$config"
     fi
+    if [ "$(id -u)" = 0 ]; then
+        rm -f "$system_helper" "$sudoers_file"
+    else
+        removed=0
+        if command -v sudo >/dev/null 2>&1; then
+            if sudo -n rm -f "$system_helper" "$sudoers_file" 2>/dev/null; then
+                removed=1
+            elif [ -r /dev/tty ] && sudo rm -f "$system_helper" "$sudoers_file" </dev/tty 2>/dev/null; then
+                removed=1
+            fi
+        fi
+        if [ "$removed" = 0 ] && { [ -e "$system_helper" ] || [ -e "$sudoers_file" ]; }; then
+            echo "Power and fan controls stay enabled on this host. Remove $system_helper and $sudoers_file as an administrator to revoke them." >&2
+        fi
+    fi
     echo "Vast Monitor agent removed from this account."
+    exit 0
+fi
+
+if [ "$mode" = enable ] || [ "$mode" = disable ]; then
+    if [ "$(id -u)" != 0 ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Run this command as an administrator (sudo) to change power and fan controls." >&2
+            exit 1
+        fi
+        if ! sudo -n true 2>/dev/null; then
+            if [ -r /dev/tty ]; then
+                sudo -v </dev/tty || { echo "Administrator access is required to change power and fan controls." >&2; exit 1; }
+            else
+                echo "Run this command as an administrator (sudo) to change power and fan controls." >&2
+                exit 1
+            fi
+        fi
+    fi
+    as_admin() {
+        if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
+    }
+    if [ "$mode" = enable ]; then
+        # May run through sudo: keep the caller's HOME when it holds the agent, else use SUDO_USER's home.
+        source_user="${SUDO_USER:-$(id -un)}"
+        source_home="${HOME:-}"
+        source_binary="$source_home/.local/bin/vast-monitor-agent"
+        if [ ! -x "$source_binary" ] && [ -n "${SUDO_USER:-}" ]; then
+            fallback_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)
+            if [ -n "$fallback_home" ] && [ -x "$fallback_home/.local/bin/vast-monitor-agent" ]; then
+                source_home="$fallback_home"
+                source_binary="$source_home/.local/bin/vast-monitor-agent"
+            fi
+        fi
+        if [ ! -x "$source_binary" ]; then
+            echo "Install the Vast Monitor agent first." >&2
+            exit 1
+        fi
+        as_admin install -d -m 755 "$(dirname "$system_helper")"
+        as_admin install -m 4755 "$source_binary" "$system_helper"
+        tmp_sudoers=$(mktemp)
+        printf '%s\n' "$source_user ALL=(root) NOPASSWD: $system_helper --control *" > "$tmp_sudoers"
+        as_admin install -d -m 755 "$sudoers_dir"
+        as_admin install -m 440 "$tmp_sudoers" "$sudoers_file"
+        rm -f "$tmp_sudoers"
+        if command -v visudo >/dev/null && ! as_admin visudo -cqf "$sudoers_file"; then
+            as_admin rm -f "$sudoers_file"
+            echo "Could not write a valid sudoers rule; power and fan controls were not enabled." >&2
+            exit 1
+        fi
+        echo "Power and fan controls enabled for the Vast Monitor agent."
+    else
+        as_admin rm -f "$sudoers_file" "$system_helper"
+        echo "Power and fan controls disabled. Fan and power changes are no longer allowed until enabled again."
+    fi
     exit 0
 fi
 
@@ -69,14 +148,18 @@ if [ "$mode" = update ]; then
     # Recover the address, port and Docker setting of the installed agent.
     bind=""
     docker=""
+    controls=0
     if [ -r "$config/agent.env" ]; then
         bind=$(sed -n 's/^VAST_AGENT_BIND=//p' "$config/agent.env" | head -n 1)
         docker=$(sed -n 's/^VAST_AGENT_DOCKER=//p' "$config/agent.env" | head -n 1)
+        controls=$(sed -n 's/^VAST_AGENT_CONTROLS=//p' "$config/agent.env" | head -n 1)
     fi
     if [ -z "$bind" ] && [ -r "$unit_file" ]; then
         bind=$(sed -n 's/^Environment=VAST_AGENT_BIND=//p' "$unit_file" | head -n 1)
         docker=$(sed -n 's/^Environment=VAST_AGENT_DOCKER=//p' "$unit_file" | head -n 1)
+        [ -n "$controls" ] || controls=$(sed -n 's/^Environment="\{0,1\}VAST_AGENT_CONTROLS=//p' "$unit_file" | head -n 1)
     fi
+    [ "$controls" = 1 ] || controls=0
     pid=""
     if [ -f "$config/agent.pid" ]; then
         pid=$(tr -cd '0-9' < "$config/agent.pid" 2>/dev/null || true)
@@ -95,9 +178,13 @@ if [ "$mode" = update ]; then
     mv -f "$destination.new" "$destination"
 
     restarted=0
+    # Keep the setuid control helper in step with the updated binary.
+    if [ -f "$system_helper" ] && [ "$(id -u)" = 0 ]; then
+        install -m 4755 "$destination" "$system_helper"
+    fi
     if [ -f "$unit_file" ] && systemctl --user show-environment >/dev/null 2>&1; then
         if [ -n "$bind" ]; then
-            printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
+            printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\nVAST_AGENT_CONTROLS=%s\n' "$bind" "${docker:-0}" "$controls" > "$config/agent.env"
         fi
         if systemctl --user restart vast-monitor-agent.service; then
             restarted=1
@@ -123,8 +210,8 @@ if [ "$mode" = update ]; then
                 tries=$((tries + 1))
             done
         fi
-        printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\n' "$bind" "${docker:-0}" > "$config/agent.env"
-        VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" \
+        printf 'VAST_AGENT_BIND=%s\nVAST_AGENT_DOCKER=%s\nVAST_AGENT_CONTROLS=%s\n' "$bind" "${docker:-0}" "$controls" > "$config/agent.env"
+        VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" VAST_AGENT_CONTROLS="$controls" \
             nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
         new_pid=$!
         sleep 1
@@ -146,7 +233,10 @@ fi
 
 docker=auto
 service=1
+controls=0
+interactive=0
 if [ "$#" -eq 0 ]; then
+    interactive=1
     command -v python3 >/dev/null || { echo "The terminal setup needs python3." >&2; exit 1; }
     choices=$(python3 setup-ui.py endpoint)
     read -r ip port <<CHOICES
@@ -164,6 +254,8 @@ else
             --docker) docker=1 ;;
             --no-docker) docker=0 ;;
             --no-service) service=0 ;;
+            --controls) controls=1 ;;
+            --no-controls) controls=0 ;;
             *) usage ;;
         esac
     done
@@ -203,6 +295,12 @@ setup="$(mktemp -d "$HOME/.config/.vast-monitor-agent.XXXXXXXX")"
 trap 'rm -rf "$setup"' EXIT
 trap 'exit 1' HUP INT TERM
 python3 setup-ui.py password "$setup"
+if [ "$interactive" = 1 ] && [ -r /dev/tty ]; then
+    printf '\nAllow GPU power and fan control from Vast Monitor? It installs a small helper that lets the agent change GPU power limits and fan speeds. [y/N]: ' >&2
+    answer=""
+    read -r answer </dev/tty || answer=""
+    case "$answer" in y|Y|yes|YES) controls=1 ;; *) controls=0 ;; esac
+fi
 binary="target/release/vast-monitor-agent"
 if [ -x "./vast-monitor-agent" ]; then
     binary="./vast-monitor-agent"
@@ -216,7 +314,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -days 365 
     -noenc -subj '/CN=Vast Monitor Agent' \
     -addext "subjectAltName=IP:$ip" -addext 'extendedKeyUsage=serverAuth' \
     -keyout "$setup/key.pem" -out "$setup/cert.pem"
-printf 'VAST_AGENT_BIND=%s:%s\nVAST_AGENT_DOCKER=%s\n' "$ip" "$port" "$docker" > "$setup/agent.env"
+printf 'VAST_AGENT_BIND=%s:%s\nVAST_AGENT_DOCKER=%s\nVAST_AGENT_CONTROLS=%s\n' "$ip" "$port" "$docker" "$controls" > "$setup/agent.env"
 install -m 755 "$binary" "$destination"
 mv "$setup" "$config"
 
@@ -230,6 +328,7 @@ StartLimitIntervalSec=0
 [Service]
 Environment=VAST_AGENT_BIND=$ip:$port
 Environment=VAST_AGENT_DOCKER=$docker
+Environment=VAST_AGENT_CONTROLS=$controls
 ExecStart=%h/.local/bin/vast-monitor-agent
 Restart=on-failure
 RestartSec=5
@@ -252,7 +351,7 @@ UNIT
     fi
 fi
 if [ "$service" = 0 ]; then
-    VAST_AGENT_BIND="$ip:$port" VAST_AGENT_DOCKER="$docker" \
+    VAST_AGENT_BIND="$ip:$port" VAST_AGENT_DOCKER="$docker" VAST_AGENT_CONTROLS="$controls" \
         nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
     pid=$!
     sleep 1
@@ -261,6 +360,25 @@ if [ "$service" = 0 ]; then
         exit 1
     fi
     printf '%s\n' "$pid" > "$config/agent.pid"
+fi
+
+if [ "$controls" = 1 ]; then
+    if [ "$(id -u)" = 0 ]; then
+        install -d -m 755 "$(dirname "$system_helper")"
+        install -m 4755 "$destination" "$system_helper"
+        printf '%s\n' "root ALL=(root) NOPASSWD: $system_helper --control *" > "$config/sudoers.tmp"
+        install -d -m 755 "$sudoers_dir"
+        install -m 440 "$config/sudoers.tmp" "$sudoers_file"
+        rm -f "$config/sudoers.tmp"
+    elif [ "$interactive" = 1 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
+        if sudo sh ./install-user.sh --enable-controls </dev/tty; then
+            :
+        else
+            echo "Power and fan control is not enabled yet. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
+        fi
+    else
+        echo "Power and fan control needs administrator rights on this host. From the agent folder run: sudo sh ./install-user.sh --enable-controls" >&2
+    fi
 fi
 
 fingerprint=$(openssl x509 -in "$config/cert.pem" -noout -sha256 -fingerprint)

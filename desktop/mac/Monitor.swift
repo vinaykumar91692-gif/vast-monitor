@@ -22,7 +22,7 @@ import CoreImage
                 Button("Refresh") { Task { await store.refreshCurrentPage() } }
                     .keyboardShortcut("r",modifiers:.command)
                 Button("Export CSV…") { store.export() }.keyboardShortcut("e",modifiers:[.command,.shift])
-                    .disabled(!store.connected || store.page == .vitals)
+                    .disabled(!store.connected || store.page == .vitals || store.page == .controls)
             }
         }
     }
@@ -182,7 +182,7 @@ enum Login: String, Identifiable {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 15) {
                         title
-                        if store.page != .vitals {
+                        if store.page != .vitals && store.page != .controls {
                             if !store.warning.isEmpty { Text(store.warning).foregroundStyle(.orange) }
                             if !store.receipt.isEmpty { Text(store.receipt).foregroundStyle(Color.moss) }
                             ForEach(s.errors, id: \.self) { Text($0).foregroundStyle(.orange) }
@@ -404,7 +404,7 @@ enum Login: String, Identifiable {
                     .font(.system(size:31,weight:.semibold)).tracking(-0.8)
                 if store.page == .settings {
                     Text("Changes are saved automatically").foregroundStyle(.secondary)
-                } else if store.page != .vitals {
+                } else if store.page != .vitals && store.page != .controls {
                     if store.connected {
                         Text(updateLabel)
                             .foregroundStyle(.secondary)
@@ -430,11 +430,11 @@ enum Login: String, Identifiable {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.78), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             Spacer()
             HStack(spacing: 10) {
-                if store.page == .vitals ? store.connecting : store.busy { ProgressView().controlSize(.small) }
+                if (store.page == .vitals || store.page == .controls) ? store.connecting : store.busy { ProgressView().controlSize(.small) }
                 Button {
                     Task { await store.refreshCurrentPage() }
-                } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled(store.page == .vitals ? store.connecting : store.busy || store.restoringVast)
-                if store.page != .vitals {
+                } label: { Image(systemName:"arrow.clockwise") }.help("Refresh").disabled((store.page == .vitals || store.page == .controls) ? store.connecting : store.busy || store.restoringVast)
+                if store.page != .vitals && store.page != .controls {
                     Picker("Currency",selection:$store.moneyUnit) {
                         Text("₹ INR").tag("INR")
                         Text("$ USD").tag("USD")
@@ -464,7 +464,7 @@ enum Login: String, Identifiable {
         }.padding(.vertical,14)
     }
     @ViewBuilder private func content(width: CGFloat, chartHeight: CGFloat) -> some View {
-        if store.page != .vitals && !store.connected {
+        if store.page != .vitals && store.page != .controls && !store.connected {
             if store.loadingAccount {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
@@ -502,6 +502,7 @@ enum Login: String, Identifiable {
                 }
                 vitalsSummary
             case .vitals: vitals
+            case .controls: ControlsPage(store: store) { login = .vitals }
             case .earnings:
                 breakdown
                 IncomePlot(store: store, height: min(430, max(290, chartHeight)))

@@ -3,13 +3,14 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", machines = "Machines", vitals = "Vitals", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
+    case overview = "Overview", machines = "Machines", vitals = "Vitals", controls = "Controls", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
         case .machines: return "server.rack"
         case .vitals: return "waveform.path.ecg"
+        case .controls: return "slider.horizontal.3"
         case .earnings: return "chart.bar"
         case .alerts: return "bell"
         case .settings: return "gearshape"
@@ -51,6 +52,10 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var rate = 92.09
     @Published var rateDate = "17 Dec 2026 · saved"
     @Published private(set) var vitalsSource: VitalsSource?
+    @Published var powerState: PowerState?
+    @Published var fansState: FansState?
+    @Published var controlsError = ""
+    @Published var controlsBusy = false
     @Published var ticks = [Reading]()
     @Published var history = [Reading]()
     @Published var containerHistory = [ContainerReading]()
@@ -239,7 +244,9 @@ enum Page: String, CaseIterable, Identifiable {
     }
     func refreshCurrentPage() async {
         if page == .settings { return }
-        if page == .vitals {
+        if page == .controls {
+            if vitalsSource == nil { await restoreVitals() } else { await loadControls() }
+        } else if page == .vitals {
             if vitalsSource == nil { await restoreVitals() } else { await updateHistory() }
         } else if connected {
             if page == .machines { await refreshMachines() }
@@ -433,6 +440,10 @@ enum Page: String, CaseIterable, Identifiable {
         streamError = ""
         vitalsWarning = ""
         containerWarning = ""
+        powerState = nil
+        fansState = nil
+        controlsError = ""
+        controlsBusy = false
     }
     func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {
         guard !connecting else { throw Problem("A host connection is already in progress.") }
@@ -593,7 +604,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func export() {
-        guard page != .settings, page != .vitals else { return }
+        guard page != .settings, page != .vitals, page != .controls else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = "Vast-\(page.rawValue)-\(moneyUnit).csv"

@@ -88,3 +88,70 @@ class LiveTests(unittest.TestCase):
             finally:
                 upstream.shutdown()
                 local.shutdown()
+
+    def test_control_dispatch(self):
+        conn = monitor.HostConnection("agent", ("192.168.1.10", 9455), "", "t" * 64, "f" * 64)
+        with patch.object(monitor.direct_agent, "power", return_value={"version": 1, "gpus": []}) as read:
+            self.assertEqual(conn.control("power", {}), {"version": 1, "gpus": []})
+            read.assert_called_once_with(conn.target, conn.fingerprint, conn.token)
+        with patch.object(monitor.direct_agent, "set_power", return_value={"version": 1, "gpus": []}) as write:
+            conn.control("power", {"index": 0, "watts": 250})
+            write.assert_called_once_with(conn.target, conn.fingerprint, conn.token, {"index": 0, "watts": 250})
+            conn.control("power", {"index": 1, "default": True})
+            write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"index": 1, "default": True})
+        with patch.object(monitor.direct_agent, "fans", return_value={"version": 1, "fans": []}):
+            self.assertEqual(conn.control("fans", {}), {"version": 1, "fans": []})
+        with patch.object(monitor.direct_agent, "set_fan", return_value={"version": 1, "fans": []}) as write:
+            conn.control("fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60})
+            write.assert_called_once_with(conn.target, conn.fingerprint, conn.token,
+                                          {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60})
+            conn.control("fans", {"id": "gpu0/fan0", "mode": "auto"})
+            write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"id": "gpu0/fan0", "mode": "auto"})
+            conn.control("fans", {"gpu": 0, "mode": "manual", "percent": 55})
+            write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"gpu": 0, "mode": "manual", "percent": 55})
+        hub = monitor.HostConnection("beszel", ("127.0.0.1", 1), "sample-host", "token")
+        with self.assertRaises(beszel.HubError):
+            hub.control("power", {})
+        with self.assertRaises(beszel.HubError):
+            conn.control("bogus", {})
+
+    def test_control_routes(self):
+        class Session:
+            def __init__(self):
+                self.calls = []
+
+            def control(self, action, body):
+                self.calls.append((action, body))
+                if body.get("id") == "boom":
+                    raise beszel.HubError("This fan is read-only on this host.")
+                return {"version": 1, "fans": [], "gpus": [], "action": action}
+
+        session = Session()
+        with monitor.Server(("127.0.0.1", 0), monitor.Handler) as local:
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            try:
+                port = local.server_port
+
+                def post(path, body, cookie=True):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+                    if cookie:
+                        headers["Cookie"] = f"vmHub{port}=test"
+                    c.request("POST", path, body=json.dumps(body), headers=headers)
+                    return c.getresponse()
+
+                with patch.dict(monitor.HUB_SESSIONS, {"test": (session, time.monotonic())}):
+                    with post("/api/hub/power", {"index": 0, "watts": 250}) as res:
+                        self.assertEqual(res.status, 200)
+                        self.assertEqual(json.loads(res.read())["action"], "power")
+                    with post("/api/hub/fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60}) as res:
+                        self.assertEqual(res.status, 200)
+                    with post("/api/hub/fans", {"id": "boom"}) as res:
+                        self.assertEqual(res.status, 502)
+                        self.assertIn("read-only", json.loads(res.read())["error"])
+                    self.assertEqual(post("/api/hub/power", {}, cookie=False).status, 401)
+                    self.assertEqual(session.calls, [("power", {"index": 0, "watts": 250}),
+                                                     ("fans", {"id": "hwmon6/pwm1", "mode": "manual", "percent": 60}),
+                                                     ("fans", {"id": "boom"})])
+            finally:
+                local.shutdown()

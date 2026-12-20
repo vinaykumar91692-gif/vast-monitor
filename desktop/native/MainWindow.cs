@@ -156,6 +156,7 @@ public sealed partial class MainWindow : Window
         foreach (var (key, label, icon) in new[]
                  {
                      ("overview", "Overview", Ico.Grid), ("machines", "Machines", Ico.Monitor), ("vitals", "Vitals", Ico.Pulse),
+                     ("controls", "Controls", Ico.Sliders),
                      ("earnings", "Earnings", Ico.Bars), ("alerts", "Alerts", Ico.Bell), ("settings", "Settings", Ico.Gear)
                  })
         {
@@ -220,7 +221,11 @@ public sealed partial class MainWindow : Window
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var refreshCap = new Border { Background = Ui.PanelBrush, CornerRadius = new CornerRadius(99), Padding = new Thickness(3), BorderBrush = Ui.GlassLineBrush, BorderThickness = new Thickness(1) };
-        refreshCap.Child = IconBtn(Ico.Refresh, () => _ = RefreshAsync(), "Refresh");
+        refreshCap.Child = IconBtn(Ico.Refresh, () =>
+        {
+            if (page == "controls") { _ = PollAsync(); _ = LoadControlsAsync(true); }
+            else _ = RefreshAsync();
+        }, "Refresh");
         actions.Children.Add(refreshCap);
         currencyBox = new ComboBox { ItemsSource = new[] { "₹ INR", "$ USD" }, FontSize = 12, MinWidth = 88 };
         currencyBox.SelectedIndex = Money.Inr ? 0 : 1;
@@ -314,6 +319,8 @@ public sealed partial class MainWindow : Window
             vitalsHistory.Clear();
             foreach (var r in Demo.History(now)) vitalsHistory.Add(r);
             reading = vitalsHistory[^1];
+            powerInfo = Demo.Power();
+            fansInfo = Demo.Fans();
             notifier.Evaluate(AlertEngine.Evaluate(snap, reading, store.Rules));
             Render();
             return;
@@ -375,6 +382,9 @@ public sealed partial class MainWindow : Window
     {
         page = next;
         animatePage = true;
+        if (next == "controls" && host != null && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+            (DateTime.Now - controlsFetched).TotalSeconds >= 15)
+            _ = LoadControlsAsync();
         Render();
         Dispatcher.UIThread.Post(() => { if (scrollHost != null) scrollHost.Offset = new Vector(0, 0); }, DispatcherPriority.Background);
     }
@@ -419,8 +429,8 @@ public sealed partial class MainWindow : Window
                 }
             }
             RefreshNotifyButton();
-            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
-            var filters = page != "vitals" && page != "settings";
+            titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "controls" => "Controls", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
+            var filters = page != "vitals" && page != "controls" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
             accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
             var mode = snap == null ? "" : demo ? "Sample data" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
@@ -447,6 +457,7 @@ public sealed partial class MainWindow : Window
                 case "earnings": BuildEarnings(); break;
                 case "alerts": BuildAlerts(); break;
                 case "vitals": BuildVitals(); break;
+                case "controls": BuildControls(); break;
                 case "settings": BuildSettings(); break;
             }
             if (enter)
@@ -1404,8 +1415,11 @@ public sealed partial class MainWindow : Window
         store.SelectedHost = HostKey(info);
         Store.Save(store);
         vitalsHistory.Clear();
+        powerInfo = null; fansInfo = null; controlsError = ""; controlsFetched = DateTime.MinValue;
+        powerDraft.Clear(); fanDraft.Clear();
         try { foreach (var point in (await client.HistoryAsync()).OrderBy(h => h.Time)) RecordReading(point); } catch { /* history is optional */ }
         await PollAsync();
+        _ = LoadControlsAsync(true);
         pollTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(store.PollSeconds, 1, 30)) };
         pollTimer.Tick -= OnPollTick;
         pollTimer.Tick += OnPollTick;
@@ -1426,6 +1440,10 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { hostError = ex.Message; }
         EvaluateAlerts();
+        if (page == "controls" && hostInfo?.Source == "agent" && !controlsBusy && !controlDragging &&
+            (DateTime.Now - controlsFetched).TotalSeconds >= 15)
+            _ = LoadControlsAsync();
+        if (controlDragging) return;
         if (page == "overview" || page == "vitals" || page == "alerts") Render();
     }
 

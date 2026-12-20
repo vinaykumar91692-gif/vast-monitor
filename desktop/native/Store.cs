@@ -46,6 +46,7 @@ public static class Store
         public int RefreshMinutes = 1, PollSeconds = 2;
         public double GlassTransparency = 0;
         public bool AutoUpdate = true;
+        public bool ShowFanRpm = true;
 
         public AlertRules Rules => new()
         {
@@ -76,7 +77,7 @@ public static class Store
                 CooldownHours = D(o, "cooldownHours", 6),
                 AlertOffline = B(o, "alertOffline", true), AlertReports = B(o, "alertReports", true),
                 RefreshMinutes = (int)D(o, "refreshMinutes", 1), PollSeconds = (int)D(o, "pollSeconds", 2),
-                AutoUpdate = B(o, "autoUpdate", true)
+                AutoUpdate = B(o, "autoUpdate", true), ShowFanRpm = B(o, "showFanRpm", true)
             };
             if (o["hosts"] is JsonArray arr)
                 foreach (var h in arr.OfType<JsonObject>())
@@ -119,7 +120,7 @@ public static class Store
                 ["gpuTemp"] = d.GpuTemp, ["cpuAlert"] = d.CpuAlert, ["ramAlert"] = d.RamAlert, ["diskAlert"] = d.DiskAlert,
                 ["reliabilityAlert"] = d.ReliabilityAlert, ["cooldownHours"] = d.CooldownHours,
                 ["alertOffline"] = d.AlertOffline, ["alertReports"] = d.AlertReports,
-                ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds, ["autoUpdate"] = d.AutoUpdate, ["glassTransparency"] = d.GlassTransparency,
+                ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds, ["autoUpdate"] = d.AutoUpdate, ["glassTransparency"] = d.GlassTransparency, ["showFanRpm"] = d.ShowFanRpm,
                 ["hosts"] = new JsonArray(d.Hosts.Select(h => (JsonNode)new JsonObject
                 {
                     ["source"] = h.Source, ["ip"] = h.Ip, ["port"] = h.Port, ["name"] = h.Name,
