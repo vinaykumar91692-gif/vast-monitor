@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/ma
 
 `--update` refreshes the helper copy along with the binary, repairs the service unit if it still has `NoNewPrivileges=yes`, and `--uninstall` removes the helper and the sudoers rule.
 
-Fan names on the Controls page come from whatever the host exposes: hwmon labels (`pwmN_label` / `fanN_label`), or the standard lm-sensors configuration — add a `label` for your board to `/etc/sensors.d/` (for example inside `chip "nct6798-*"` add `label fan1 "CPU Fan"` and `label fan2 "CHA_FAN1"`). A fan's name can also be picked in the app (click the fan name) — that choice is saved in `~/.config/vast-monitor-agent/controls.json` under `fanRoles` and overrides the labels. A motherboard fan type already in use can’t be selected on another controller. Change the current controller’s type first. **Automatic** is also unavailable when the detected type is in use elsewhere. This does not limit the dedicated fan controls for individual GPUs. Without the helper the agent still serves telemetry and the Vitals page shows the power and fan cards in read-only mode with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
+The Controls page controls **GPU power limits** and **GPU fans** only. Motherboard / system fan control is not part of the agent or the apps. Without the helper the agent still serves telemetry and the Controls page shows a read-only note with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
 
 ## Install on Linux
 
