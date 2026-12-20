@@ -492,12 +492,15 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
         pwm_channels.sort_unstable();
         for pwm in &pwm_channels {
             let pwm = *pwm;
+            // A tachometer that reads 0 means no fan is wired to this header: leave the channel out.
+            let tachometer = read_number(directory.join(format!("fan{pwm}_input")));
+            if tachometer == Some(0.0) {
+                continue;
+            }
             let percent = read_number(directory.join(format!("pwm{pwm}")))
                 .map(|value| ((value.clamp(0.0, 255.0)) * 100.0 / 255.0).round() as u32);
             let enable = read_number(directory.join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
-            let rpm = read_number(directory.join(format!("fan{pwm}_input")))
-                .filter(|value| *value > 0.0)
-                .map(|value| value.round() as u32);
+            let rpm = tachometer.filter(|value| *value > 0.0).map(|value| value.round() as u32);
             let label = read_trimmed(directory.join(format!("pwm{pwm}_label")))
                 .filter(|label| !label.is_empty())
                 .unwrap_or_else(|| format!("Fan {pwm}"));
@@ -686,7 +689,20 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
         }
         _ => return Err("This fan is read-only on this host.".to_string()),
     }
-    Ok(fans_state())
+    let mut state = fans_state();
+    // GPU fans take a few seconds to reach the new speed; report the requested speed right away.
+    if fan.kind == "gpu" {
+        if let Some(value) = percent {
+            if let Some(Value::Array(items)) = state.get_mut("fans") {
+                for item in items.iter_mut() {
+                    if item.get("id").and_then(Value::as_str) == Some(fan.id.as_str()) {
+                        item["percent"] = json!(value);
+                    }
+                }
+            }
+        }
+    }
+    Ok(state)
 }
 
 #[cfg(test)]

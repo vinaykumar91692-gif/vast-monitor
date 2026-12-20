@@ -344,8 +344,10 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
 .ctrl-seg button{height:26px;min-height:26px;border:0;border-radius:7px;background:none;padding:0 10px;font-size:12px;color:var(--muted)}
 .ctrl-seg button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
 .ctrl-seg button:disabled{opacity:.5;cursor:default}
-.ctrl-btn{height:30px;min-height:30px;padding:0 12px;font-size:12px;background:var(--control);box-shadow:none}
+.ctrl-btn{height:30px;min-height:30px;padding:0 12px;border:0;border-radius:9px;background:var(--control);color:var(--ink);font-size:12px;font-weight:500;white-space:nowrap}
 .ctrl-btn:hover{background:var(--inset)}
+.ctrl-btn.primary{background:var(--accent);color:var(--bg)}
+.ctrl-btn.primary:hover{background:var(--accent);opacity:.9}
 .ctrl-btn:disabled{opacity:.45;cursor:default}
 .ctrl-note{margin-top:8px;font-size:12px;color:var(--muted)}
 .ctrl-error{color:var(--bad)}

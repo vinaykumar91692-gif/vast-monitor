@@ -246,7 +246,7 @@ function ctrlPowerCard() {
    const atDefault = Math.abs(g.limit - g.default) < 0.5;
    const info = `<div class="ctrl-info"><b>${esc('GPU ' + g.index + ' · ' + g.name)}</b><small>Limit ${Math.round(g.limit)} W · Default ${Math.round(g.default)} W · Range ${Math.round(g.min)}–${Math.round(g.max)} W</small></div>`;
    const ctl = control
-    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" step="5" value="${value}" aria-label="GPU ${g.index} power limit"><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="pill ctrl-btn" data-power-apply="${g.index}"${changed && !ctrlBusy ? '' : ' disabled'}>Apply</button><button type="button" class="pill ctrl-btn" data-power-reset="${g.index}"${!atDefault && !ctrlBusy ? '' : ' disabled'}>Reset</button></div>`
+    ? `<div class="ctrl-ctl"><input type="range" class="ctrl-range" data-power-range="${g.index}" min="${g.min}" max="${g.max}" step="5" value="${value}" aria-label="GPU ${g.index} power limit"><b class="ctrl-val">${Math.round(value)} W</b><button type="button" class="ctrl-btn primary" data-power-apply="${g.index}"${changed && !ctrlBusy ? '' : ' disabled'}>Apply</button><button type="button" class="ctrl-btn" data-power-reset="${g.index}"${!atDefault && !ctrlBusy ? '' : ' disabled'}>Reset</button></div>`
     : `<div class="ctrl-ctl"><b class="ctrl-val">${Math.round(g.limit)} W</b></div>`;
    return `<div class="ctrl-row" data-power-row="${g.index}">${info}${ctl}</div>`;
   }).join('');
