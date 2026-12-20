@@ -4,6 +4,12 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.29] - 2026-12-20
+
+### Changed
+- Widget and chart sample data now use a generic host name and GPU model, and the Linux agent guide describes the GPU-only Controls page.
+
+
 ## [0.2.28] - 2026-12-20
 
 ### Removed

@@ -80,14 +80,14 @@ struct WidgetData: Codable, Equatable {
         case .overview:
             return Self(updated: Date(), totalGPUs: 2, rentedGPUs: 2, machines: 1, offline: 0,
                         currency: "USD", today: 5.42, temperature: 74, balanceUSD: 38.40, pendingPayout: 36.50,
-                        payoutMethod: "Wise", payoutChecked: true, gpuModel: "2 × RTX 3090",
+                        payoutMethod: "Wise", payoutChecked: true, gpuModel: "2 × RTX 4090",
                         listingRate: 0.13, reliability: 99.06)
         case .fleet: return Self(updated: Date(), totalGPUs: 8, rentedGPUs: 6, machines: 3, offline: 0)
         case .earnings:
             return Self(updated: Date(), currency: "USD", today: 5.42, week: 42.83,
                         days: [4.5, 7.0, 3.8, 7.11, 8.25, 6.75, 5.42])
         case .vitals:
-            return Self(updated: Date(), temperature: 72, gpu: 64, cpu: 31, ram: 42, host: "nxtlab",
+            return Self(updated: Date(), temperature: 72, gpu: 64, cpu: 31, ram: 42, host: "sample-host",
                         disk: 48, power: 275, network: 1_600_000,
                         gpus: [WidgetGPU(id: "0", u: 99, temp: 84, p: 271, mu: 23100, mt: 24576),
                                WidgetGPU(id: "1", u: 64, temp: 72, p: 180, mu: 12300, mt: 24576)])

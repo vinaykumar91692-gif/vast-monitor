@@ -86,7 +86,7 @@ function example() {
  const now = Math.floor(clock());
  const points = Array.from({length: 61}, (_, i) => {
   const gpus = [0, 1, 2].map(id => ({
-   id: String(id), name: 'RTX 3090', u: 64 + Math.sin(i / (3 + id)) * 20 - 11 * id,
+   id: String(id), name: 'RTX 4090', u: 64 + Math.sin(i / (3 + id)) * 20 - 11 * id,
    mu: 12000 + (id * 1800) + (Math.sin(i / 7) * 3000), mt: 24576,
    p: 220 + Math.sin(i / (3 + id)) * 64 - 17 * id, temp: 66 + Math.sin(i / (4 + id)) * 8 - id,
   }));
