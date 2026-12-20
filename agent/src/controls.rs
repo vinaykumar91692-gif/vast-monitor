@@ -492,14 +492,15 @@ fn hwmon_fans(fans: &mut Vec<FanRecord>) {
         pwm_channels.sort_unstable();
         for pwm in &pwm_channels {
             let pwm = *pwm;
-            // A tachometer that reads 0 means no fan is wired to this header: leave the channel out.
+            let pwm_value = read_number(directory.join(format!("pwm{pwm}")));
+            let enable = read_number(directory.join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
             let tachometer = read_number(directory.join(format!("fan{pwm}_input")));
-            if tachometer == Some(0.0) {
+            // An unconnected header floats at full duty in automatic mode with a 0 RPM tachometer.
+            // Channels the user set to manual (enable 1) and channels without a tachometer stay visible.
+            if tachometer == Some(0.0) && enable != 1 && pwm_value.unwrap_or(0.0) >= 230.0 {
                 continue;
             }
-            let percent = read_number(directory.join(format!("pwm{pwm}")))
-                .map(|value| ((value.clamp(0.0, 255.0)) * 100.0 / 255.0).round() as u32);
-            let enable = read_number(directory.join(format!("pwm{pwm}_enable"))).unwrap_or(1.0).round() as u32;
+            let percent = pwm_value.map(|value| ((value.clamp(0.0, 255.0)) * 100.0 / 255.0).round() as u32);
             let rpm = tachometer.filter(|value| *value > 0.0).map(|value| value.round() as u32);
             let label = read_trimmed(directory.join(format!("pwm{pwm}_label")))
                 .filter(|label| !label.is_empty())
