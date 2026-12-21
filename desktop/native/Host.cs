@@ -10,7 +10,8 @@ namespace VastMonitor;
 public sealed class GpuReading
 {
     public string Id = "", Name = "";
-    public double? U, Temp, P, Mu, Mt;
+    public double? U, Temp, HotspotTemp, MemoryTemp, P, Mu, Mt;
+    public double? HotspotDelta => HotspotTemp is { } hotspot && Temp is { } core ? hotspot - core : null;
 }
 
 public sealed class ContainerInfo
@@ -392,7 +393,8 @@ public sealed class HostClient
                 {
                     Id = kv.Key, Name = Json.Text(Json.Field(g, "n")),
                     U = Json.Num(Json.Field(g, "u")), Mu = Json.Num(Json.Field(g, "mu")), Mt = Json.Num(Json.Field(g, "mt")),
-                    P = Json.Num(Json.Field(g, "p")), Temp = Json.Num(Json.Field(g, "temp"))
+                    P = Json.Num(Json.Field(g, "p")), Temp = Json.Num(Json.Field(g, "temp")),
+                    HotspotTemp = Json.Num(Json.Field(g, "hotspot_temp")), MemoryTemp = Json.Num(Json.Field(g, "memory_temp"))
                 };
                 if (gpu.Temp == null && temps != null)
                 {

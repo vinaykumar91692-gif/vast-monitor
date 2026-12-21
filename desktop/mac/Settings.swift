@@ -2,6 +2,8 @@ import SwiftUI
 
 enum SettingKey {
     static let gpuTemperature = "alert.gpuTemperature"
+    static let gpuHotspot = "alert.gpuHotspot"
+    static let gpuMemoryTemperature = "alert.gpuMemoryTemperature"
     static let reliability = "alert.reliability"
     static let cpu = "alert.cpu"
     static let memory = "alert.memory"
@@ -17,6 +19,8 @@ enum SettingKey {
 /// Alert thresholds and switches, stored in UserDefaults and shared by the notifier and the Settings page.
 struct AlertRules {
     var gpuTemperature: Double
+    var gpuHotspot: Double
+    var gpuMemoryTemperature: Double
     var reliability: Double
     var cpu: Double
     var memory: Double
@@ -32,6 +36,8 @@ struct AlertRules {
         }
         return AlertRules(
             gpuTemperature: value(SettingKey.gpuTemperature, 85),
+            gpuHotspot: value(SettingKey.gpuHotspot, 100),
+            gpuMemoryTemperature: value(SettingKey.gpuMemoryTemperature, 100),
             reliability: value(SettingKey.reliability, 98),
             cpu: value(SettingKey.cpu, 95),
             memory: value(SettingKey.memory, 95),
@@ -59,6 +65,8 @@ struct AlertRules {
 
     @AppStorage(SettingKey.enabled) private var alertsEnabled = true
     @AppStorage(SettingKey.gpuTemperature) private var gpuTemperature = 85.0
+    @AppStorage(SettingKey.gpuHotspot) private var gpuHotspot = 100.0
+    @AppStorage(SettingKey.gpuMemoryTemperature) private var gpuMemoryTemperature = 100.0
     @AppStorage(SettingKey.reliability) private var reliability = 98.0
     @AppStorage(SettingKey.cpu) private var cpu = 95.0
     @AppStorage(SettingKey.memory) private var memory = 95.0
@@ -82,6 +90,10 @@ struct AlertRules {
                 Divider()
                 threshold("GPU temperature", "Alert when a GPU reaches this temperature.", value: $gpuTemperature,
                           range: 50...110, step: 1, unit: "°C")
+                threshold("GPU hotspot", "Alert when a reported GPU hotspot reaches this temperature.", value: $gpuHotspot,
+                          range: 50...150, step: 1, unit: "°C")
+                threshold("GPU memory temperature", "Alert when a reported GPU memory sensor reaches this temperature.", value: $gpuMemoryTemperature,
+                          range: 50...150, step: 1, unit: "°C")
                 threshold("Reliability", "Alert when machine reliability drops below this value.", value: $reliability,
                           range: 80...100, step: 0.5, unit: "%")
                 threshold("CPU usage", "Alert when host CPU usage reaches this level.", value: $cpu,
@@ -198,6 +210,8 @@ struct AlertRules {
     private func resetAlerts() {
         alertsEnabled = true
         gpuTemperature = 85
+        gpuHotspot = 100
+        gpuMemoryTemperature = 100
         reliability = 98
         cpu = 95
         memory = 95

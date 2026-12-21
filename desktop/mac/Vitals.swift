@@ -10,6 +10,27 @@ private let gpuColors = [gpuColor, cpuColor, memoryColor, dockerColor, .pink, .t
 
 private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
+private enum GPUTableMetrics {
+    static let horizontalSpacing: CGFloat = 20
+    static let verticalSpacing: CGFloat = 10
+    static let device: CGFloat = 220
+    static let utilization: CGFloat = 88
+    static let vram: CGFloat = 116
+    static let temperature: CGFloat = 92
+    static let hotspot: CGFloat = 76
+    static let memoryTemperature: CGFloat = 96
+    static let delta: CGFloat = 60
+    static let power: CGFloat = 72
+}
+
+private func gpuHeader(_ title: String, minWidth: CGFloat) -> some View {
+    Text(title).lineLimit(1).frame(minWidth: minWidth, maxWidth: .infinity, alignment: .trailing)
+}
+
+private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
+    Text(value).lineLimit(1).frame(minWidth: minWidth, maxWidth: .infinity, minHeight: 20, alignment: .trailing)
+}
+
 @MainActor struct VitalPanel: View {
     @ObservedObject var store: Dashboard
     @Binding var range: VitalsRange
@@ -221,6 +242,10 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                     chart("GPU power", "bolt", .watts, gpuSeries { number($0.gpus[$1]?["p"]) })
                     chart("GPU temperature", "thermometer.medium", .temperature,
                           gpuSeries { $0.gpuTemperature($1) })
+                    chart("GPU hotspot", "thermometer.medium", .temperature,
+                          gpuSeries { $0.gpuHotspot($1) })
+                    chart("GPU memory temperature", "thermometer.medium", .temperature,
+                          gpuSeries { $0.gpuMemoryTemperature($1) })
                 }
             }
         }
@@ -229,8 +254,8 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
     private func gpuReadings(_ reading: Reading) -> some View {
         let ids = gpuIDs.filter { reading.gpus[$0] != nil }
         let powers = ids.compactMap { number(reading.gpus[$0]?["p"]) }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
                 Text("Latest GPU readings").font(.headline)
                 Text(reading.date, format: .dateTime.hour().minute().second())
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -241,24 +266,43 @@ private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexi
                     Text(VitalsUnit.watts.format(powers.reduce(0, +))).fontWeight(.semibold).monospacedDigit()
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
-                GridRow {
-                    Text("Device").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Utilization")
-                    Text("VRAM")
-                    Text("Temperature")
-                    Text("Power")
+            ScrollView(.horizontal) {
+            VStack(alignment: .leading, spacing: GPUTableMetrics.verticalSpacing) {
+                HStack(alignment: .center, spacing: GPUTableMetrics.horizontalSpacing) {
+                    Text("Device").lineLimit(1)
+                        .frame(minWidth: GPUTableMetrics.device, maxWidth: .infinity, alignment: .leading)
+                    gpuHeader("Utilization", minWidth: GPUTableMetrics.utilization)
+                    gpuHeader("VRAM", minWidth: GPUTableMetrics.vram)
+                    gpuHeader("Temperature", minWidth: GPUTableMetrics.temperature)
+                    gpuHeader("Hotspot", minWidth: GPUTableMetrics.hotspot)
+                    gpuHeader("Memory temp", minWidth: GPUTableMetrics.memoryTemperature)
+                    gpuHeader("Delta", minWidth: GPUTableMetrics.delta)
+                        .help("GPU hotspot minus core temperature")
+                    gpuHeader("Power", minWidth: GPUTableMetrics.power)
                 }.font(.caption).foregroundStyle(.secondary)
+                Divider()
                 ForEach(ids, id: \.self) { id in
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    GridRow {
+                    HStack(alignment: .center, spacing: GPUTableMetrics.horizontalSpacing) {
                         Text(gpuName(id)).lineLimit(1).help(gpuName(id))
-                        Text(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])))
-                        Text(vramDetail(reading, id: id))
-                        Text(VitalsUnit.temperature.format(reading.gpuTemperature(id)))
-                        Text(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])))
+                            .frame(minWidth: GPUTableMetrics.device, maxWidth: .infinity, alignment: .leading)
+                        gpuValue(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])),
+                                 minWidth: GPUTableMetrics.utilization)
+                        gpuValue(vramDetail(reading, id: id), minWidth: GPUTableMetrics.vram)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuTemperature(id)),
+                                 minWidth: GPUTableMetrics.temperature)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuHotspot(id)),
+                                 minWidth: GPUTableMetrics.hotspot)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuMemoryTemperature(id)),
+                                 minWidth: GPUTableMetrics.memoryTemperature)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuHotspotDelta(id)),
+                                 minWidth: GPUTableMetrics.delta)
+                        gpuValue(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])),
+                                 minWidth: GPUTableMetrics.power)
                     }.font(.callout).monospacedDigit()
+                    if id != ids.last { Divider() }
                 }
+            }
+            .containerRelativeFrame(.horizontal) { width, _ in max(width, 800) }
             }
         }
         .panel()
@@ -580,8 +624,8 @@ private struct VitalsStatus: View {
     private func gpuTable(_ reading: Reading) -> some View {
         let ids = reading.gpus.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let powers = ids.compactMap { number(reading.gpus[$0]?["p"]) }
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
                 Text("Latest GPU readings").font(.subheadline.weight(.semibold))
                 Text(reading.date, format: .dateTime.hour().minute().second())
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -593,23 +637,43 @@ private struct VitalsStatus: View {
                         .font(.caption.weight(.semibold)).monospacedDigit()
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
-                GridRow {
-                    Text("Device").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Utilization")
-                    Text("VRAM")
-                    Text("Temperature")
-                    Text("Power")
+            ScrollView(.horizontal) {
+            VStack(alignment: .leading, spacing: GPUTableMetrics.verticalSpacing) {
+                HStack(alignment: .center, spacing: GPUTableMetrics.horizontalSpacing) {
+                    Text("Device").lineLimit(1)
+                        .frame(minWidth: GPUTableMetrics.device, maxWidth: .infinity, alignment: .leading)
+                    gpuHeader("Utilization", minWidth: GPUTableMetrics.utilization)
+                    gpuHeader("VRAM", minWidth: GPUTableMetrics.vram)
+                    gpuHeader("Temperature", minWidth: GPUTableMetrics.temperature)
+                    gpuHeader("Hotspot", minWidth: GPUTableMetrics.hotspot)
+                    gpuHeader("Memory temp", minWidth: GPUTableMetrics.memoryTemperature)
+                    gpuHeader("Delta", minWidth: GPUTableMetrics.delta)
+                        .help("GPU hotspot minus core temperature")
+                    gpuHeader("Power", minWidth: GPUTableMetrics.power)
                 }.font(.caption).foregroundStyle(.secondary)
+                Divider()
                 ForEach(ids, id: \.self) { id in
-                    GridRow {
+                    HStack(alignment: .center, spacing: GPUTableMetrics.horizontalSpacing) {
                         Text(gpuTitle(id, reading)).lineLimit(1).help(gpuTitle(id, reading))
-                        Text(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])))
-                        Text(vramDetail(reading, id))
-                        Text(VitalsUnit.temperature.format(reading.gpuTemperature(id)))
-                        Text(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])))
+                            .frame(minWidth: GPUTableMetrics.device, maxWidth: .infinity, alignment: .leading)
+                        gpuValue(VitalsUnit.percent.format(number(reading.gpus[id]?["u"])),
+                                 minWidth: GPUTableMetrics.utilization)
+                        gpuValue(vramDetail(reading, id), minWidth: GPUTableMetrics.vram)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuTemperature(id)),
+                                 minWidth: GPUTableMetrics.temperature)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuHotspot(id)),
+                                 minWidth: GPUTableMetrics.hotspot)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuMemoryTemperature(id)),
+                                 minWidth: GPUTableMetrics.memoryTemperature)
+                        gpuValue(VitalsUnit.temperature.format(reading.gpuHotspotDelta(id)),
+                                 minWidth: GPUTableMetrics.delta)
+                        gpuValue(VitalsUnit.watts.format(number(reading.gpus[id]?["p"])),
+                                 minWidth: GPUTableMetrics.power)
                     }.font(.caption).monospacedDigit()
+                    if id != ids.last { Divider() }
                 }
+            }
+            .containerRelativeFrame(.horizontal) { width, _ in max(width, 800) }
             }
         }
         .padding(.top, 2)

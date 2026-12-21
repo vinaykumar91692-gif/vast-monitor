@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -11,6 +12,89 @@ namespace VastMonitor;
 
 public static class Ui
 {
+    // Shared GPU readings table metrics, matching the macOS table's column widths and gaps.
+    public const double GpuColumnSpacing = 20;
+    public const double GpuRowSpacing = 10;
+    public static readonly double[] GpuColumnWidths = { 220, 88, 116, 92, 76, 96, 60, 72 };
+    public static readonly string[] GpuHeaders = { "Device", "Utilization", "VRAM", "Temperature", "Hotspot", "Memory temp", "Delta", "Power" };
+
+    // Fill spare space without clipping device names when the viewport is narrow.
+    public static ColumnDefinitions GpuTableColumns() => new ColumnDefinitions("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto");
+
+    // One row per GPU, with a divider before each row and fixed numeric column widths so
+    // readings stay clearly separated on Overview and Vitals at both wide and narrow widths.
+    public static Grid GpuTable(ColumnDefinitions columns, IReadOnlyList<string> headers, IReadOnlyList<string[]> rows, double headerSize = 12, double valueSize = 12)
+    {
+        var grid = new Grid { ColumnDefinitions = columns, MinWidth = 800 };
+        var rowCount = 1 + rows.Count * 2;
+        var rowDefs = new string[rowCount];
+        rowDefs[0] = "Auto";
+        for (var i = 1; i < rowCount; i++) rowDefs[i] = "Auto";
+        grid.RowDefinitions = new RowDefinitions(string.Join(",", rowDefs));
+
+        static TextBlock Cell(string text, double size, FontWeight? weight, double minWidth, double gap, double top, double bottom, bool right)
+        {
+            var tb = T(text, size, weight);
+            tb.MinWidth = minWidth;
+            tb.MinHeight = 20;
+            tb.Margin = new Thickness(0, top, gap, bottom);
+            tb.HorizontalAlignment = HorizontalAlignment.Stretch;
+            if (right) tb.TextAlignment = TextAlignment.Right;
+            return tb;
+        }
+
+        for (var i = 0; i < headers.Count; i++)
+        {
+            var tb = Cell(headers[i], headerSize, null, GpuColumnWidths[i], i == headers.Count - 1 ? 0 : GpuColumnSpacing, 0, GpuRowSpacing / 2, i > 0);
+            tb.MinHeight = 18;
+            tb.Foreground = MutedBrush;
+            if (headers[i] == "Delta") ToolTip.SetTip(tb, "GPU hotspot minus core temperature");
+            Grid.SetColumn(tb, i);
+            Grid.SetRow(tb, 0);
+            grid.Children.Add(tb);
+        }
+
+        var row = 1;
+        foreach (var vals in rows)
+        {
+            var divider = new Border
+            {
+                Height = 1,
+                Background = LineBrush,
+                Margin = new Thickness(0, GpuRowSpacing / 2, 0, GpuRowSpacing / 2)
+            };
+            Grid.SetColumn(divider, 0);
+            Grid.SetColumnSpan(divider, headers.Count);
+            Grid.SetRow(divider, row++);
+            grid.Children.Add(divider);
+
+            for (var i = 0; i < vals.Length; i++)
+            {
+                var last = row == rowCount - 1;
+                var tb = Cell(vals[i], valueSize, i == 0 ? FontWeight.Medium : null,
+                    GpuColumnWidths[i], i == vals.Length - 1 ? 0 : GpuColumnSpacing, GpuRowSpacing / 2, last ? 0 : GpuRowSpacing / 2, i > 0);
+                Grid.SetColumn(tb, i);
+                Grid.SetRow(tb, row);
+                grid.Children.Add(tb);
+            }
+            row++;
+        }
+        return grid;
+    }
+
+    public static ScrollViewer GpuTableScroll(Grid grid)
+    {
+        var scroll = new ScrollViewer
+        {
+            Content = grid,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        void UpdateWidth() => grid.MinWidth = Math.Max(800, scroll.Viewport.Width);
+        scroll.PropertyChanged += (_, e) => { if (e.Property == ScrollViewer.ViewportProperty) UpdateWidth(); };
+        return scroll;
+    }
+
     public static bool Light { get; private set; }
     public static Color BgColor { get; private set; }
     public static Color PanelColor { get; private set; }

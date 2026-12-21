@@ -153,9 +153,10 @@ body.vitals #period,body.vitals #export,body.vitals #currency{display:none}
 .gtHead small{color:var(--muted);font-size:11px}
 .gtHead .sum{margin-left:auto;display:flex;gap:5px;align-items:baseline;font-size:11.5px;color:var(--muted)}
 .gtHead .sum b{color:var(--ink);font-size:12px}
-.gtable{display:grid;grid-template-columns:minmax(0,1.8fr) repeat(4,minmax(0,1fr));gap:5px 12px;font-size:12px}
-.gtable .h{color:var(--muted);font-size:11px}
-.gtable .n{text-align:right}
+.gtable{display:grid;grid-template-columns:minmax(max-content,1.8fr) repeat(7,minmax(max-content,1fr));gap:12px 24px;padding:4px 2px;font-size:12.5px;overflow-x:auto;white-space:nowrap}
+.gtable>span{padding:3px 0}
+.gtable .h{color:var(--muted);font-size:11.5px;font-weight:500;letter-spacing:.01em}
+.gtable .n{text-align:right;font-variant-numeric:tabular-nums}
 
 /* Figures (earnings) */
 .figures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
@@ -314,9 +315,10 @@ form button.primary{width:100%;display:block;margin-top:18px;height:41px;border:
 .vital-devices .row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .vital-devices h3{font-size:14px;font-weight:600;display:flex;align-items:baseline;gap:8px}
 .vital-devices h3 small{font-weight:400;color:var(--muted);font-size:12px}
-.vital-devices table{width:100%;border-collapse:collapse;font-size:13px}
-.vital-devices th,.vital-devices td{padding:7px 6px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
-.vital-devices thead th{font-size:12px;font-weight:500;color:var(--muted);border-top:0}
+.vital-devices .scroll{overflow-x:auto;white-space:nowrap}
+.vital-devices table{width:100%;min-width:800px;border-collapse:collapse;font-size:13px}
+.vital-devices th,.vital-devices td{padding:12px 14px;text-align:right;border-top:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+.vital-devices thead th{font-size:12px;font-weight:500;color:var(--muted);border-top:0;padding-bottom:10px;letter-spacing:.01em}
 .vital-devices th:first-child,.vital-devices td:first-child{text-align:left;padding-left:0}
 .vital-devices th:last-child,.vital-devices td:last-child{padding-right:0}
 .vital-devices tbody th[scope=row]{font-weight:400;text-align:left}
@@ -419,3 +421,4 @@ nav,.pill{background-color:var(--glass-bg)!important;background-image:linear-gra
 /* Graphite default stays classic: solid surface, no wallpaper and no backdrop blur. */
 :root[data-vast-theme="graphite"] .panel,:root[data-vast-theme="graphite"] .figure,:root[data-vast-theme="graphite"] .vital-chart,:root[data-vast-theme="graphite"] .vital-devices,:root[data-vast-theme="graphite"] .vital-sensors,:root[data-vast-theme="graphite"] .standby,:root[data-vast-theme="graphite"] #vitals>.panel,:root[data-vast-theme="graphite"] #vitals>.hubbar{background:var(--panel)!important;background-image:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:var(--shadow)!important}
 :root[data-vast-theme="graphite"] nav,:root[data-vast-theme="graphite"] .pill{background:var(--panel)!important;background-image:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:var(--shadow)!important}
+:root .settings .setToggle[aria-pressed="true"]{background:var(--accent)!important;color:var(--bg);background-image:none!important}

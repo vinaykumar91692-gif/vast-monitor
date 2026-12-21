@@ -41,7 +41,7 @@ public static class Store
         public bool AlertsEnabled = true;
         public string Theme = "dark";
         public string ColorTheme = "graphite";
-        public double GpuTemp = 85, CpuAlert = 95, RamAlert = 95, DiskAlert = 95, ReliabilityAlert = 98, CooldownHours = 6;
+        public double GpuTemp = 85, GpuHotspot = 100, GpuMemoryTemp = 100, CpuAlert = 95, RamAlert = 95, DiskAlert = 95, ReliabilityAlert = 98, CooldownHours = 6;
         public bool AlertOffline = true, AlertReports = true;
         public int RefreshMinutes = 1, PollSeconds = 2;
         public double GlassTransparency = 0;
@@ -50,7 +50,7 @@ public static class Store
 
         public AlertRules Rules => new()
         {
-            GpuTemp = GpuTemp, Cpu = CpuAlert, Ram = RamAlert, Disk = DiskAlert, Reliability = ReliabilityAlert,
+            GpuTemp = GpuTemp, GpuHotspot = GpuHotspot, GpuMemoryTemp = GpuMemoryTemp, Cpu = CpuAlert, Ram = RamAlert, Disk = DiskAlert, Reliability = ReliabilityAlert,
             Cooldown = CooldownHours, Enabled = AlertsEnabled, Offline = AlertOffline, Reports = AlertReports
         };
     }
@@ -72,7 +72,7 @@ public static class Store
                 Theme = o["theme"]?.GetValue<string>() ?? "dark",
                 ColorTheme = o["colorTheme"]?.GetValue<string>() ?? "graphite",
                 GlassTransparency = D(o, "glassTransparency", 0) == 62 ? 0 : D(o, "glassTransparency", 0),
-                GpuTemp = D(o, "gpuTemp", 85), CpuAlert = D(o, "cpuAlert", 95), RamAlert = D(o, "ramAlert", 95),
+                GpuTemp = D(o, "gpuTemp", 85), GpuHotspot = D(o, "gpuHotspot", 100), GpuMemoryTemp = D(o, "gpuMemoryTemp", 100), CpuAlert = D(o, "cpuAlert", 95), RamAlert = D(o, "ramAlert", 95),
                 DiskAlert = D(o, "diskAlert", 95), ReliabilityAlert = D(o, "reliabilityAlert", 98),
                 CooldownHours = D(o, "cooldownHours", 6),
                 AlertOffline = B(o, "alertOffline", true), AlertReports = B(o, "alertReports", true),
@@ -117,7 +117,7 @@ public static class Store
                 ["alertsEnabled"] = d.AlertsEnabled,
                 ["theme"] = d.Theme,
                 ["colorTheme"] = d.ColorTheme,
-                ["gpuTemp"] = d.GpuTemp, ["cpuAlert"] = d.CpuAlert, ["ramAlert"] = d.RamAlert, ["diskAlert"] = d.DiskAlert,
+                ["gpuTemp"] = d.GpuTemp, ["gpuHotspot"] = d.GpuHotspot, ["gpuMemoryTemp"] = d.GpuMemoryTemp, ["cpuAlert"] = d.CpuAlert, ["ramAlert"] = d.RamAlert, ["diskAlert"] = d.DiskAlert,
                 ["reliabilityAlert"] = d.ReliabilityAlert, ["cooldownHours"] = d.CooldownHours,
                 ["alertOffline"] = d.AlertOffline, ["alertReports"] = d.AlertReports,
                 ["refreshMinutes"] = d.RefreshMinutes, ["pollSeconds"] = d.PollSeconds, ["autoUpdate"] = d.AutoUpdate, ["glassTransparency"] = d.GlassTransparency, ["showFanRpm"] = d.ShowFanRpm,

@@ -4,6 +4,18 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.30] - 2026-12-21
+
+### Added
+- **GPU hotspot and memory temperatures** on macOS, Windows and Linux for NVIDIA and AMD hosts. Vitals and Overview show core, hotspot and memory temperatures, the hotspot-to-core delta and separate history charts when the host reports them.
+- Independent per-GPU hotspot and memory-temperature alerts, with configurable thresholds (default 100 °C) in Settings on every app. Missing sensors do not trigger alerts.
+- Read-only Rust telemetry integrations in the Vast Monitor agent: AMD hwmon discovery matched by PCI address, and NVIDIA thermal channels, register fallback and VRAM-type detection directly in the agent (no third-party daemon required). Unsupported, ambiguous or unavailable readings show as “—”.
+
+### Fixed
+- The macOS Graphics and Overview GPU tables now fill the available width and space readings into clearly separated, right-aligned columns, with horizontal scrolling when narrow.
+- The Windows native GPU tables match that layout and spacing, include the Overview readings heading and timestamp, and show temperatures to one decimal place.
+- The Linux GPU tables have matching column spacing and the Delta explanation; no text wrapping or overlap at narrow widths.
+
 ## [0.2.29] - 2026-12-20
 
 ### Changed

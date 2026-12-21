@@ -272,8 +272,21 @@ function payoutHistory() {
 }
 function earningsPage() { return figures() + chartPanel() + ledger() + payoutHistory(); }
 
+function thermalAlerts() {
+ const alerts = [];
+ for (const gpu of lastVitals?.gpus || []) {
+  if (gpu.id == null) continue;
+  for (const [field, threshold, sensor] of [['hotspot_temp', settings.gpuHotspot, 'hotspot'], ['memory_temp', settings.gpuMemoryTemp, 'memory']]) {
+   const value = gpu[field];
+   if (threshold > 0 && Number.isFinite(value) && value >= threshold)
+    alerts.push({id: String(gpu.id), sensor, value, host: lastVitals.host || 'Host'});
+  }
+ }
+ return alerts;
+}
 function alertsPage() {
- const list = issues.map(([m, title, msg]) => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(m.name)}</b> · ${esc(title)} <span class="hint">${esc(msg)}</span></div><span class="sp"></span><button class="manageBtn" data-manage="${esc(m.id)}">Inspect</button></div>`).join('');
+ const thermal = thermalAlerts().map(a => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(a.host)}</b> · GPU ${esc(a.id)} ${esc(a.sensor)} at ${a.value.toFixed(1)} °C</div></div>`).join('');
+ const list = thermal + issues.map(([m, title, msg]) => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(m.name)}</b> · ${esc(title)} <span class="hint">${esc(msg)}</span></div><span class="sp"></span><button class="manageBtn" data-manage="${esc(m.id)}">Inspect</button></div>`).join('');
  return `<section class="panel">${list || `<div class="empty">${rows.length ? 'No alerts in the available readings.' : 'Machine data unavailable.'}</div>`}</section>`;
 }
 
@@ -508,7 +521,7 @@ window.addEventListener('scroll', () => { tip.hidden = true; }, {passive: true})
 /* ---------- Notifications ---------- */
 let lastVitals = null, notified = {}, notifyPrimed = false;
 /* Settings (localStorage): alert trigger levels, repeat cooldown and refresh cadence. */
-const settingsDefaults = {enabled: true, gpuTemp: 85, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0, showFanRpm: true};
+const settingsDefaults = {enabled: true, gpuTemp: 85, gpuHotspot: 100, gpuMemoryTemp: 100, reliability: 98, cpu: 95, ram: 95, disk: 95, offline: true, reports: true, cooldownHours: 6, refreshMinutes: 1, autoUpdate: true, colorTheme: 'graphite', glassBlur: 16, glassTransparency: 0, showFanRpm: true};
 let settings = (() => { try { return {...settingsDefaults, ...JSON.parse(localStorage.getItem('vast.settings') || '{}')}; } catch { return {...settingsDefaults}; } })();
 chosenTheme = settings.colorTheme || 'graphite';
 function saveSettings() { try { localStorage.setItem('vast.settings', JSON.stringify(settings)); } catch {} }
@@ -539,6 +552,8 @@ function settingsPage() {
   ${check('enabled', 'Desktop notifications', 'Send a notification when a machine or host crosses a threshold.')}
   <div class="divider"></div>
   ${row('gpuTemp', 'GPU temperature', 'Alert when a GPU reaches this temperature.', 50, 110, '°C')}
+  ${row('gpuHotspot', 'GPU hotspot', 'Alert when a reported GPU hotspot reaches this temperature.', 50, 150, '°C')}
+  ${row('gpuMemoryTemp', 'GPU memory temperature', 'Alert when a reported GPU memory sensor reaches this temperature.', 50, 150, '°C')}
   ${row('reliability', 'Reliability', 'Alert when machine reliability drops below this value.', 80, 100, '%')}
   ${row('cpu', 'CPU usage', 'Alert when host CPU usage reaches this level.', 50, 100, '%')}
   ${row('ram', 'Memory usage', 'Alert when host memory usage reaches this level.', 50, 100, '%')}
@@ -655,7 +670,13 @@ async function askNotify() {
  if (Notification.permission === 'default') { try { await Notification.requestPermission(); } catch {} }
  notifyState();
 }
+function clearHostAlertState() {
+ for (const key of Object.keys(notified))
+  if (key.startsWith('host.') || key.startsWith('["host",')) delete notified[key];
+}
 function evaluateAlerts() {
+ if (typeof updateAlertBadge === 'function') updateAlertBadge();
+ if (page === 'alerts' && $('#page')) $('#page').innerHTML = alertsPage();
  if (!settings.enabled) return;
  const alerts = [];
  for (const m of rows) {
@@ -668,6 +689,7 @@ function evaluateAlerts() {
  if (lastVitals) {
   const v = lastVitals, host = v.host || 'Host';
   if (settings.gpuTemp > 0 && v.gpuTemp != null && v.gpuTemp >= settings.gpuTemp) alerts.push(['host.gpu.temp', host + ': GPU at ' + Math.round(v.gpuTemp) + '°C']);
+  for (const a of thermalAlerts()) alerts.push([JSON.stringify(['host', 'gpu', a.id, a.sensor]), host + ': GPU ' + a.id + ' ' + a.sensor + ' at ' + Math.round(a.value) + '°C']);
   if (v.cpu != null && v.cpu >= settings.cpu) alerts.push(['host.cpu', host + ': CPU at ' + Math.round(v.cpu) + '%']);
   if (v.ram != null && v.ram >= settings.ram) alerts.push(['host.ram', host + ': RAM at ' + Math.round(v.ram) + '%']);
   if (v.disk != null && v.disk >= settings.disk) alerts.push(['host.disk', host + ': root disk at ' + Math.round(v.disk) + '%']);

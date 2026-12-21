@@ -61,8 +61,8 @@ public static class Demo
             Name = HostName, Time = time, Cpu = cpu, RamPct = 38.4, RamUsed = 24.6, RamTotal = 64.0,
             DiskPct = 41, DiskUsed = 205, DiskTotal = 500, NetTx = 0.18, NetRx = 2.4, Load1 = 0.62, Load5 = 0.55, Load15 = 0.48
         };
-        r.Gpus.Add(new GpuReading { Id = "0", Name = "RTX 4090", U = g0, Temp = t0, P = 310, Mu = 14336, Mt = 24576 });
-        r.Gpus.Add(new GpuReading { Id = "1", Name = "RTX 4090", U = g1, Temp = t1, P = 295, Mu = 10240, Mt = 24576 });
+        r.Gpus.Add(new GpuReading { Id = "0", Name = "RTX 4090", U = g0, Temp = t0, HotspotTemp = t0 + 12, MemoryTemp = t0 + 8, P = 310, Mu = 14336, Mt = 24576 });
+        r.Gpus.Add(new GpuReading { Id = "1", Name = "RTX 4090", U = g1, Temp = t1, HotspotTemp = t1 + 11, MemoryTemp = t1 + 9, P = 295, Mu = 10240, Mt = 24576 });
         r.GpuTemp = Math.Max(t0, t1);
         r.GpuPeak = Math.Max(g0, g1);
         r.Power = 605;

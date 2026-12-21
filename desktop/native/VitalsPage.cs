@@ -106,14 +106,14 @@ public sealed partial class MainWindow
     }
 
     Control ChartCard(string title, string icon, Color color, string valueText, string? sub, List<Reading> pts, VSeries[] series,
-        Func<double, string> fmt, double? fixedMin, double? fixedMax, bool percent = false)
+        Func<double, string> fmt, double? fixedMin, double? fixedMax, bool percent = false, Func<double, string>? axisFmt = null)
     {
         var valBlock = Ui.T(valueText, 22, FontWeight.SemiBold);
         var chart = new VitalsChart
         {
             Series = series.Select(s => new VitalsChart.LineSeries { Name = s.Name, Color = s.Color, Values = s.Values }).ToList(),
             Times = pts.Select(p => p.Time).ToArray(),
-            Format = fmt, FixedMin = fixedMin, FixedMax = fixedMax,
+            Format = fmt, AxisFormat = axisFmt, FixedMin = fixedMin, FixedMax = fixedMax,
             LiveTime = VitalsLive, Percent = percent
         };
         var sp = new StackPanel { Spacing = 6 };
@@ -255,16 +255,15 @@ public sealed partial class MainWindow
         return string.IsNullOrEmpty(name) ? $"GPU {id}" : $"GPU {id} · {name}";
     }
 
-    Control GpuReadingsPanel(Reading r, List<Reading> pts, List<string> ids)
+    Control GpuReadingsHeader(Reading r, IEnumerable<GpuReading> gpus)
     {
-        var sp = new StackPanel { Spacing = 8 };
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         left.Children.Add(Ui.T("Latest GPU readings", 14.5, FontWeight.SemiBold));
         left.Children.Add(Ui.T(r.Time.ToLocalTime().ToString("h:mm:ss tt", Inv), 12, fg: Ui.MutedBrush));
         head.Children.Add(left);
-        var rows = ids.Where(id => r.Gpus.Any(x => x.Id == id)).ToList();
-        var powers = rows.Select(id => r.Gpus.First(x => x.Id == id).P).Where(p => p.HasValue).Select(p => p!.Value).ToList();
+        var rows = gpus.ToList();
+        var powers = rows.Select(g => g.P).Where(p => p.HasValue).Select(p => p!.Value).ToList();
         if (powers.Count > 0)
         {
             var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
@@ -273,35 +272,23 @@ public sealed partial class MainWindow
             Grid.SetColumn(right, 1);
             head.Children.Add(right);
         }
-        sp.Children.Add(head);
+        return head;
+    }
+
+    Control GpuReadingsPanel(Reading r, List<Reading> pts, List<string> ids)
+    {
+        var sp = new StackPanel { Spacing = 8 };
+        var rows = ids.Where(id => r.Gpus.Any(x => x.Id == id)).ToList();
+        sp.Children.Add(GpuReadingsHeader(r, rows.Select(id => r.Gpus.First(x => x.Id == id))));
         if (rows.Count == 0) return Ui.Box(sp);
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("2*,*,*,*,*"), RowDefinitions = new RowDefinitions("Auto," + string.Join(",", rows.Select(_ => "Auto"))) };
-        var cols = new[] { "Device", "Utilization", "VRAM", "Temperature", "Power" };
-        for (var i = 0; i < 5; i++)
-        {
-            var tb = Ui.T(cols[i], 12, fg: Ui.MutedBrush);
-            if (i > 0) tb.TextAlignment = TextAlignment.Right;
-            Grid.SetColumn(tb, i);
-            g.Children.Add(tb);
-        }
-        var row = 1;
-        foreach (var id in rows)
+        var tableRows = rows.Select(id =>
         {
             var gpu = r.Gpus.First(x => x.Id == id);
             var vram = gpu.Mu is { } mu && gpu.Mt is > 0 ? $"{mu / 1024:0.0} / {gpu.Mt / 1024:0.0} GiB" : "—";
-            var vals = new[] { GpuLabel(pts, id), Ui.Pct(gpu.U), vram, Ui.Temp(gpu.Temp), Ui.Watts(gpu.P) };
-            for (var i = 0; i < vals.Length; i++)
-            {
-                var tb = Ui.T(vals[i], 12, i == 0 ? FontWeight.Medium : null);
-                if (i > 0) tb.TextAlignment = TextAlignment.Right;
-                tb.Margin = new Thickness(0, row == 1 ? 4 : 2, 0, 0);
-                Grid.SetColumn(tb, i);
-                Grid.SetRow(tb, row);
-                g.Children.Add(tb);
-            }
-            row++;
-        }
-        sp.Children.Add(g);
+            return new[] { GpuLabel(pts, id), Ui.Pct(gpu.U), vram, Ui.Temp1(gpu.Temp), Ui.Temp1(gpu.HotspotTemp), Ui.Temp1(gpu.MemoryTemp), Ui.Temp1(gpu.HotspotDelta), Ui.Watts(gpu.P) };
+        }).ToList();
+        var g = Ui.GpuTable(Ui.GpuTableColumns(), Ui.GpuHeaders, tableRows, 12, 12);
+        sp.Children.Add(GpuTableScroll(g));
         return Ui.Box(sp);
     }
 
@@ -453,12 +440,15 @@ public sealed partial class MainWindow
             if (double.IsNaN(powerCurrent.Value)) powerCurrent = null;
             double? tempCurrent = shown.Select(id => r.Gpus.FirstOrDefault(x => x.Id == id)?.Temp).Where(v => v.HasValue).Select(v => v!.Value).DefaultIfEmpty(double.NaN).Max();
             if (double.IsNaN(tempCurrent.Value)) tempCurrent = null;
+            Func<double, string> axisNumber = v => v.ToString("0.#", Inv);
             pageHost.Children.Add(ChartGrid(new List<Control>
             {
-                ChartCard("GPU utilization", Ico.Gpu, Ui.GpuColor, Ui.Pct(uCurrent), null, pts, Gpus(g => g.U), pct, 0, 100, true),
-                ChartCard("VRAM usage", Ico.Memory, Ui.GpuColor, Ui.Pct(vramCurrent), null, pts, Gpus(g => Pct2(g.Mu, g.Mt)), pct, 0, 100, true),
-                ChartCard("GPU power", Ico.Bolt, Ui.GpuColor, Ui.Watts(powerCurrent), null, pts, Gpus(g => g.P), v => v.ToString("0", Inv) + " W", 0, null),
-                ChartCard("GPU temperature", Ico.Thermo, Ui.GpuColor, Ui.Temp(tempCurrent), null, pts, Gpus(g => g.Temp), v => v.ToString("0", Inv) + " °C", null, null)
+                ChartCard("GPU utilization", Ico.Gpu, Ui.GpuColor, Ui.Pct(uCurrent), null, pts, Gpus(g => g.U), pct, 0, 100, true, axisNumber),
+                ChartCard("VRAM usage", Ico.Memory, Ui.GpuColor, Ui.Pct(vramCurrent), null, pts, Gpus(g => Pct2(g.Mu, g.Mt)), pct, 0, 100, true, axisNumber),
+                ChartCard("GPU power", Ico.Bolt, Ui.GpuColor, Ui.Watts(powerCurrent), null, pts, Gpus(g => g.P), v => v.ToString("0", Inv) + " W", 0, null, axisFmt: axisNumber),
+                ChartCard("GPU temperature", Ico.Thermo, Ui.GpuColor, Ui.Temp1(tempCurrent), null, pts, Gpus(g => g.Temp), v => Ui.Temp1(v), null, null, axisFmt: axisNumber),
+                ChartCard("GPU hotspot", Ico.Thermo, Ui.GpuColor, Ui.Temp1(shown.Select(id => r.Gpus.FirstOrDefault(g => g.Id == id)?.HotspotTemp).Max()), null, pts, Gpus(g => g.HotspotTemp), v => Ui.Temp1(v), null, null, axisFmt: axisNumber),
+                ChartCard("GPU memory temperature", Ico.Thermo, Ui.GpuColor, Ui.Temp1(shown.Select(id => r.Gpus.FirstOrDefault(g => g.Id == id)?.MemoryTemp).Max()), null, pts, Gpus(g => g.MemoryTemp), v => Ui.Temp1(v), null, null, axisFmt: axisNumber)
             }));
         }
 

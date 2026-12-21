@@ -8,7 +8,7 @@ public sealed class AlertItem
 /// <summary>Anomaly rules shared by the Alerts page and desktop notifications (same thresholds as the macOS app).</summary>
 public sealed class AlertRules
 {
-    public double GpuTemp = 85, Cpu = 95, Ram = 95, Disk = 95, Reliability = 98, Cooldown = 6;
+    public double GpuTemp = 85, GpuHotspot = 100, GpuMemoryTemp = 100, Cpu = 95, Ram = 95, Disk = 95, Reliability = 98, Cooldown = 6;
     public bool Enabled = true, Offline = true, Reports = true;
 }
 
@@ -37,6 +37,13 @@ public static class AlertEngine
             if (reading.RamPct >= rules.Ram) items.Add(new AlertItem { Key = "host:ram", Title = $"{host} memory is at {reading.RamPct:0}%", Detail = $"Memory usage is at or above {rules.Ram:0}%." });
             if (reading.DiskPct >= rules.Disk) items.Add(new AlertItem { Key = "host:disk", Title = $"{host} root disk is at {reading.DiskPct:0}%", Detail = $"Root disk usage is at or above {rules.Disk:0}%." });
             if (rules.GpuTemp > 0 && reading.GpuTemp >= rules.GpuTemp) items.Add(new AlertItem { Key = "host:gpu", Title = $"{host} GPU is at {reading.GpuTemp:0.0}°C", Detail = $"A GPU is at or above {rules.GpuTemp:0}°C. Check cooling and airflow." });
+            foreach (var gpu in reading.Gpus)
+            {
+                if (rules.GpuHotspot > 0 && gpu.HotspotTemp >= rules.GpuHotspot)
+                    items.Add(new AlertItem { Key = $"host:gpu:{gpu.Id}:hotspot", Title = $"{host} GPU {gpu.Id} hotspot is at {gpu.HotspotTemp:0.0}°C", Detail = $"At or above {rules.GpuHotspot:0}°C. Check cooling and airflow." });
+                if (rules.GpuMemoryTemp > 0 && gpu.MemoryTemp >= rules.GpuMemoryTemp)
+                    items.Add(new AlertItem { Key = $"host:gpu:{gpu.Id}:memory", Title = $"{host} GPU {gpu.Id} memory is at {gpu.MemoryTemp:0.0}°C", Detail = $"At or above {rules.GpuMemoryTemp:0}°C. Check cooling and airflow." });
+            }
         }
         return items;
     }

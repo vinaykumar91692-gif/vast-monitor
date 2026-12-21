@@ -92,7 +92,7 @@ The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop a
 
 - **Overview** — today's and period earnings, account balance, rented GPUs, a daily earnings chart, the GPU rental panel with the next payout, and **System vitals** with seven live tiles (CPU, RAM, busiest GPU, GPU power, root disk, network, Docker) plus a per-GPU readings table.
 - **Machines** — filterable machine cards with GPU / CPU / network / storage / motherboard specs, offer terms, average earnings and expandable active contracts.
-- **Vitals** — CPU, RAM, GPU, storage, network, sensors and Docker charts with live streaming, range filters, per-GPU and per-container breakdowns.
+- **Vitals** — CPU, RAM, GPU, storage, network, sensors and Docker charts with live streaming, range filters, per-GPU and per-container breakdowns. GPU readings include hotspot and memory temperatures and the hotspot-to-core delta when reported by the host.
 - **Controls** — a dedicated **Controls** tab on macOS, Windows and Linux: **GPU power limits** (per-GPU slider with Apply / Reset) and **GPU fans** — one Auto / Manual + speed slider per GPU for that GPU's fans, and a **Show RPM** toggle to see fan % and RPM (GPU fan RPM comes from NVML when the driver reports it). Needs the Vast Monitor agent with its control helper enabled on the host.
 - **Earnings** — period figures, a daily earnings chart with GPU / storage / bandwidth totals, the daily breakdown table (GPU rental, storage, upload, download) and **Payout history** with the next pending payout.
 - **Alerts & notifications** — desktop notifications when a machine goes offline, a GPU reaches 85 °C, reliability drops below 98 %, or host CPU / RAM / disk usage reaches 95 %. Trigger levels, switches, repeat cooldown and refresh cadence live in the **Settings** page of every app.
@@ -134,6 +134,8 @@ The **System vitals** panel shows seven tiles — CPU (with load average), RAM (
 | --- | --- | --- |
 | Machine offline | Vast.ai machine list | `online = false` |
 | GPU temperature | Machine list / live reading | ≥ 85 °C |
+| GPU hotspot | Per-GPU live reading, when available | ≥ 100 °C |
+| GPU memory temperature | Per-GPU live reading, when available | ≥ 100 °C |
 | Low reliability | Machine list | < 98 % |
 | Host reports | Machine list | > 0 reports |
 | Host CPU / RAM / root disk | Live reading | ≥ 95 % |

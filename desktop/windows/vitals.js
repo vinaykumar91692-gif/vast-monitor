@@ -38,7 +38,7 @@ function clearReadings() {
  ctrlReset();
 }
 function watchFeed() {
- if (!hub || preview || document.hidden || !['overview', 'vitals'].includes(page)) {
+ if (!hub || preview || hubSwitching) {
   stopFeed();
   return;
  }
@@ -53,6 +53,7 @@ function watchFeed() {
   const prior = latestTick?.updated;
   latestTick = sample;
   ticks = [...ticks, sample.point].filter(x => x.time >= sample.updated - 60).slice(-120);
+  updateHostAlerts();
   drawVitals(prior ? sample.updated - prior : 0);
  };
  client.onerror = () => {
@@ -63,17 +64,15 @@ function watchFeed() {
  };
 }
 document.addEventListener('visibilitychange', () => {
- if (document.hidden) stopFeed();
- else {
+ if (!document.hidden) {
   if (!hubBusy) hubRequest();
   watchFeed();
  }
 });
 window.addEventListener('pagehide', stopFeed);
+window.addEventListener('pageshow', watchFeed);
 setInterval(() => {
- if (document.hidden) return;
- if (page === 'controls') { if (hub && !hubSwitching) ctrlLoad(); return; }
- if (!['overview', 'vitals'].includes(page)) return;
+ if (!document.hidden && page === 'controls' && hub && !hubSwitching) ctrlLoad();
  if (stream && Date.now() - Math.max(streamStarted, (latestTick?.updated ?? 0) * 1000) > 17000) {
   stopFeed();
   retryAt = Date.now() + 15000;
@@ -89,6 +88,7 @@ function example() {
    id: String(id), name: 'RTX 4090', u: 64 + Math.sin(i / (3 + id)) * 20 - 11 * id,
    mu: 12000 + (id * 1800) + (Math.sin(i / 7) * 3000), mt: 24576,
    p: 220 + Math.sin(i / (3 + id)) * 64 - 17 * id, temp: 66 + Math.sin(i / (4 + id)) * 8 - id,
+   hotspot_temp: 82 + Math.sin(i / (4 + id)) * 8 - id, memory_temp: 86 + Math.sin(i / (5 + id)) * 7 - id,
   }));
   return {time: now - (60 - i) * 60, cpu: 40 + Math.sin(i / 5) * 22, mp: 54, m: 64, mu: 34.56,
    d: 500, du: 175, dp: 35, nr: 2.6 + Math.sin(i / 3) * 2, ns: 0.4, read: 0.8, write: 0.3,
@@ -151,10 +151,10 @@ function gpuTable(reading) {
  const label = powers.length === devices.length ? 'Combined draw' : `Reported draw (${powers.length}/${devices.length})`;
  const total = powers.length ? `<span>${label} <strong>${watts(powers.reduce((a, b) => a + b, 0))}</strong></span>` : '';
  return `<div class="tablebox vital-devices"><div class="row"><h3>Latest GPU readings <small>${timeText(reading.updated)}</small></h3>${total}</div>
-  <div class="scroll"><table><thead><tr><th scope="col">Device</th><th scope="col">Utilization</th><th scope="col">VRAM</th><th scope="col">Temperature</th><th scope="col">Power</th></tr></thead>
+  <div class="scroll"><table><thead><tr><th scope="col">Device</th><th scope="col">Utilization</th><th scope="col">VRAM</th><th scope="col">Temperature</th><th scope="col">Hotspot</th><th scope="col">Memory temp</th><th scope="col" title="GPU hotspot minus core temperature">Delta</th><th scope="col">Power</th></tr></thead>
   <tbody>${devices.map(g => `<tr><th scope="row">${esc(gpuName(g))}</th><td>${percent(g.u)}</td>
    <td>${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</td>
-   <td>${degrees(g.temp)}</td><td>${watts(g.p)}</td></tr>`).join('')}</tbody></table></div></div>`;
+   <td>${degrees(g.temp)}</td><td>${degrees(g.hotspot_temp)}</td><td>${degrees(g.memory_temp)}</td><td>${degrees(Number.isFinite(g.hotspot_temp) && Number.isFinite(g.temp) ? g.hotspot_temp - g.temp : null)}</td><td>${watts(g.p)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 function sensorTable(source, format) {
@@ -436,7 +436,9 @@ function vitalBody(reading) {
  const graphics = plot('GPU utilization', gpuLines(percent, g => g.u), {minimum: 100}) +
   plot('VRAM usage', gpuLines(percent, g => g.mt && Number.isFinite(g.mu) ? g.mu / g.mt * 100 : null), {minimum: 100}) +
   plot('GPU power', gpuLines(watts, g => g.p), {minimum: 50}) +
-  plot('GPU temperature', gpuLines(degrees, g => g.temp), {minimum: 100});
+  plot('GPU temperature', gpuLines(degrees, g => g.temp), {minimum: 100}) +
+  plot('GPU hotspot', gpuLines(degrees, g => g.hotspot_temp), {minimum: 100}) +
+  plot('GPU memory temperature', gpuLines(degrees, g => g.memory_temp), {minimum: 100});
  const storage = disk +
   plot('Root disk I/O', [line('Read', 'read', bandwidth, palette[1]), line('Write', 'write', bandwidth, palette[3])]) +
   plot('Host network', [line('Received', 'nr', bandwidth, palette[1]), line('Sent', 'ns', bandwidth, palette[2])]) +
@@ -477,6 +479,16 @@ function updateReadings(root,html){
  }
  sync(root,template.content);
 }
+function updateHostAlerts() {
+ const selected = hosts.find(host => host.id === selectedHost);
+ const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
+ const point = reading ? (reading.point || reading.stats || {}) : null;
+ const gpus = reading ? ((!preview && (latestTick?.gpus || latestTick?.point?.gpus)) || reading.gpus || point.gpus || []) : [];
+ const temps = gpus.map(g => g.temp).filter(Number.isFinite);
+ lastVitals = reading ? {host: reading.name || selected?.name || '', cpu: point.cpu, ram: point.mp, disk: point.dp,
+  gpuTemp: temps.length ? Math.max(...temps) : null, gpus} : null;
+ if (typeof evaluateAlerts === 'function') evaluateAlerts();
+}
 function drawVitals(advance = 0) {
  watchFeed();
  const box = $('#vitals'), mini = $('#miniVitals');
@@ -493,15 +505,14 @@ function drawVitals(advance = 0) {
  const switcher = hosts.length > 1 ? `<select id="switchHost" aria-label="Switch host">${
   hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
  const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
+ const point = reading ? (reading.point || reading.stats || {}) : null;
+ const gpus = reading ? (reading.gpus || point.gpus || []) : [];
+ updateHostAlerts();
  if (mini) {
-  const point = reading ? (reading.point || reading.stats || {}) : null;
-  const gpus = reading ? (reading.gpus || point.gpus || []) : [];
   const s = point || {};
   const loads = gpus.map(g => g.u).filter(Number.isFinite);
   const temps = gpus.map(g => g.temp).filter(Number.isFinite);
   const powers = gpus.map(g => g.p).filter(Number.isFinite);
-  lastVitals = reading ? {host: reading.name || selected?.name || '', cpu: s.cpu, ram: s.mp, disk: s.dp,
-    gpuTemp: temps.length ? Math.max(...temps) : null} : null;
   const load = Array.isArray(s.load) ? s.load : [];
   const tile = (cls, iconName, label, value, detail) => `<div class="vtile ${cls}"><div class="lbl">${icon(iconName, 12)}${esc(label)}</div><div class="val">${value}</div>${detail ? `<div class="det">${detail}</div>` : ''}</div>`;
   const want = gpus.length ? `${gpus.length} GPU${gpus.length === 1 ? '' : 's'}` + (temps.length ? ` · ${fmt(Math.max(...temps), ' °C')}` : '') : '';
@@ -520,15 +531,14 @@ function drawVitals(advance = 0) {
     const ordered = gpus.toSorted(gpuOrder);
     const combined = powers.length === gpus.length ? 'Combined draw' : `Reported draw (${powers.length}/${gpus.length})`;
     gpuRows = `<div class="gpuTable"><div class="gtHead"><b>Latest GPU readings</b><small>${reading.updated ? timeText(reading.updated) : ''}</small>${powers.length ? `<span class="sum"><span>${combined}</span><b>${watts(powers.reduce((a, b) => a + b, 0))}</b></span>` : ''}</div>
-      <div class="gtable"><span class="h">Device</span><span class="h n">Utilization</span><span class="h n">VRAM</span><span class="h n">Temperature</span><span class="h n">Power</span>
-      ${ordered.map(g => `<span>${esc(gpuName(g))}</span><span class="n">${percent(g.u)}</span><span class="n">${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</span><span class="n">${degrees(g.temp)}</span><span class="n">${watts(g.p)}</span>`).join('')}
+      <div class="gtable"><span class="h">Device</span><span class="h n">Utilization</span><span class="h n">VRAM</span><span class="h n">Temperature</span><span class="h n">Hotspot</span><span class="h n">Memory temp</span><span class="h n" title="GPU hotspot minus core temperature">Delta</span><span class="h n">Power</span>
+      ${ordered.map(g => `<span>${esc(gpuName(g))}</span><span class="n">${percent(g.u)}</span><span class="n">${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</span><span class="n">${degrees(g.temp)}</span><span class="n">${degrees(g.hotspot_temp)}</span><span class="n">${degrees(g.memory_temp)}</span><span class="n">${degrees(Number.isFinite(g.hotspot_temp) && Number.isFinite(g.temp) ? g.hotspot_temp - g.temp : null)}</span><span class="n">${watts(g.p)}</span>`).join('')}
       </div></div>`;
   }
   updateReadings(mini, `<div class="vhead"><div class="l">${icon('vitals', 17)}<h2>System vitals</h2>${reading ? `<span class="host">${esc(host)}</span>` : ''}</div>
     <div class="acts">${label}${reading ? '<button data-goto="vitals">View vitals</button>' : action}</div></div>
     ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
     ${reading ? `<div class="vtiles">${tiles}</div>${gpuRows}` : '<p class="hint">Connect a Linux host to see system and GPU readings.</p>'}`);
-  if (typeof evaluateAlerts === 'function') evaluateAlerts();
   return;
  }
  $('#mode').innerHTML = label;
@@ -571,7 +581,7 @@ async function hubRequest(action = 'view', id = null) {
  if (hubBusy) return;
  hubBusy = true;
  const switching = action !== 'view';
- if (switching) hubSwitching = true;
+ if (switching) { hubSwitching = true; stopFeed(); }
  if (page === 'controls') drawControls();
  hubSubmit.disabled = true;
  $('#hubProblem').textContent = '';
@@ -602,7 +612,10 @@ async function hubRequest(action = 'view', id = null) {
    body.id = id;
   }
   const result = await postHub(action, body);
-  if (action !== 'view' || !result.connected || selectedHost !== result.selected) clearReadings();
+  if (action !== 'view' || !result.connected || selectedHost !== result.selected) {
+   clearReadings();
+   if (typeof clearHostAlertState === 'function') clearHostAlertState();
+  }
   hub = result.connected ? result : null;
   ctrlFetched = 0;
   hosts = result.hosts || [];
@@ -610,6 +623,7 @@ async function hubRequest(action = 'view', id = null) {
   savedHost = !!result.saved;
   hubError = hub ? '' : result.warning || (result.expired ? 'Session expired. Connect again.' : '');
   if (hub || action !== 'view') preview = false;
+  updateHostAlerts();
   if (action === 'connect') { chartRange = 60; login.close(); }
  } catch (error) {
   const message = error instanceof TypeError ? 'Local server unreachable. Reopen Vast Monitor.' : error.message;
@@ -622,6 +636,7 @@ async function hubRequest(action = 'view', id = null) {
  } finally {
   hubBusy = false;
   if (switching) hubSwitching = false;
+  watchFeed();
   hubSubmit.disabled = false;
   if (!identifiedHost) hubSubmit.textContent = 'Connect host';
   ctrlRefreshViews();
@@ -745,7 +760,7 @@ const ctrlRelease = () => { if (ctrlDragging) { ctrlDragging = false; ctrlRefres
 document.addEventListener('pointerup', ctrlRelease);
 document.addEventListener('pointercancel', ctrlRelease);
 hubRequest();
-setInterval(() => { if (!document.hidden && !login.open && (hub || savedHost) && !hubBusy) hubRequest(); }, 60000);
+setInterval(() => { if (!login.open && (hub || savedHost) && !hubBusy) hubRequest(); }, 60000);
 
 const manager=$('#manage');
 const operations={price:'Update on-demand price',bid:'Change minimum bid',listing:'Publish or update listing',unlist:'Unlist machine',schedule:'Schedule maintenance',cancel:'Cancel maintenance'};

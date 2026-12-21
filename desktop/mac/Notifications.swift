@@ -44,6 +44,9 @@ import AppKit
             if let hottest, hottest >= rules.gpuTemperature {
                 alerts.append(("host.gpu.temperature", "\(label): GPU at \(String(format: "%.0f", hottest))°C"))
             }
+            for alert in reading.gpuThermalAlerts(hotspotThreshold: rules.gpuHotspot, memoryThreshold: rules.gpuMemoryTemperature) {
+                alerts.append((alert.key, "\(label) GPU \(alert.gpuID) \(alert.sensor.rawValue) is at \(String(format: "%.1f", alert.temperature))°C"))
+            }
             if let cpu = reading.cpu, cpu >= rules.cpu {
                 alerts.append(("host.cpu", "\(label): CPU at \(String(format: "%.0f", cpu))%"))
             }
