@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -32,6 +33,7 @@ class WindowLaunchSecurityTests(unittest.TestCase):
             credential_cls.assert_called_once_with('/tmp/vast-profile')
         self.assertIs(server.vault, credential_cls.return_value)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux launcher path test')
     def test_browser_receives_private_file_not_capability_and_can_authenticate(self):
         with tempfile.TemporaryDirectory() as root:
             observed = {}
@@ -77,6 +79,7 @@ class WindowLaunchSecurityTests(unittest.TestCase):
                 self.assertEqual(window.main(), 0)
             self.assertFalse(observed['path'].exists())
             self.assertFalse(observed['path'].parent.exists())
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux launcher path test')
     def test_launch_file_removed_while_browser_is_running_after_consumption(self):
         with tempfile.TemporaryDirectory() as root:
             observed = {}
@@ -110,6 +113,7 @@ class WindowLaunchSecurityTests(unittest.TestCase):
                 self.assertEqual(window.main(), 0)
             self.assertTrue(observed.get('polled'))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux launcher path test')
     def test_unconsumed_launch_expires_and_is_cleaned_up(self):
         with tempfile.TemporaryDirectory() as root:
             observed = {}
@@ -142,6 +146,7 @@ class WindowLaunchSecurityTests(unittest.TestCase):
                 self.assertEqual(window.main(), 0)
             self.assertTrue(observed.get('polled'))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux launcher path test')
     def test_launch_file_removed_when_spawn_fails(self):
         with tempfile.TemporaryDirectory() as root:
             observed = {}
