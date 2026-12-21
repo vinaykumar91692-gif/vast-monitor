@@ -175,23 +175,18 @@ enum Page: String, CaseIterable, Identifiable {
             try Task.checkCancellation()
             vitalsNeedsApproval = false
             hostProfiles = stored ?? SavedHosts()
+            if hostProfiles.needsMigration {
+                try await SavedConnections.write(hostProfiles, to: "vitals")
+            }
             publishWidgetSource()
             restoreWarning = ""
             guard let profile = hostProfiles.active else { WidgetPublishing.clear(.vitals); return }
             let session = generation
             await loadArchive(host: profile.id, session: session)
             try Task.checkCancellation()
-            switch profile.source {
-            case .agent:
-                let endpoint = try AgentEndpoint(ip: profile.ip, port: profile.port)
-                let agent = try DirectAgent(endpoint: endpoint, fingerprint: profile.fingerprint, token: profile.secret)
-                try await connectAgent(agent, profile: nil)
-            case .beszel:
-                let hub = try await Hub.connect(ip: profile.ip, port: profile.port, name: profile.name,
-                                                email: profile.email, password: profile.email.isEmpty ? "" : profile.secret,
-                                                token: profile.email.isEmpty ? profile.secret : "")
-                try await connectHub(hub, profile: nil)
-            }
+            let endpoint = try AgentEndpoint(ip: profile.ip, port: profile.port)
+            let agent = try DirectAgent(endpoint: endpoint, fingerprint: profile.fingerprint, token: profile.secret)
+            try await connectAgent(agent, profile: nil)
         } catch is CancellationError {
             return
         } catch {
@@ -331,13 +326,23 @@ enum Page: String, CaseIterable, Identifiable {
         do {
             var profiles = hostProfiles
             let removed = profiles.selected
+            let removedProfile = profiles.active
             profiles.hosts.removeAll { $0.id == removed }
             profiles.selected = profiles.hosts.first?.id
             if profiles.hosts.isEmpty {
                 try await SavedConnections.remove("vitals")
                 hostProfiles = profiles
+                publishWidgetSource()
             } else {
                 try await saveHosts(profiles)
+            }
+            if let profile = removedProfile,
+               let endpoint = try? AgentEndpoint(ip: profile.ip, port: profile.port),
+               !profiles.hosts.contains(where: {
+                   guard let remaining = try? AgentEndpoint(ip: $0.ip, port: $0.port) else { return false }
+                   return remaining.address == endpoint.address
+               }) {
+                AgentIdentity.forget(endpoint: endpoint)
             }
             vitalsNeedsApproval = false
             restoreWarning = ""
@@ -452,40 +457,11 @@ enum Page: String, CaseIterable, Identifiable {
         controlsRevision &+= 1
         controlsBusyKey = ""
     }
-    func signInHub(ip: String, port: String, name: String, email: String, password: String, token: String) async throws {
-        guard !connecting else { throw Problem("A host connection is already in progress.") }
-        connecting = true
-        defer { connecting = false }
-        let address = ip.trimmingCharacters(in: .whitespacesAndNewlines)
-        let user = token.isEmpty ? email.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let target = try await Hub.connect(ip: address, port: port, name: name, email: user, password: password, token: token)
-        let profile = SavedHost(source: .beszel, ip: target.ip, port: String(target.port), name: target.name,
-                                email: user, secret: token.isEmpty ? password : token)
-        try await connectHub(target, profile: profile)
-        let defaults = UserDefaults.standard
-        defaults.set(target.ip, forKey: "hubIP")
-        defaults.set(profile.port, forKey: "hubPort")
-        defaults.set(target.name, forKey: "hubName")
-        defaults.set(false, forKey: "useDirectAgent")
-    }
-
-    private func connectHub(_ target: Hub, profile: SavedHost?) async throws {
-        let initial = try await target.history()
-        try Task.checkCancellation()
-        if let profile { try await saveHost(profile) }
-        startVitals(.beszel(target), history: initial)
-        let session = generation
-        Task { [weak self] in await self?.updateContainers(target, session: session) }
-        await saveHistory(initial, containers: [], session: session)
-    }
-
     func signInAgent(identity: AgentIdentity, password: String) async throws {
         guard !connecting else { throw Problem("A host connection is already in progress.") }
         connecting = true
         defer { connecting = false }
-        let token = try await Task.detached(priority: .userInitiated) {
-            try identity.deriveToken(password: password)
-        }.value
+        let token = try await identity.authenticate(password: password)
         let target = try DirectAgent(endpoint: identity.endpoint, fingerprint: identity.fingerprint, token: token)
         let profile = SavedHost(source: .agent, ip: target.ip, port: String(target.port),
                                 secret: token, fingerprint: identity.fingerprint)
@@ -494,7 +470,6 @@ enum Page: String, CaseIterable, Identifiable {
         let defaults = UserDefaults.standard
         defaults.set(target.ip, forKey: "agentIP")
         defaults.set(profile.port, forKey: "agentPort")
-        defaults.set(true, forKey: "useDirectAgent")
     }
 
     private func connectAgent(_ target: DirectAgent, profile: SavedHost?) async throws {
@@ -575,41 +550,11 @@ enum Page: String, CaseIterable, Identifiable {
             } catch {
                 if generation == session { vitalsWarning = "Agent history · " + error.localizedDescription }
             }
-        case let .beszel(hub):
-            await updateBeszelHistory(hub, session: session)
         case .demo:
             return
         }
     }
 
-    private func updateBeszelHistory(_ target: Hub, session: UUID) async {
-        async let docker: Void = updateContainers(target, session: session)
-        do {
-            let points = try await target.history()
-            if generation == session {
-                history = points
-                if let reading { WidgetPublishing.vitals(reading, host: vitalsSource?.name) }
-                vitalsWarning = ""
-                await saveHistory(points, containers: [], session: session)
-            }
-        } catch {
-            if generation == session { vitalsWarning = "Beszel history · " + error.localizedDescription }
-        }
-        await docker
-    }
-
-    private func updateContainers(_ target: Hub, session: UUID) async {
-        do {
-            let points = try await target.containerHistory()
-            if generation == session {
-                containerHistory = points
-                containerWarning = ""
-                await saveHistory([], containers: points, session: session)
-            }
-        } catch {
-            if generation == session { containerWarning = "Docker history is unavailable." }
-        }
-    }
     func export() {
         guard page != .settings, page != .vitals, page != .controls else { return }
         let panel = NSSavePanel()

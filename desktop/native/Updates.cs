@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace VastMonitor;
@@ -10,9 +11,10 @@ public sealed class UpdateAvailable
     public string Version = "";
     public string Url = "";
     public string Page = "";
-    public string? Digest;
-    public bool CanInstall => !string.IsNullOrEmpty(Digest) && Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
-                               && Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    public string ManifestUrl = "";
+    public string SignatureUrl = "";
+    public bool CanInstall => IsHttps(Url) && IsHttps(ManifestUrl) && IsHttps(SignatureUrl);
+    static bool IsHttps(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
 }
 
 /// <summary>Settings → Updates: compares the installed version with the latest release published on GitHub
@@ -20,6 +22,9 @@ public sealed class UpdateAvailable
 public sealed class UpdateChecker
 {
     public const string Repo = "vinaykumar91692-gif/vast-monitor";
+    const string ManifestName = "Vast-Monitor-release-manifest.json";
+    const string SignatureName = "Vast-Monitor-release-manifest.sig";
+    const string ReleasePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENzn4/jFuNcdkh9xke3F9dUw8sUwu3KG5aGTEIJbRuRD3ahBPfb02wQZvmwZ0xKIXbVdoTrl0Jj0m4Ew8wU+Pow==";
     public bool Checking;
     public bool Installing;
     public string? Message;
@@ -54,6 +59,34 @@ public sealed class UpdateChecker
         => OperatingSystem.IsWindows() ? "Vast-Monitor-Setup-Windows-x64.exe"
          : OperatingSystem.IsMacOS() ? "Vast-Monitor-macOS.dmg" : "Vast-Monitor-Linux-x64.tar.gz";
 
+    internal sealed record ManifestAsset(string Sha256, long Size);
+
+    internal static ManifestAsset VerifyManifest(byte[] manifest, byte[] signature, byte[] publicKey, string version, string assetName)
+    {
+        using var verifier = ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(publicKey, out var bytesRead);
+        if (bytesRead != publicKey.Length || !verifier.VerifyData(manifest, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
+            throw new CryptographicException("Invalid release manifest signature.");
+        using var json = JsonDocument.Parse(manifest);
+        var root = json.RootElement;
+        if (root.GetProperty("version").GetString() != version) throw new InvalidDataException("Release version mismatch.");
+        var entry = root.GetProperty("assets").GetProperty(assetName);
+        var hash = entry.GetProperty("sha256").GetString();
+        var size = entry.GetProperty("size").GetInt64();
+        if (size < 0 || hash is null || hash.Length != 64 || hash.Any(c => !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))))
+            throw new InvalidDataException("Invalid release asset metadata.");
+        return new ManifestAsset(hash, size);
+    }
+
+    internal static async Task VerifyFileAsync(string file, ManifestAsset asset)
+    {
+        await using var stream = File.OpenRead(file);
+        if (stream.Length != asset.Size) throw new InvalidDataException("Release asset size mismatch.");
+        var actual = await SHA256.HashDataAsync(stream);
+        if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(asset.Sha256)))
+            throw new CryptographicException("Release asset digest mismatch.");
+    }
+
     public async Task CheckAsync()
     {
         if (Checking || Installing) return;
@@ -66,18 +99,21 @@ public sealed class UpdateChecker
             var tag = (release?["tag_name"]?.GetValue<string>() ?? "").Trim().TrimStart('v', 'V');
             if (tag.Length == 0) throw new Exception("No release found.");
             var page = release?["html_url"]?.GetValue<string>() ?? "";
-            var asset = page;
-            string? digest = null;
+            var asset = "";
+            var manifestUrl = "";
+            var signatureUrl = "";
             if (release?["assets"] is JsonArray array)
                 foreach (var item in array.OfType<JsonObject>())
-                    if ((item["name"]?.GetValue<string>() ?? "") == AssetName())
-                    {
-                        asset = item["browser_download_url"]?.GetValue<string>() ?? asset;
-                        digest = item["digest"]?.GetValue<string>();
-                    }
+                {
+                    var name = item["name"]?.GetValue<string>() ?? "";
+                    var url = item["browser_download_url"]?.GetValue<string>() ?? "";
+                    if (name == AssetName()) asset = url;
+                    else if (name == ManifestName) manifestUrl = url;
+                    else if (name == SignatureName) signatureUrl = url;
+                }
             if (IsNewer(tag, Current))
             {
-                Update = new UpdateAvailable { Version = tag, Url = asset, Page = page, Digest = digest };
+                Update = new UpdateAvailable { Version = tag, Url = asset, Page = page, ManifestUrl = manifestUrl, SignatureUrl = signatureUrl };
                 Message = $"Version {tag} is available — you have {Current}.";
             }
             else
@@ -93,7 +129,7 @@ public sealed class UpdateChecker
         finally { Checking = false; }
     }
 
-    /// <summary>Downloads the setup exe, verifies GitHub's SHA-256 digest, starts a silent install and a
+    /// <summary>Authenticates the release manifest and verifies the downloaded installer before starting a silent install and a
     /// tiny watcher that reopens Vast Monitor once the installer exits. Returns true when handoff began.</summary>
     public async Task<bool> InstallAsync()
     {
@@ -103,6 +139,10 @@ public sealed class UpdateChecker
         try
         {
             Directory.CreateDirectory(work);
+            Message = "Authenticating release…";
+            var manifest = await http.GetByteArrayAsync(update.ManifestUrl);
+            var signature = await http.GetByteArrayAsync(update.SignatureUrl);
+            var expected = VerifyManifest(manifest, signature, Convert.FromBase64String(ReleasePublicKey), update.Version, AssetName());
             Message = $"Downloading Vast Monitor {update.Version}…";
             var file = Path.Combine(work, AssetName());
             using (var response = await download.GetAsync(update.Url, HttpCompletionOption.ResponseHeadersRead))
@@ -113,11 +153,7 @@ public sealed class UpdateChecker
                 await input.CopyToAsync(output);
             }
             Message = "Verifying download…";
-            string actual;
-            await using (var stream = File.OpenRead(file))
-                actual = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
-            var expected = update.Digest!.Substring("sha256:".Length).Trim().ToLowerInvariant();
-            if (actual != expected) throw new Exception("The downloaded update didn't pass its integrity check.");
+            await VerifyFileAsync(file, expected);
 
             Message = $"Installing {update.Version}…";
             var currentExe = Environment.ProcessPath;

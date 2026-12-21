@@ -100,27 +100,16 @@ enum WidgetRefresh {
         }
     }
 
-    // MARK: - Host vitals (direct agent or Beszel Hub)
+    // MARK: - Host vitals (direct agent)
 
-    private static func vitals(_ src: WidgetSourceFile?) async -> WidgetData? {
-        guard let src, let host = src.host else { return nil }
+    static func vitals(_ src: WidgetSourceFile?) async -> WidgetData? {
+        guard let src, let host = src.host, host.source == "agent" else { return nil }
         do {
-            let reading: Reading
-            let label: String
-            if host.source == "beszel" {
-                let hub = try await Hub.connect(ip: host.ip, port: host.port, name: host.name, email: host.email,
-                                                password: host.email.isEmpty ? "" : host.secret,
-                                                token: host.email.isEmpty ? host.secret : "")
-                guard let latest = try await hub.history().last else { return nil }
-                reading = latest
-                label = host.name
-            } else {
-                let endpoint = try AgentEndpoint(ip: host.ip, port: host.port)
-                let agent = try DirectAgent(endpoint: endpoint, fingerprint: host.fingerprint, token: host.secret)
-                let latest = try await agent.latest()
-                reading = latest.reading
-                label = host.name.isEmpty ? latest.name : host.name
-            }
+            let endpoint = try AgentEndpoint(ip: host.ip, port: host.port)
+            let agent = try DirectAgent(endpoint: endpoint, fingerprint: host.fingerprint, token: host.secret)
+            let latest = try await agent.latest()
+            let reading = latest.reading
+            let label = host.name.isEmpty ? latest.name : host.name
             let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
             let temperature = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
             let powers = reading.gpus.values.compactMap { number($0["p"]) }

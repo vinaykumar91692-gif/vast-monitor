@@ -1,0 +1,102 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json.Nodes;
+using VastMonitor;
+
+static class Tests
+{
+    static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
+    static async Task Main()
+    {
+        using var server = new Fixture();
+        var info = new HostInfo { Ip = "127.0.0.1", Port = server.Port, Fingerprint = server.Fingerprint };
+        var client = await HostClient.ConnectAsync(info, "cafe\u0301 password");
+        Check(server.Password == "caf\u00e9 password", "password must be NFC normalized");
+        Check(info.Secret == server.Token, "pairing must save derived token, never password");
+        await client.HistoryAsync(); await client.PowerAsync(); await client.SetFanAsync(new JsonObject());
+        Check(server.AuthCount == 1 && server.BearerCount >= 4, "pair once and authenticate all subsequent requests");
+        var before = server.AuthCount;
+        await HostClient.RestoreAsync(info);
+        Check(server.AuthCount == before, "restore must use saved token without password exchange");
+        var wrong = new HostInfo { Ip = info.Ip, Port = info.Port, Fingerprint = new string('0', 64), Secret = info.Secret };
+        try { await HostClient.ConnectAsync(wrong, "password"); throw new Exception("mismatched certificate accepted"); } catch (HostException) { }
+        try { await HostClient.RestoreAsync(wrong); throw new Exception("mismatched certificate accepted on restore"); } catch (HostException) { }
+        Check(server.AuthCount == before && server.BearerCount == 5, "certificate mismatch sent credentials");
+        var oldSecret = info.Secret;
+        try { await HostClient.ConnectAsync(info, "wrong password"); throw new Exception("wrong password accepted"); } catch (HostException) { }
+        Check(info.Secret == oldSecret, "failed pairing must not overwrite saved token");
+        server.BadSalt = true;
+        try { await HostClient.ConnectAsync(info, "cafe\u0301 password"); throw new Exception("bad salt accepted"); } catch (HostException) { }
+        Check(info.Secret == oldSecret, "malformed auth must not overwrite saved token");
+        Console.WriteLine("Pairing loopback tests passed");
+    }
+}
+sealed class Fixture : IDisposable
+{
+    readonly TcpListener listener = new(IPAddress.Loopback, 0);
+    readonly X509Certificate2 cert;
+    readonly CancellationTokenSource stop = new();
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    public string Fingerprint { get; }
+    public string Password = "", Token = "";
+    public int AuthCount, BearerCount;
+    public bool BadSalt;
+    const string Salt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    public Fixture()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        Fingerprint = Convert.ToHexString(SHA256.HashData(cert.RawData)).ToLowerInvariant();
+        listener.Start(); _ = Run();
+    }
+    async Task Run()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            TcpClient tcp;
+            try { tcp = await listener.AcceptTcpClientAsync(stop.Token); } catch { break; }
+            _ = Handle(tcp);
+        }
+    }
+    async Task Handle(TcpClient tcp)
+    {
+        using (tcp) using (var tls = new SslStream(tcp.GetStream()))
+        try
+        {
+            await tls.AuthenticateAsServerAsync(cert);
+            using var reader = new StreamReader(tls, Encoding.UTF8, false, 1024, true);
+            var line = await reader.ReadLineAsync(); if (line == null) return;
+            var requestLine = line;
+            var headers = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync())) { var i = line.IndexOf(':'); if(i > 0) headers[line[..i]] = line[(i+1)..].Trim(); }
+            int length = headers.TryGetValue("Content-Length", out var len) ? int.Parse(len) : 0;
+            var bodyText = new StringBuilder(); var byteCount = 0;
+            while (byteCount < length) { var one = new char[1]; if (await reader.ReadAsync(one.AsMemory()) == 0) break; bodyText.Append(one[0]); byteCount = Encoding.UTF8.GetByteCount(bodyText.ToString()); }
+            string body; var status = "200 OK";
+            if (!headers.ContainsKey("Authorization"))
+            {
+                if (!requestLine.StartsWith("POST /v1/auth ")) throw new Exception("anonymous endpoint");
+                AuthCount++; Password = JsonNode.Parse(bodyText.ToString())!["password"]!.GetValue<string>();
+                if (Password != "caf\u00e9 password") { status = "401 Unauthorized"; body = "{}"; }
+                else
+                {
+                    Token = Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(Password), Convert.FromHexString(Salt), 600000, HashAlgorithmName.SHA256, 32)).ToLowerInvariant();
+                    body = "{\"version\":1,\"salt\":\"" + (BadSalt ? Salt.ToUpperInvariant() : Salt) + "\"}";
+                }
+            }
+            else
+            {
+                if (requestLine.Contains(" /v1/auth ") || headers["Authorization"] != "Bearer " + Token) throw new Exception("wrong bearer");
+                BearerCount++; body = "{\"version\":1,\"sample\":{},\"samples\":[],\"gpus\":[],\"fans\":[]}";
+            }
+            var bytes = Encoding.UTF8.GetBytes(body); var header = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
+            await tls.WriteAsync(header); await tls.WriteAsync(bytes);
+        } catch { }
+    }
+    public void Dispose() { stop.Cancel(); listener.Stop(); cert.Dispose(); }
+}

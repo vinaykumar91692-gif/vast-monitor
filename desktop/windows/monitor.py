@@ -1,5 +1,5 @@
 """Local Vast.ai host monitor. Python 3.10+, standard library only."""
-import beszel
+import host_data
 import direct_agent
 from credentials import CredentialError
 from dataclasses import dataclass
@@ -17,6 +17,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import tarfile
 import sys
 import threading
 import time
@@ -28,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.30"
+VERSION = "0.2.31"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
@@ -51,21 +52,12 @@ class HostConnection:
     fingerprint: str = ""
 
     def readings(self):
-        if self.source == "agent":
-            return direct_agent.history(self.target, self.fingerprint, self.token)
-        with beszel.at(self.target, self.name):
-            return beszel.get_stats(self.token)
+        return direct_agent.history(self.target, self.fingerprint, self.token)
 
     def samples(self):
-        if self.source == "agent":
-            yield from direct_agent.live_samples(self.target, self.fingerprint, self.token)
-        else:
-            with beszel.at(self.target, self.name):
-                yield from beszel.live_samples(self.token)
+        yield from direct_agent.live_samples(self.target, self.fingerprint, self.token)
 
     def control(self, action, body):
-        if self.source != "agent":
-            raise beszel.HubError("Power and fan controls need a Direct agent host.")
         if action == "power":
             if "index" in body:
                 payload = {"index": body.get("index")}
@@ -86,34 +78,24 @@ class HostConnection:
                     payload["percent"] = body.get("percent")
                 return direct_agent.set_fan(self.target, self.fingerprint, self.token, payload)
             return direct_agent.fans(self.target, self.fingerprint, self.token)
-        raise beszel.HubError("Unknown control action.")
+        raise host_data.HubError("Unknown control action.")
 
     @classmethod
     def connect(cls, body):
-        source = body.get("source", "beszel")
-        if source not in ("agent", "beszel"):
-            raise beszel.HubError("Choose Direct agent or Beszel.")
-        target = beszel.endpoint(body)
-        name = body.get("name", "").strip()
-        if source == "agent":
-            fingerprint = body.get("fingerprint", "")
-            token = direct_agent.token_for_host(target, body.get("password", ""), fingerprint)
-            record = dict(source=source, ip=target[0], port=target[1], name=name, fingerprint=fingerprint, token=token)
-            return cls(source, target, name, token, fingerprint), record
-        token = body.get("token", "").strip()
-        if not 1 <= len(name) <= 100:
-            raise beszel.HubError("Enter the system name shown in Beszel.")
-        email = body.get("email", "").strip() if not token else ""
-        record = dict(source=source, ip=target[0], port=target[1], name=name,
-                      **(dict(email=email, password=body.get("password", "")) if email else dict(token=token)))
-        return cls(source, target, name, beszel.authenticate(record)), record
+        if body.get("source", "agent") != "agent":
+            raise host_data.HubError("Only Direct agent connections are supported.")
+        target = host_data.endpoint(body)
+        fingerprint = body.get("fingerprint", "")
+        token = direct_agent.token_for_host(target, body.get("password", ""), fingerprint)
+        record = dict(source="agent", ip=target[0], port=target[1], name="", fingerprint=fingerprint, token=token)
+        return cls("agent", target, "", token, fingerprint), record
 
     @classmethod
     def restore(cls, record):
-        target = beszel.endpoint(record)
-        if record["source"] == "agent":
-            return cls("agent", target, "", record["token"], record["fingerprint"])
-        return cls("beszel", target, record["name"], beszel.authenticate(record))
+        if record.get("source") != "agent":
+            raise host_data.HubError("Only Direct agent connections are supported.")
+        target = host_data.endpoint(record)
+        return cls("agent", target, "", record["token"], record["fingerprint"])
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -540,6 +522,14 @@ def exchange_rate():
 
 
 UPDATE = {}
+UPDATE_ARCHIVE = "Vast-Monitor-Linux-x64.tar.gz"
+UPDATE_MANIFEST = "Vast-Monitor-release-manifest.json"
+UPDATE_SIGNATURE = "Vast-Monitor-release-manifest.sig"
+UPDATE_PUBLIC_KEY = b"""-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENzn4/jFuNcdkh9xke3F9dUw8sUwu
+3KG5aGTEIJbRuRD3ahBPfb02wQZvmwZ0xKIXbVdoTrl0Jj0m4Ew8wU+Pow==
+-----END PUBLIC KEY-----
+"""
 
 
 def latest_release():
@@ -553,14 +543,16 @@ def latest_release():
                     headers={"Accept": "application/vnd.github+json", "User-Agent": "VastMonitor/" + VERSION})
                 with urllib.request.urlopen(request, timeout=8) as response:
                     data = json.loads(response.read(65536))
-                tag = str(data.get("tag_name") or "").strip().lstrip("vV")
-                assets = {a.get("name"): (a.get("browser_download_url"), a.get("digest")) for a in data.get("assets") or [] if isinstance(a, dict)}
-                asset, digest = assets.get("Vast-Monitor-Linux-x64.tar.gz", (None, None))
-                UPDATE.update(latest=tag, page=data.get("html_url"), asset=asset, digest=digest,
+                tag = str(data.get("tag_name") or "").strip()
+                if tag.startswith(("v", "V")):
+                    tag = tag[1:]
+                assets = {a.get("name"): a.get("browser_download_url") for a in data.get("assets") or [] if isinstance(a, dict)}
+                UPDATE.update(latest=tag, page=data.get("html_url"), asset=assets.get(UPDATE_ARCHIVE),
+                              manifest=assets.get(UPDATE_MANIFEST), signature=assets.get(UPDATE_SIGNATURE),
                               error=None, retry=now + 1800)
             except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
                 UPDATE.update(retry=now + 120, error="Could not reach GitHub.")
-        out = {"current": VERSION, "installable": linux_packaged() and bool(UPDATE.get("digest"))}
+        out = {"current": VERSION, "installable": linux_packaged() and bool(shutil.which("openssl")) and all(UPDATE.get(k) for k in ("asset", "manifest", "signature"))}
         for key in ("latest", "page", "asset", "error"):
             if UPDATE.get(key):
                 out[key] = UPDATE[key]
@@ -582,30 +574,106 @@ def version_newer(latest, current):
     return False
 
 
+def verify_update_manifest(work, manifest, signature, version):
+    """Authenticate raw release metadata before reading any of its fields."""
+    key_path, manifest_path, signature_path = (work / n for n in ("public.pem", "manifest.json", "manifest.sig"))
+    key_path.write_bytes(UPDATE_PUBLIC_KEY)
+    manifest_path.write_bytes(manifest)
+    signature_path.write_bytes(signature)
+    subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key_path), "-signature", str(signature_path), str(manifest_path)],
+                   check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate manifest key")
+            result[key] = value
+        return result
+
+    data = json.loads(manifest, object_pairs_hook=unique)
+    if not isinstance(data, dict) or data.get("version") != version:
+        raise ValueError("release version mismatch")
+    assets = data.get("assets")
+    entry = assets.get(UPDATE_ARCHIVE) if isinstance(assets, dict) else None
+    if not isinstance(entry, dict) or type(entry.get("size")) is not int or entry["size"] < 0 or not isinstance(entry.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
+        raise ValueError("invalid package metadata")
+    return entry
+
+
+def extract_update_archive(archive, stage):
+    """Extract only regular files and directories below the fresh staging root."""
+    with tarfile.open(archive, "r:gz") as package:
+        members = package.getmembers()
+        names = set()
+        for member in members:
+            path = member.name
+            if path.startswith("/") or "\\" in path or any(part == ".." for part in path.split("/")):
+                raise ValueError("unsafe archive path")
+            parts = [part for part in path.split("/") if part not in ("", ".")]
+            normalized = "/".join(parts)
+            if not normalized:
+                if not member.isdir():
+                    raise ValueError("invalid archive root")
+                continue
+            if normalized in names or not (member.isdir() or member.isfile()):
+                raise ValueError("unsafe archive entry")
+            names.add(normalized)
+        for member in members:
+            parts = [part for part in member.name.split("/") if part not in ("", ".")]
+            if not parts:
+                continue
+            destination = stage.joinpath(*parts)
+            if member.isdir():
+                destination.mkdir(parents=True, exist_ok=True)
+            else:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with package.extractfile(member) as source, destination.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+                destination.chmod(member.mode & 0o777)
+
+
 def install_update():
-    """Download the latest Linux tarball, verify GitHub's sha256 digest, replace the app and relaunch."""
+    """Authenticate and install the latest Linux package, then relaunch."""
     if not linux_packaged():
         return {"error": "In-app install is available in the installed Linux build. Use Download instead."}
     rel = latest_release()
     tag = rel.get("latest") or ""
     if not tag or not version_newer(tag, VERSION):
         return {"error": "Vast Monitor is already up to date."}
-    asset, digest = UPDATE.get("asset"), UPDATE.get("digest")
-    if not asset or not digest or not str(digest).lower().startswith("sha256:"):
+    with RATE_LOCK:
+        if UPDATE.get("latest") != tag:
+            return {"error": "The release changed. Check for updates again."}
+        asset, manifest_url, signature_url = (UPDATE.get(k) for k in ("asset", "manifest", "signature"))
+    if not all((asset, manifest_url, signature_url)) or not shutil.which("openssl"):
         return {"error": "This release has no verifiable Linux package yet. Use Download instead."}
     work = Path(tempfile.mkdtemp(prefix="vast-update-"))
     try:
-        archive = work / "Vast-Monitor-Linux-x64.tar.gz"
+        def read_small(url, limit):
+            request = urllib.request.Request(url, headers={"User-Agent": "VastMonitor/" + VERSION})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("release metadata too large")
+            return data
+
+        metadata = verify_update_manifest(work, read_small(manifest_url, 1024 * 1024), read_small(signature_url, 1024), tag)
+        archive = work / UPDATE_ARCHIVE
         request = urllib.request.Request(asset, headers={"User-Agent": "VastMonitor/" + VERSION})
+        digest = hashlib.sha256()
+        size = 0
         with urllib.request.urlopen(request, timeout=120) as response, open(archive, "wb") as output:
-            shutil.copyfileobj(response, output)
-        expected = str(digest).split(":", 1)[1].strip().lower()
-        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if actual != expected:
+            for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                size += len(chunk)
+                if size > metadata["size"]:
+                    raise ValueError("package too large")
+                output.write(chunk)
+                digest.update(chunk)
+        if size != metadata["size"] or digest.hexdigest() != metadata["sha256"]:
             raise ValueError("integrity")
         stage = work / "stage"
         stage.mkdir()
-        subprocess.run(["tar", "-xzf", str(archive), "-C", str(stage)], check=True, timeout=120)
+        extract_update_archive(archive, stage)
         if not (stage / "app" / "monitor.py").is_file() or not (stage / "app" / "app.js").is_file():
             raise ValueError("package")
         prefix = ROOT.parent
@@ -634,6 +702,7 @@ exit 1
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"restarting": True, "version": tag}
     except Exception:
+        shutil.rmtree(work, ignore_errors=True)
         return {"error": "Couldn't install the update. Download it from GitHub Releases instead."}
 
 
@@ -690,7 +759,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def hub(self, body):
         action = self.path.rsplit("/", 1)[-1]
         if action == "discover":
-            fingerprint, _ = direct_agent.discover(beszel.endpoint(body))
+            fingerprint = direct_agent.discover(host_data.endpoint(body))
             return self.reply({"fingerprint": fingerprint, "hostID": direct_agent.identification_code(fingerprint)})
 
         sid = self.session_cookie("vmHub")
@@ -709,6 +778,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         hosts = profiles["hosts"]
         selected = profiles["selected"]
+        # Remove obsolete host credentials without disturbing saved agent hosts.
+        obsolete = [key for key, info in hosts.items() if info.get("source") != "agent"]
+        for key in obsolete:
+            del hosts[key]
+        if selected not in hosts:
+            profiles["selected"] = selected = next(iter(hosts), None)
+        if obsolete and vault:
+            if hosts:
+                vault.write("vitals", profiles)
+            else:
+                vault.remove("vitals")
 
         def save():
             if vault:
@@ -729,7 +809,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 profiles["selected"] = next(iter(hosts), None)
             else:
                 if body.get("id") not in hosts:
-                    raise beszel.HubError("Choose a saved host.")
+                    raise host_data.HubError("Choose a saved host.")
                 profiles["selected"] = body["id"]
             save()
             with LOCK:
@@ -749,34 +829,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 session = HostConnection.restore(saved)
                 new = secrets.token_urlsafe(32)
-            except (beszel.HubError, CredentialError) as error:
+            except (host_data.HubError, CredentialError) as error:
                 return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
 
         try:
             result = session.readings()
-        except beszel.AccessDenied:
+        except host_data.AccessDenied:
             if record or not vault:
                 raise
             try:
                 saved = hosts.get(profiles["selected"])
                 if not saved:
-                    raise beszel.HubError("Reconnect the host.")
+                    raise host_data.HubError("Reconnect the host.")
                 session = HostConnection.restore(saved)
                 result = session.readings()
                 new = secrets.token_urlsafe(32)
-            except (beszel.HubError, CredentialError) as error:
+            except (host_data.HubError, CredentialError) as error:
                 with LOCK:
                     HUB_SESSIONS.pop(sid, None)
                 return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
-        except beszel.HubError as error:
+        except host_data.HubError as error:
             if not record and new and vault:
                 return self.reply(dict(connected=False, warning=str(error), **status()), cookie="")
             raise
 
         if record and vault:
             record["name"] = result["name"]
-            label = record["name"] if session.source == "beszel" else ""
-            key = f"{session.source}|{session.target[0]}:{session.target[1]}|{label}"
+            key = f"agent|{session.target[0]}:{session.target[1]}|"
             hosts[key] = record
             profiles["selected"] = key
             save()
@@ -839,7 +918,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 event=json.dumps(sample,separators=(",",":"),allow_nan=False)
                 self.wfile.write(("data: "+event+"\n\n").encode())
                 self.wfile.flush()
-        except (OSError,http.client.HTTPException,beszel.HubError,ValueError,AttributeError,TypeError,KeyError):
+        except (OSError,http.client.HTTPException,host_data.HubError,ValueError,AttributeError,TypeError,KeyError):
             # EventSource reconnects. The client retains the one-minute fallback.
             pass
         finally:
@@ -966,7 +1045,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if key and (token or sid in SESSIONS):
                     SESSIONS[sid] = (key, time.monotonic())
             self.reply(data, cookie=token)
-        except (Issue, beszel.HubError, host_actions.ActionError, CredentialError) as e:
+        except (Issue, host_data.HubError, host_actions.ActionError, CredentialError) as e:
             self.reply({"error": str(e)}, 502)
         except (ValueError, AttributeError, KeyError, TypeError, OverflowError):
             self.reply({"error": "Unexpected data format. Check the host console and retry."}, 400)

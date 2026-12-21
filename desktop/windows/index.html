@@ -26,23 +26,10 @@
 <button type="submit" class="primary">Connect account</button></form></dialog>
 <dialog id="hubLogin" aria-labelledby="hubTitle">
 <div class="title"><h2 id="hubTitle">Connect host</h2><button class="close" aria-label="Close">×</button></div>
-<form id="beszelForm" autocomplete="off">
-<label for="hostSource">Source</label>
-<select id="hostSource"><option value="agent">Direct agent</option><option value="beszel">Beszel</option></select>
+<form id="hostForm" autocomplete="off">
 <div class="pair endpoint"><label>Private IPv4 address<input id="hubIP" type="text" inputmode="decimal" required maxlength="15" spellcheck="false"></label>
 <label>Port<input id="hubPort" type="number" inputmode="numeric" min="1" max="65535" required></label></div>
-<div id="agentGroup">
-<label for="agentPass">Agent password</label><input type="password" id="agentPass" autocomplete="off">
-</div>
-<div id="beszelGroup" hidden>
-<label for="hubName">Beszel system name</label><input id="hubName" maxlength="100">
-<p class="warning">Beszel sends credentials over HTTP. Use a trusted network.</p>
-<label for="authType">Sign in with</label>
-<select id="authType"><option value="password">Email and password</option><option value="token">Beszel user token</option></select>
-<div id="passGroup"><label for="hubEmail">Beszel email</label><input type="email" id="hubEmail" autocomplete="off">
-<label for="hubPass">Beszel password</label><input type="password" id="hubPass" autocomplete="off"></div>
-<div id="tokenGroup" hidden><label for="hubToken">Beszel user token</label><input type="password" id="hubToken" autocomplete="off"></div>
-</div>
+<label for="agentPass">Agent password</label><input type="password" id="agentPass" autocomplete="off" required>
 <div id="hostConfirm" class="host-confirm" hidden>
 <p>Compare this Host ID with the one displayed on the host.</p>
 <strong id="hostID"></strong>

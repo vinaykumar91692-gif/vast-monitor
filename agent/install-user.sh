@@ -12,7 +12,7 @@ usage() {
 }
 
 [ "$(uname -s)" = Linux ] || { echo "Run this installer on the Linux host." >&2; exit 1; }
-cd "$(dirname "$0")"
+if [ "${1:-}" != --apply-controls-state ]; then cd "$(dirname "$0")"; fi
 config="$HOME/.config/vast-monitor-agent"
 unit_dir="$HOME/.config/systemd/user"
 unit_file="$unit_dir/vast-monitor-agent.service"
@@ -25,6 +25,115 @@ system_helper=/usr/local/libexec/vast-monitor-agent-helper
 sudoers_dir=/etc/sudoers.d
 sudoers_file="$sudoers_dir/vast-monitor-agent"
 
+as_admin() {
+    if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+# A legacy helper is unsafe if group-writable or if any other-account bit is
+# set (including the old world-executable setuid installs).
+helper_mode_is_unsafe() {
+    hm_mode=$1
+    case "$hm_mode" in ''|*[!0-7]*) return 0 ;; esac
+    [ $((0$hm_mode & 0027)) -ne 0 ]
+}
+
+verify_restricted_helper() {
+    vh_path=$1
+    vh_meta=$(as_admin stat -c '%u:%g:%a' "$vh_path" 2>/dev/null) || return 1
+    [ -n "$vh_meta" ] || return 1
+    vh_owner=${vh_meta%%:*}
+    vh_rest=${vh_meta#*:}
+    vh_group=${vh_rest%%:*}
+    vh_mode=${vh_rest#*:}
+    [ "$vh_owner" = 0 ] && [ "$vh_group" = 0 ] || return 1
+    case "$vh_mode" in ''|*[!0-7]*) return 1 ;; esac
+    # Require root ownership, setuid, owner execute and no group-write or
+    # other-account bits. The ACL mask supplies the agent's execute access.
+    [ $((0$vh_mode & 04000)) -ne 0 ] || return 1
+    [ $((0$vh_mode & 0100)) -ne 0 ] || return 1
+    [ $((0$vh_mode & 0027)) -eq 0 ] || return 1
+    vh_acl=$(as_admin getfacl -n -c -p "$vh_path" 2>/dev/null) || return 1
+    vh_entries=$(printf '%s\n' "$vh_acl" | grep -v '^#' | sed '/^[[:space:]]*$/d' | LC_ALL=C sort)
+    vh_expected=$(printf 'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---\n' "$source_uid" | LC_ALL=C sort)
+    [ -n "$vh_entries" ] && [ "$vh_entries" = "$vh_expected" ]
+}
+
+remove_stale_sudoers() {
+    rs_visible=0
+    [ -e "$sudoers_file" ] && rs_visible=1
+    if [ "$rs_visible" = 0 ] && [ "$controls" = 1 ] && [ -f "$system_helper" ]; then
+        return 0
+    fi
+    if [ "$(id -u)" = 0 ]; then
+        rm -f "$sudoers_file" 2>/dev/null || true
+    elif command -v sudo >/dev/null 2>&1; then
+        if sudo -n rm -f "$sudoers_file" 2>/dev/null; then
+            :
+        elif [ "$rs_visible" = 1 ] && [ -r /dev/tty ]; then
+            sudo rm -f "$sudoers_file" </dev/tty 2>/dev/null || true
+        fi
+    fi
+    if [ "$rs_visible" = 1 ] && [ -e "$sudoers_file" ]; then
+        return 1
+    fi
+    return 0
+}
+
+# This function runs only as the account owning the user service, never as
+# root on behalf of another account. Atomic renames do not follow final links.
+apply_controls_state() {
+    value=$1
+    [ -d "$config" ] && [ -x "$destination" ] || { echo "Install the agent first." >&2; return 1; }
+    tmp=$(mktemp "$config/.agent-env.XXXXXXXX") || return 1
+    if [ -r "$config/agent.env" ]; then
+        awk -v value="$value" '!/^VAST_AGENT_CONTROLS=/ {print} END {print "VAST_AGENT_CONTROLS=" value}' "$config/agent.env" > "$tmp" || { rm -f "$tmp"; return 1; }
+    elif [ -r "$unit_file" ]; then
+        awk -v value="$value" '/^Environment=VAST_AGENT_(BIND|DOCKER)=/ {sub(/^Environment=/, ""); print} END {print "VAST_AGENT_CONTROLS=" value}' "$unit_file" > "$tmp" || { rm -f "$tmp"; return 1; }
+    else
+        rm -f "$tmp"; echo "Missing agent settings; update the installation first." >&2; return 1
+    fi
+    if ! mv -f "$tmp" "$config/agent.env"; then
+        rm -f "$tmp"; return 1
+    fi
+    if [ -f "$unit_file" ]; then
+        tmp=$(mktemp "$unit_dir/.vast-monitor-unit.XXXXXXXX") || return 1
+        if ! awk -v value="$value" '
+          /^NoNewPrivileges=/ || /^Environment="?VAST_AGENT_CONTROLS=/ {next}
+          /^\[Service\]$/ {print; print "Environment=VAST_AGENT_CONTROLS=" value; next}
+          {print}
+        ' "$unit_file" > "$tmp" || ! mv -f "$tmp" "$unit_file"; then
+            rm -f "$tmp"; return 1
+        fi
+        systemctl --user daemon-reload && systemctl --user restart vast-monitor-agent.service || {
+            echo "Could not restart the user service; settings saved but not yet active." >&2; return 1;
+        }
+    else
+        bind=$(sed -n 's/^VAST_AGENT_BIND=//p' "$config/agent.env" | head -n 1)
+        docker=$(sed -n 's/^VAST_AGENT_DOCKER=//p' "$config/agent.env" | head -n 1)
+        case "$bind" in ?*:?*) ;; *) echo "Missing agent bind address." >&2; return 1 ;; esac
+        pid=$(tr -cd '0-9' < "$config/agent.pid" 2>/dev/null || true)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" || return 1
+            tries=0
+            while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 30 ]; do sleep 0.1; tries=$((tries + 1)); done
+            if kill -0 "$pid" 2>/dev/null; then echo "Old agent did not stop." >&2; return 1; fi
+        fi
+        VAST_AGENT_BIND="$bind" VAST_AGENT_DOCKER="${docker:-0}" VAST_AGENT_CONTROLS="$value" \
+            nohup "$destination" </dev/null >"$config/agent.log" 2>&1 &
+        pid=$!; sleep 1
+        kill -0 "$pid" 2>/dev/null || { echo "Agent restart failed; see $config/agent.log." >&2; return 1; }
+        printf '%s\n' "$pid" > "$config/agent.pid"
+    fi
+}
+
+# Private entry point, used only after dropping privilege to the target user.
+if [ "${1:-}" = --apply-controls-state ]; then
+    [ "$(id -u)" != 0 ] || { echo "Refusing to modify user state as root." >&2; exit 1; }
+    [ "$#" = 2 ] && { [ "$2" = 0 ] || [ "$2" = 1 ]; } || usage
+    apply_controls_state "$2"
+    exit $?
+fi
+
 mode=install
 case "${1:-}" in
     --update) mode=update; shift ;;
@@ -33,6 +142,10 @@ case "${1:-}" in
     --disable-controls) mode=disable; shift ;;
 esac
 if [ "$mode" != install ] && [ "$#" -gt 0 ]; then usage; fi
+if [ "$(id -u)" = 0 ] && { [ "$mode" = install ] || [ "$mode" = update ] || [ "$mode" = uninstall ]; }; then
+    echo "Run install, update and uninstall as the agent account, not as root; use sudo only for controls." >&2
+    exit 1
+fi
 
 if [ "$mode" = uninstall ]; then
     if [ ! -e "$config" ] && [ ! -e "$destination" ] && [ ! -e "$unit_file" ]; then
@@ -90,61 +203,109 @@ if [ "$mode" = enable ] || [ "$mode" = disable ]; then
             fi
         fi
     fi
-    as_admin() {
-        if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
+    source_user=$(id -un)
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then source_user=$SUDO_USER; fi
+    if [ "$(id -u)" = 0 ] && [ "$source_user" = root ]; then
+        echo "Invoke controls as the agent account or through sudo from that account." >&2; exit 1
+    fi
+    source_home="$HOME"
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+        source_home=$(getent passwd "$source_user" | cut -d: -f6)
+        [ -n "$source_home" ] || { echo "Cannot determine target home." >&2; exit 1; }
+    fi
+    update_state() {
+        if [ "$(id -u)" = 0 ] && [ "$source_user" != root ]; then
+            source_uid=$(id -u "$source_user")
+            runuser -u "$source_user" -- env HOME="$source_home" XDG_RUNTIME_DIR="/run/user/$source_uid" \
+                DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$source_uid/bus" sh -s -- --apply-controls-state "$1" < "$(pwd)/install-user.sh"
+        else
+            apply_controls_state "$1"
+        fi
     }
     if [ "$mode" = enable ]; then
-        # May run through sudo: keep the caller's HOME when it holds the agent, else use SUDO_USER's home.
-        source_user="${SUDO_USER:-$(id -un)}"
-        source_home="${HOME:-}"
-        source_binary="$source_home/.local/bin/vast-monitor-agent"
-        if [ ! -x "$source_binary" ] && [ -n "${SUDO_USER:-}" ]; then
-            fallback_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)
-            if [ -n "$fallback_home" ] && [ -x "$fallback_home/.local/bin/vast-monitor-agent" ]; then
-                source_home="$fallback_home"
-                source_binary="$source_home/.local/bin/vast-monitor-agent"
+        # Explicitly revoke legacy group-writable or world-accessible helpers,
+        # but retain a restricted helper until the replacement has passed
+        # digest checking.
+        if [ -e "$system_helper" ]; then
+            helper_mode=$(as_admin stat -c '%a' "$system_helper" 2>/dev/null || true)
+            if helper_mode_is_unsafe "$helper_mode"; then
+                as_admin rm -f "$system_helper" || {
+                    echo "Could not revoke unsafe legacy helper: $system_helper" >&2; exit 1;
+                }
+                # Do not leave controls marked enabled without a safe helper.
+                update_state 0 >/dev/null 2>&1 || true
             fi
         fi
+        as_admin rm -f "$sudoers_file"
+        source_binary="$source_home/.local/bin/vast-monitor-agent"
         if [ ! -x "$source_binary" ]; then
             echo "Install the Vast Monitor agent first." >&2
             exit 1
         fi
+        # The expected digest must come from an independently trusted channel,
+        # not the release download or its adjacent checksum file.
+        trusted=${VAST_AGENT_TRUSTED_SHA256:-}
+        case "$trusted" in *[!0123456789abcdef]*|'') echo "Set VAST_AGENT_TRUSTED_SHA256 to the independently verified agent SHA-256 before enabling controls." >&2; exit 1 ;; esac
+        [ "${#trusted}" = 64 ] || { echo "Invalid trusted SHA-256." >&2; exit 1; }
+        command -v setfacl >/dev/null && command -v getfacl >/dev/null && command -v sha256sum >/dev/null || {
+            echo "Controls require setfacl, getfacl and sha256sum." >&2; exit 1;
+        }
+        source_uid=$(id -u "$source_user")
         as_admin install -d -m 755 "$(dirname "$system_helper")"
-        as_admin install -m 4755 "$source_binary" "$system_helper"
-        tmp_sudoers=$(mktemp)
-        printf '%s\n' "$source_user ALL=(root) NOPASSWD: $system_helper --control *" > "$tmp_sudoers"
-        as_admin install -d -m 755 "$sudoers_dir"
-        as_admin install -m 440 "$tmp_sudoers" "$sudoers_file"
-        rm -f "$tmp_sudoers"
-        if command -v visudo >/dev/null && ! as_admin visudo -cqf "$sudoers_file"; then
-            as_admin rm -f "$sudoers_file"
-            echo "Could not write a valid sudoers rule; power and fan controls were not enabled." >&2
+        # Refuse an unsafe parent; root staging must not be user-replaceable.
+        parent=$(dirname "$system_helper")
+        [ ! -L "$parent" ] && [ "$(as_admin stat -c '%u:%a' "$parent")" = 0:755 ] || {
+            echo "Unsafe helper directory: $parent" >&2; exit 1;
+        }
+        stage=$(as_admin mktemp -d "$parent/.vast-monitor-helper.XXXXXXXX") || {
+            echo "Could not create helper staging directory." >&2; exit 1;
+        }
+        # Clear inherited access and default ACLs from staging before creating
+        # or tagging the helper; its access must come only from the named-user
+        # ACL below.
+        if ! as_admin setfacl -b -k "$stage"; then
+            as_admin rm -rf "$stage"
+            echo "Could not clear inherited ACLs from the helper staging directory." >&2; exit 1
+        fi
+        if ! as_admin install -m 600 "$source_binary" "$stage/helper" ||
+           [ "$(as_admin sha256sum "$stage/helper" | cut -d' ' -f1)" != "$trusted" ]; then
+            as_admin rm -rf "$stage"
+            if [ ! -e "$system_helper" ]; then update_state 0 >/dev/null 2>&1 || true; fi
+            echo "Agent digest mismatch; privileged helper was not installed." >&2
             exit 1
         fi
-        # Older installs wrote NoNewPrivileges=yes, which stops the setuid helper from elevating.
-        unit_target="$source_home/.config/systemd/user/vast-monitor-agent.service"
-        if [ -r "$unit_target" ] && grep -q '^NoNewPrivileges=' "$unit_target" 2>/dev/null; then
-            if sed '/^NoNewPrivileges=/d' "$unit_target" > "$unit_target.tmp"; then
-                if [ "$(id -u)" = 0 ]; then
-                    chown "$source_user" "$unit_target.tmp" 2>/dev/null || true
-                    mv -f "$unit_target.tmp" "$unit_target"
-                else
-                    mv -f "$unit_target.tmp" "$unit_target"
-                fi
-                if [ "$(id -u)" != 0 ] && systemctl --user show-environment >/dev/null 2>&1; then
-                    systemctl --user daemon-reload >/dev/null 2>&1 || true
-                    systemctl --user try-restart vast-monitor-agent.service >/dev/null 2>&1 || true
-                else
-                    echo "Restart the Vast Monitor agent service to apply the change." >&2
-                fi
-                echo "Removed NoNewPrivileges from the Vast Monitor agent service so the control helper can run."
-            else
-                rm -f "$unit_target.tmp"
-            fi
+        # Named-user ACL, not a shared group: existing sessions can execute it
+        # without gaining access for other accounts. The default group is root.
+        if ! as_admin chown root:root "$stage/helper" ||
+           ! as_admin chmod 4700 "$stage/helper" ||
+           ! as_admin setfacl -b "$stage/helper" ||
+           ! as_admin setfacl -m "u:$source_uid:--x,g::---,m::--x,o::---" "$stage/helper" ||
+           ! as_admin chmod u+s "$stage/helper" ||
+           ! verify_restricted_helper "$stage/helper"; then
+            as_admin rm -rf "$stage"
+            as_admin rm -f "$sudoers_file"
+            if [ ! -e "$system_helper" ]; then update_state 0 >/dev/null 2>&1 || true; fi
+            echo "Could not install restricted helper." >&2; exit 1
         fi
+        if ! as_admin mv -f "$stage/helper" "$system_helper"; then
+            as_admin rm -rf "$stage"
+            as_admin rm -f "$sudoers_file"
+            if [ ! -e "$system_helper" ]; then update_state 0 >/dev/null 2>&1 || true; fi
+            echo "Could not install restricted helper." >&2; exit 1
+        fi
+        if ! verify_restricted_helper "$system_helper"; then
+            as_admin rm -f "$system_helper" "$sudoers_file"
+            update_state 0 || true
+            echo "Restricted helper verification failed; power and fan controls were not enabled." >&2
+            exit 1
+        fi
+        as_admin rmdir "$stage"
+        as_admin rm -f "$sudoers_file"
+        update_state 1 || { echo "Helper installed, but enabling the agent failed." >&2; exit 1; }
         echo "Power and fan controls enabled for the Vast Monitor agent."
     else
         as_admin rm -f "$sudoers_file" "$system_helper"
+        update_state 0 || { echo "Helper revoked, but restarting the agent failed." >&2; exit 1; }
         echo "Power and fan controls disabled. Fan and power changes are no longer allowed until enabled again."
     fi
     exit 0
@@ -169,7 +330,7 @@ if [ "$mode" = update ]; then
     # Recover the address, port and Docker setting of the installed agent.
     bind=""
     docker=""
-    controls=0
+    controls=""
     if [ -r "$config/agent.env" ]; then
         bind=$(sed -n 's/^VAST_AGENT_BIND=//p' "$config/agent.env" | head -n 1)
         docker=$(sed -n 's/^VAST_AGENT_DOCKER=//p' "$config/agent.env" | head -n 1)
@@ -178,8 +339,12 @@ if [ "$mode" = update ]; then
     if [ -z "$bind" ] && [ -r "$unit_file" ]; then
         bind=$(sed -n 's/^Environment=VAST_AGENT_BIND=//p' "$unit_file" | head -n 1)
         docker=$(sed -n 's/^Environment=VAST_AGENT_DOCKER=//p' "$unit_file" | head -n 1)
-        [ -n "$controls" ] || controls=$(sed -n 's/^Environment="\{0,1\}VAST_AGENT_CONTROLS=//p' "$unit_file" | head -n 1)
     fi
+    if [ -z "$controls" ] && [ -r "$unit_file" ]; then
+        controls=$(sed -n 's/^Environment="\{0,1\}VAST_AGENT_CONTROLS=\([01]\)"\{0,1\}$/\1/p' "$unit_file" | head -n 1)
+    fi
+    # Older installations had no switch; installing the helper was opt-in.
+    if [ -z "$controls" ] && [ -f "$system_helper" ]; then controls=1; fi
     [ "$controls" = 1 ] || controls=0
     pid=""
     if [ -f "$config/agent.pid" ]; then
@@ -199,20 +364,36 @@ if [ "$mode" = update ]; then
     mv -f "$destination.new" "$destination"
 
     restarted=0
-    # Keep the setuid control helper in step with the updated binary, even when the
-    # update runs as the desktop user (passwordless sudo first, then a terminal prompt).
-    if [ -f "$system_helper" ]; then
-        if [ "$(id -u)" = 0 ]; then
-            install -m 4755 "$destination" "$system_helper"
-        elif command -v sudo >/dev/null 2>&1; then
-            if sudo -n install -m 4755 "$destination" "$system_helper" 2>/dev/null; then
-                :
-            elif [ -r /dev/tty ] && sudo -v </dev/tty 2>/dev/null &&
-                 sudo install -m 4755 "$destination" "$system_helper" 2>/dev/null; then
-                :
-            else
-                echo "The Vast Monitor control helper is still the previous version. Refresh it with: sudo install -m 4755 \"$destination\" \"$system_helper\"" >&2
-            fi
+    # Never copy the mutable user binary into a setuid helper on update.
+    # Refresh only after an administrator supplies an independent digest.
+    if [ -f "$system_helper" ] || [ -e "$sudoers_file" ]; then
+        requested_controls=$controls
+        legacy=0
+        if [ -e "$system_helper" ]; then
+            helper_mode=$(stat -c '%a' "$system_helper" 2>/dev/null || true)
+            if helper_mode_is_unsafe "$helper_mode"; then legacy=1; fi
+        fi
+        if [ "$legacy" = 1 ]; then
+            sh ./install-user.sh --disable-controls || {
+                echo "Unsafe legacy helper could not be revoked; administrator action required." >&2; exit 1;
+            }
+            controls=0
+        fi
+        if [ "$requested_controls" = 1 ] && [ -n "${VAST_AGENT_TRUSTED_SHA256:-}" ]; then
+            sh ./install-user.sh --enable-controls || {
+                echo "Helper refresh failed; an existing restricted helper was retained." >&2; exit 1;
+            }
+            controls=1
+        elif [ "$requested_controls" = 1 ]; then
+            echo "Existing helper was not refreshed; supply an independently trusted SHA-256 to refresh it." >&2
+        fi
+    fi
+    # Remove the obsolete sudoers rule whenever no helper remains or controls
+    # are disabled, and whenever a stale rule is present at all.
+    if [ -e "$sudoers_file" ] || [ "$controls" != 1 ] || [ ! -f "$system_helper" ]; then
+        if ! remove_stale_sudoers; then
+            echo "Could not remove stale $sudoers_file; remove it as an administrator." >&2
+            exit 1
         fi
     fi
     if [ -f "$unit_file" ] && systemctl --user show-environment >/dev/null 2>&1; then
@@ -358,6 +539,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -days 365 
     -noenc -subj '/CN=Vast Monitor Agent' \
     -addext "subjectAltName=IP:$ip" -addext 'extendedKeyUsage=serverAuth' \
     -keyout "$setup/key.pem" -out "$setup/cert.pem"
+requested_controls=$controls
+controls=0
 printf 'VAST_AGENT_BIND=%s:%s\nVAST_AGENT_DOCKER=%s\nVAST_AGENT_CONTROLS=%s\n' "$ip" "$port" "$docker" "$controls" > "$setup/agent.env"
 install -m 755 "$binary" "$destination"
 mv "$setup" "$config"
@@ -406,17 +589,10 @@ if [ "$service" = 0 ]; then
     printf '%s\n' "$pid" > "$config/agent.pid"
 fi
 
-if [ "$controls" = 1 ]; then
-    if [ "$(id -u)" = 0 ]; then
-        install -d -m 755 "$(dirname "$system_helper")"
-        install -m 4755 "$destination" "$system_helper"
-        printf '%s\n' "root ALL=(root) NOPASSWD: $system_helper --control *" > "$config/sudoers.tmp"
-        install -d -m 755 "$sudoers_dir"
-        install -m 440 "$config/sudoers.tmp" "$sudoers_file"
-        rm -f "$config/sudoers.tmp"
-    elif [ -t 0 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
-        if sh ./install-user.sh --enable-controls </dev/tty; then
-            :
+if [ "$requested_controls" = 1 ]; then
+    if [ "$(id -u)" = 0 ] || { [ -t 0 ] && [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; }; then
+        if sh ./install-user.sh --enable-controls; then
+            controls=1
         else
             echo "Power and fan control is not enabled yet. Enable it later with: sh ./install-user.sh --enable-controls" >&2
         fi

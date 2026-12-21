@@ -1,4 +1,3 @@
-import io
 import json
 import http.client
 import threading
@@ -7,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import urllib.parse
 
-import beszel
+import host_data
 import monitor
 
 
@@ -39,54 +38,27 @@ class LiveTests(unittest.TestCase):
         self.assertIn('when',json.loads(urllib.parse.parse_qs(url.query)['select_filters'][0]))
 
     def test_stream(self):
-        calls=[]
-        class Hub(monitor.http.server.BaseHTTPRequestHandler):
-            def log_message(self,*args):
-                pass
-            def do_GET(self):
-                self.send_response(200)
-                self.end_headers()
-                if self.path.startswith('/api/collections/systems/records?'):
-                    self.wfile.write(b'{"items":[{"id":"sys1","name":"sample-host"}]}')
-                    return
-                if self.path=='/api/realtime':
-                    self.wfile.write(b'event: PB_CONNECT\ndata: {"clientId":"fake"}\n\n')
-                    for i in [42,48]:
-                        data={'info':{'u':500},'private':'secret','stats':{'cpu':i,'mp':50,
-                            'g':{'0':{'n':'RTX 3090','u':i+2},'1':{'n':'RTX 3090','u':i+3}}}}
-                        self.wfile.write(('event: rt_metrics\ndata: '+json.dumps(data)+'\n\n').encode())
-            def do_POST(self):
-                body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                calls.append((self.headers.get('Authorization'),body))
-                self.send_response(204)
-                self.end_headers()
-
-        with monitor.Server(('127.0.0.1',0),Hub) as upstream, monitor.Server(('127.0.0.1',0),monitor.Handler) as local:
-            for server in (upstream,local):
-                threading.Thread(target=server.serve_forever,daemon=True).start()
+        samples = [{"stats": {"cpu": 42}}, {"stats": {"cpu": 48}}]
+        with monitor.Server(('127.0.0.1', 0), monitor.Handler) as local:
+            threading.Thread(target=local.serve_forever, daemon=True).start()
             try:
-                port=local.server_port
-                with patch.dict(monitor.HUB_SESSIONS,{'test':(monitor.HostConnection('beszel', ('127.0.0.1', upstream.server_port), 'sample-host', 'token'), time.monotonic())}):
+                port = local.server_port
+                host = monitor.HostConnection('agent', ('127.0.0.1', 9455), '', 'token', 'fingerprint')
+                with patch.object(monitor.direct_agent, 'live_samples', return_value=iter(samples)) as stream, \
+                     patch.dict(monitor.HUB_SESSIONS, {'test': (host, time.monotonic())}):
                     def request(headers):
-                        c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
-                        c.request('GET','/api/hub/live',headers=headers)
+                        c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                        c.request('GET', '/api/hub/live', headers=headers)
                         return c.getresponse()
-                    self.assertEqual(request({}).status,401)
-                    headers={'Cookie':f'vmHub{port}=test'}
-                    self.assertEqual(request(dict(headers,Origin='https://example.org')).status,403)
+                    self.assertEqual(request({}).status, 401)
+                    headers = {'Cookie': f'vmHub{port}=test'}
+                    self.assertEqual(request(dict(headers, Origin='https://example.org')).status, 403)
                     with request(headers) as res:
-                        self.assertEqual(res.status,200)
-                        raw=res.read()
-                        self.assertNotIn(b'secret',raw)
-                        self.assertNotIn(b'token',raw)
-                        messages=list(beszel.events(io.BytesIO(raw)))
-                        self.assertEqual([m['stats']['cpu'] for m in messages],[42,48])
-                        self.assertEqual(messages[1]['point']['loads'],{'0':50,'1':51})
-                    self.assertEqual(calls[0][0],'token')
-                    self.assertEqual(calls[0][1]['clientId'],'fake')
-                    self.assertEqual(urllib.parse.unquote(calls[0][1]['subscriptions'][0]),'rt_metrics?options={"query":{"system":"sys1"}}')
+                        self.assertEqual(res.status, 200)
+                        messages = [json.loads(line[6:]) for line in res.read().decode().splitlines() if line.startswith('data: ')]
+                    self.assertEqual(messages, samples)
+                    stream.assert_called_once_with(host.target, host.fingerprint, host.token)
             finally:
-                upstream.shutdown()
                 local.shutdown()
 
     def test_control_dispatch(self):
@@ -109,10 +81,7 @@ class LiveTests(unittest.TestCase):
             write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"id": "gpu0/fan0", "mode": "auto"})
             conn.control("fans", {"gpu": 0, "mode": "manual", "percent": 55})
             write.assert_called_with(conn.target, conn.fingerprint, conn.token, {"gpu": 0, "mode": "manual", "percent": 55})
-        hub = monitor.HostConnection("beszel", ("127.0.0.1", 1), "sample-host", "token")
-        with self.assertRaises(beszel.HubError):
-            hub.control("power", {})
-        with self.assertRaises(beszel.HubError):
+        with self.assertRaises(host_data.HubError):
             conn.control("bogus", {})
 
     def test_control_routes(self):
@@ -126,7 +95,7 @@ class LiveTests(unittest.TestCase):
             def control(self, action, body):
                 self.calls.append((action, body))
                 if body.get("id") == "boom":
-                    raise beszel.HubError("This fan is read-only on this host.")
+                    raise host_data.HubError("This fan is read-only on this host.")
                 return {"version": 1, "fans": [], "gpus": [], "action": action}
 
         session = Session()

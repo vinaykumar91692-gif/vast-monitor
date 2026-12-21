@@ -1,0 +1,54 @@
+using System.Text.Json.Nodes;
+using VastMonitor;
+
+if (OperatingSystem.IsWindows()) throw new Exception("Run this isolated fixture on a non-Windows test account; Windows dialogs require interactive testing.");
+var home = Environment.GetEnvironmentVariable("STORE_TEST_HOME") ?? throw new Exception("Set STORE_TEST_HOME to an isolated test directory");
+if (!Path.GetFullPath(Store.Dir).StartsWith(Path.GetFullPath(home) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new Exception("Store not isolated");
+Directory.CreateDirectory(Store.Dir);
+var path = Path.Combine(Store.Dir, "native.json");
+File.WriteAllText(path, "{bad json");
+bool strictFailed = false;
+try { Store.Load(); } catch (IOException) { strictFailed = true; }
+if (!strictFailed) throw new Exception("Malformed saved data was silently reset");
+if (File.ReadAllText(path) != "{bad json") throw new Exception("Corrupt file was modified");
+if (Store.TryLoad(out var fallback, out var loadError)) throw new Exception("Corrupt file loaded as valid");
+if (string.IsNullOrWhiteSpace(loadError) || !loadError.Contains("unchanged", StringComparison.OrdinalIgnoreCase) || fallback.Hosts.Count != 0 || fallback.VastKey != null) throw new Exception("Corrupt store did not return defaults and a clear recoverable error");
+if (File.ReadAllText(path) != "{bad json") throw new Exception("Corrupt file was modified by nonfatal load");
+if (Store.Save(new Store.Data { VastKey = "must-not-overwrite" })) throw new Exception("Save overwrote an unreadable store");
+if (File.ReadAllText(path) != "{bad json") throw new Exception("Blocked save modified corrupt file");
+Console.WriteLine("PASS corrupt store reports failure nonfatally without modifying the file");
+foreach (var invalid in new[] { "null", "[]", "{\"vastKey\":123}", "{\"hosts\":{}}", "{\"hosts\":[null]}", "{\"hosts\":[{\"source\":\"beszel\",\"ip\":\"127.0.0.2\"},{\"source\":\"agent\",\"port\":\"bad\"}]}" })
+{
+    File.WriteAllText(path, invalid);
+    if (Store.TryLoad(out _, out var invalidError) || string.IsNullOrWhiteSpace(invalidError)) throw new Exception("Invalid store was accepted");
+    if (File.ReadAllText(path) != invalid) throw new Exception("Invalid store was reset or partially migrated");
+}
+File.Delete(path);
+if (!Store.TryLoad(out var defaults, out var missingError) || missingError != null || defaults.Hosts.Count != 0) throw new Exception("Missing store did not load defaults");
+var data = new Store.Data { VastKey = "test-key", SelectedHost = "test-host", Currency = "USD", GpuHotspot = 111 };
+data.Hosts.Add(new HostInfo { Ip = "127.0.0.1", Secret = "test-secret", Fingerprint = "test-pin" });
+int failedEvents = 0, savedEvents = 0;
+string? failedMessage = null;
+Store.SaveFailed += message => { failedEvents++; failedMessage = message; };
+Store.SaveSucceeded += () => savedEvents++;
+if (!Store.Save(data) || savedEvents != 1) throw new Exception("Valid save failed");
+var saved = File.ReadAllText(path);
+var loaded = Store.Load();
+if (loaded.VastKey != data.VastKey || loaded.Hosts.Single().Secret != "test-secret" || loaded.Hosts[0].Fingerprint != "test-pin" || loaded.GpuHotspot != 111 || loaded.Currency != "USD") throw new Exception("Store round trip lost data");
+if (File.GetUnixFileMode(path) != (UnixFileMode.UserRead | UnixFileMode.UserWrite)) throw new Exception("Insecure file mode");
+data.GpuHotspot = double.NaN;
+if (Store.Save(data)) throw new Exception("Invalid save was accepted");
+if (File.ReadAllText(path) != saved) throw new Exception("Failed save lost existing data");
+if (failedEvents != 1 || string.IsNullOrWhiteSpace(failedMessage)) throw new Exception("Save failure was not reported to UI subscribers");
+data.GpuHotspot = 109;
+if (!Store.Save(data)) throw new Exception("Retry save failed");
+if (Store.Load().GpuHotspot != 109 || Directory.GetFiles(Store.Dir, ".native-*.tmp").Length != 0) throw new Exception("Replacement failed or staging files remain");
+if (savedEvents != 2 || File.ReadAllText(path).Contains("NaN", StringComparison.Ordinal)) throw new Exception("Save success notification or JSON validation failed");
+File.Delete(path);
+Directory.CreateDirectory(path);
+if (Store.TryLoad(out _, out var unreadableError) || string.IsNullOrWhiteSpace(unreadableError)) throw new Exception("Unreadable store path was accepted");
+if (!Directory.Exists(path)) throw new Exception("Unreadable store path was modified");
+if (Store.Save(data)) throw new Exception("Save replaced an unreadable store path");
+if (!Directory.Exists(path)) throw new Exception("Blocked save modified an unreadable store path");
+Directory.Delete(path);
+Console.WriteLine("PASS defaults, invalid stores, nonfatal errors, unreadable path, round trip, permissions, save failure reporting and replacement");

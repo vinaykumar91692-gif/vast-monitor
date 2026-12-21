@@ -174,12 +174,12 @@ public sealed partial class MainWindow
             Child = Ui.Icon(Ico.Server, 18), VerticalAlignment = VerticalAlignment.Center
         });
         var info = new StackPanel { Spacing = 3, Margin = new Thickness(13, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-        var name = hostInfo?.Name is { Length: > 0 } hn ? hn : !string.IsNullOrEmpty(reading?.Name) && reading!.Name != "Linux host" ? reading!.Name : host != null ? (hostInfo?.Source == "beszel" ? "Beszel host" : "Linux host") : "System telemetry";
+        var name = hostInfo?.Name is { Length: > 0 } hn ? hn : !string.IsNullOrEmpty(reading?.Name) && reading!.Name != "Linux host" ? reading!.Name : host != null ? "Linux host" : "System telemetry";
         info.Children.Add(Ui.T(name, 18, FontWeight.SemiBold));
         var sub = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         if (host != null)
         {
-            var label = hostInfo?.Source == "beszel" ? "Beszel" : "Direct agent";
+            var label = "Direct agent";
             sub.Children.Add(Ui.T($"{label} · {hostInfo?.Ip}:{hostInfo?.Port}", 12, fg: Ui.MutedBrush));
         }
         else if (demo) sub.Children.Add(Ui.T("Sample data", 12, fg: Ui.MutedBrush));
@@ -347,7 +347,7 @@ public sealed partial class MainWindow
         {
             var note = new StackPanel { Spacing = 6 };
             note.Children.Add(Ui.T(hostError ?? "Connect a host to see system and container metrics.", 12.5, fg: hostError != null ? Ui.BadBrush : Ui.MutedBrush, wrap: true));
-            note.Children.Add(Ui.T("Direct agent or Beszel Hub: enter the host address, port and password from the host’s setup.", 12, fg: Ui.MutedBrush, wrap: true));
+            note.Children.Add(Ui.T("Direct agent: enter the host address, port and password from the host’s setup.", 12, fg: Ui.MutedBrush, wrap: true));
             pageHost.Children.Add(Ui.Box(note));
             return;
         }

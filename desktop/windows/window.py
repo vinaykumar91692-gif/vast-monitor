@@ -1,4 +1,5 @@
 """Desktop lifetime for Vast Monitor on Windows and macOS."""
+import copy
 import http.client
 import json
 import os
@@ -12,7 +13,7 @@ import threading
 import time
 
 import monitor
-from credentials import Credentials
+from credentials import CredentialError, Credentials
 
 
 def browser():
@@ -80,14 +81,39 @@ class WindowHandler(monitor.Handler):
         self.reply({})
 
 
-def configure(server, root):
+class _SelfTestVault:
+    """Private in-memory vault used only by --self-test, never the OS keyring."""
+
+    def __init__(self):
+        self._items = {}
+
+    @staticmethod
+    def _name(name):
+        if not isinstance(name, str) or not name or name in ('.', '..') or '/' in name or '\\' in name or '\x00' in name:
+            raise CredentialError("Invalid saved connection name.")
+        return name
+
+    def read(self, name):
+        record = self._items.get(self._name(name))
+        return None if record is None else copy.deepcopy(record)
+
+    def write(self, name, record):
+        if not isinstance(record, dict):
+            raise CredentialError("The saved connection must be a record.")
+        self._items[self._name(name)] = copy.deepcopy(record)
+
+    def remove(self, name):
+        self._items.pop(self._name(name), None)
+
+
+def configure(server, root, vault=None):
     server.closed = None
     server.launch_token = secrets.token_urlsafe(32)
     server.desktop_token = secrets.token_urlsafe(32)
     server.launch_lock = threading.Lock()
     server.host_lock = threading.Lock()
     server.account_lock = threading.Lock()
-    server.vault = Credentials(root)
+    server.vault = Credentials(root) if vault is None else vault
 
 
 def self_test(server, url):
@@ -125,7 +151,7 @@ def main():
     with monitor.Server(("127.0.0.1", 0), WindowHandler) as server:
         if test:
             with tempfile.TemporaryDirectory() as settings:
-                configure(server, settings)
+                configure(server, settings, vault=_SelfTestVault())
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 try:
                     self_test(server, f"http://127.0.0.1:{server.server_port}/")
@@ -141,6 +167,7 @@ def main():
         configure(server, root / "Vast Monitor" / "Connections")
         url = f"http://127.0.0.1:{server.server_port}/"
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        launch_dir = None
         try:
             binary = browser()
             if not binary:
@@ -151,19 +178,42 @@ def main():
             if not prefs.exists():
                 prefs.parent.mkdir(exist_ok=True)
                 prefs.write_text(json.dumps({"credentials_enable_service":False,"profile":{"password_manager_enabled":False}}))
+            launch_url = url + "launch/" + server.launch_token
+            if sys.platform.startswith("linux"):
+                # Chromium's argv is visible to other local users. Keep the one-use
+                # capability in an owner-only file instead, never in its arguments.
+                launch_dir = tempfile.TemporaryDirectory(prefix="vast-monitor-launch-")
+                launch_file = Path(launch_dir.name) / "launch.html"
+                fd = os.open(launch_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as page:
+                    page.write('<meta name="referrer" content="no-referrer">'
+                               f'<meta http-equiv="refresh" content="0;url={launch_url}">')
+                launch_url = launch_file.as_uri()
+                launch_deadline = time.monotonic() + 120
             command = [str(binary), "--user-data-dir="+str(profile), "--no-first-run",
                 "--no-default-browser-check", "--disable-sync", "--disable-background-mode",
-                "--app="+url+"launch/"+server.launch_token,"--window-size=1376,940"]
+                "--app="+launch_url,"--window-size=1376,940"]
             if sys.platform.startswith("linux"):
                 command.append("--class=VastMonitor")
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             while process.poll() is None:
+                if launch_dir is not None:
+                    with server.launch_lock:
+                        expired = time.monotonic() >= launch_deadline
+                        if expired:
+                            server.launch_token = None
+                        consumed = server.launch_token is None
+                    if consumed:
+                        launch_dir.cleanup()
+                        launch_dir = None
                 closed = server.closed
                 if closed is not None and time.monotonic()-closed > 3:
                     return 0
                 time.sleep(.35)
             return process.returncode
         finally:
+            if launch_dir is not None:
+                launch_dir.cleanup()
             server.shutdown()
 
 

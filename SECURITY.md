@@ -22,18 +22,16 @@ Only the latest release receives security fixes.
 
 ## Security model
 
-- **Local only.** The desktop apps talk to `console.vast.ai` (API key as Bearer token), to the host addresses you configure, and to a loopback-only local server (Windows/Linux) bound to `127.0.0.1` with a per-launch cookie. No data is sent to the project's own servers — there are none.
+- **Network access.** Desktop apps contact Vast.ai and configured host addresses; some features also contact external services such as GitHub for updates and an exchange-rate provider. The Linux desktop client uses a loopback server with a per-launch cookie.
 - **Credential storage.**
-  - macOS: user-only file (`0600`) at `~/Library/Application Support/Vast Monitor/connections.json`. Builds ≤ 0.2.1 used the Keychain; those items are read once (with the system prompt) and copied into the container file.
-  - Windows: DPAPI-encrypted files under `%LOCALAPPDATA%\Vast Monitor\Connections`.
-  - Linux: owner-only (`0600`) files under `$XDG_DATA_HOME/Vast Monitor/Connections`.
+  - Saved credentials are local to the desktop account. Protect the account, its files and backups; storage details can differ by platform and version.
   - The API key is removed by **Disconnect**; host credentials by **Forget this host**.
 - **Vast.ai key scope.** Use a key with the smallest scope that fits your use: read access for monitoring; add `billing_read` for payout history and `machine_write` only if you want to make host changes from the app.
-- **Agent.** The Linux agent serves HTTPS with a self-signed certificate created at install time. The Host ID shown on both sides is derived from the certificate fingerprint. The agent is meant to be reachable only on private networks (10/8, 172.16/12, 192.168/16, loopback) — do not expose its port to the public internet.
-- **Beszel.** Beszel's API is plain HTTP; use it only on trusted networks (the app shows a warning).
-- **Signed builds.** Release binaries are built by GitHub Actions from tagged source. The macOS build is ad-hoc signed; the Windows installer is unsigned. Verify release checksums (`SHA256-*.txt` assets) before running.
+- **Agent.** The Linux agent serves HTTPS with a self-signed certificate created at install time. Compare the Host ID shown in the app against the installer output obtained through a trusted channel before accepting a connection; it is derived from the certificate fingerprint. Restrict agent access with a firewall to trusted clients, even on private networks. Do not expose its port to the public internet.
+- **Agent controls.** GPU power and fan changes use a root-owned copy of the agent binary at `/usr/local/libexec/vast-monitor-agent-helper`, executable only by the agent account through a named-user ACL; no sudoers rule is installed. The installer verifies the staged helper against `VAST_AGENT_TRUSTED_SHA256` from an independently trusted source before replacing it atomically. Updates keep a working restricted helper until its replacement is verified; legacy world-accessible helpers are revoked without re-enabling controls. Manual checkout enable/refresh requires setting the variable to a digest obtained from the signed manifest or another trusted channel.
+- **Release builds.** The macOS build is ad-hoc signed; the Windows installer is unsigned. Release checksums (`SHA256-*.txt` and `.sha256` assets) are convenience checks and are not independent authenticity proof. Linux agent releases are authenticated by `Vast-Monitor-release-manifest.sig`, an ECDSA P-256 SHA-256 signature over `Vast-Monitor-release-manifest.json`, which lists the exact size and SHA-256 of every published asset. `install-agent.sh` verifies the signature with the embedded release public key, verifies the exact agent tarball size and digest, and fails closed for unsupported architectures or missing, invalid or unsigned manifests with no source fallback. The bootstrap script itself is fetched over HTTPS from the repository's `main` branch; release assets are authenticated by the pinned key. A valid older signed release can still be replayed; this is not rollback protection. An updater or helper installed before signed-manifest verification is a one-time trust boundary and cannot be retroactively authenticated.
+- **Release signing key.** The release signing private key exists only as the GitHub Actions secret `VAST_RELEASE_SIGNING_KEY` and must be backed up offline in encrypted storage, never committed or shared. To rotate it, create a new P-256 key, publish a transitional release signed with the old key that embeds the new public key in `install-agent.sh`, verify that release, then sign subsequent releases with the new key. Existing installers embed a single public key, so each host needs that signed transitional update before it can verify releases under the new key.
 
-## Out of scope
+## Reporting context
 
-- Issues that require a compromised local account or physical access to an unlocked machine.
-- Missing hardening on the unsigned local builds that cannot be fixed without paid OS code-signing certificates.
+Please include relevant local access or signing assumptions when reporting an issue; they do not automatically exclude a report.

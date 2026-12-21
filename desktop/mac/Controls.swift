@@ -34,10 +34,6 @@ extension Dashboard {
                 fansState = DemoData.fansState
             }
             controlsError = ""
-        case .beszel:
-            powerState = nil
-            fansState = nil
-            controlsError = ""
         case let .direct(agent, _):
             do {
                 async let power = agent.power()
@@ -289,10 +285,7 @@ private struct ControlsStatusChip: View {
                 Text("GPU power limits").font(.headline)
                 Spacer()
             }
-            if case .beszel = store.vitalsSource {
-                Text("Power and fan controls need a Direct agent host.")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else if let state = store.powerState {
+            if let state = store.powerState {
                 if state.gpus.isEmpty {
                     Text("No GPU power limits reported.").font(.callout).foregroundStyle(.secondary)
                 } else {
@@ -381,10 +374,7 @@ private struct ControlsStatusChip: View {
                     .tint(showRpm ? accent : Color.secondary.opacity(0.55))
                     .accessibilityLabel("Show RPM")
             }
-            if case .beszel = store.vitalsSource {
-                Text("Power and fan controls need a Direct agent host.")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else if let state = store.fansState {
+            if let state = store.fansState {
                 let grouped = Dictionary(grouping: state.fans) { fanGPUIndex($0) ?? 0 }
                 let gpuKeys = grouped.keys.sorted()
                 if state.fans.isEmpty {
