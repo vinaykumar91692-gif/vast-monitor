@@ -128,23 +128,29 @@ public static class Money
 public sealed class VastApi
 {
     const string BaseUrl = "https://console.vast.ai/api/";
+    readonly string baseUrl;
     readonly HttpClient http;
 
     public string Key { get; }
 
-    public VastApi(string key)
+    public VastApi(string key, string? baseUrl = null)
     {
         Key = key;
-        http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var configured = string.IsNullOrWhiteSpace(baseUrl) ? BaseUrl : baseUrl;
+        this.baseUrl = configured.EndsWith('/') ? configured : configured + "/";
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
     }
 
     public async Task<JsonNode?> GetAsync(string path, string version = "v0", Dictionary<string, string>? query = null)
     {
-        var url = BaseUrl + version + "/" + path + "/";
+        var url = baseUrl + version + "/" + path + "/";
         if (query is { Count: > 0 })
             url += "?" + string.Join("&", query.Select(kv => Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(kv.Value)));
         using var resp = await http.GetAsync(url);
+        if ((int)resp.StatusCode is >= 300 and < 400)
+            throw new Exception($"Vast.ai returned an unexpected redirect (HTTP {(int)resp.StatusCode}).");
         var body = await resp.Content.ReadAsStringAsync();
         if (!resp.IsSuccessStatusCode)
             throw new Exception(resp.StatusCode == System.Net.HttpStatusCode.Unauthorized ? "Vast.ai rejected the API key." : $"Vast.ai returned HTTP {(int)resp.StatusCode}.");

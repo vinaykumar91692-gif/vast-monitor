@@ -487,7 +487,7 @@ enum Login: String, Identifiable {
             } else {
                 VStack(alignment:.leading,spacing:14) {
                     Label("Connect your host account",systemImage:"server.rack").font(.title2.weight(.medium))
-                    Text("See your rented GPUs, earnings and payouts. Your key is stored in Keychain.")
+                    Text("See your rented GPUs, earnings and payouts. Your API key is saved locally in a private container file only your user account can read.")
                     Button("Connect Vast.ai") { login = .vast }.controlSize(.large)
                 }.panel()
             }

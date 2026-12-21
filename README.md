@@ -40,13 +40,14 @@ curl -fsSL https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/d
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 ```
 
-The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, asks whether to allow **GPU power and fan control**, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release binary for x86_64 or ARM64, checks its SHA-256 and falls back to building from source (Rust) when no release binary matches.
+The wizard lists the host's private IPv4 addresses, asks for a port (default `9455`) and a password, asks whether to allow **GPU power and fan control**, starts the agent as a systemd user service (or a background process when there is no user systemd session) and prints a **Host ID** to compare in the app. It downloads the release for x86_64 or ARM64 and verifies the ECDSA P-256 signature of `Vast-Monitor-release-manifest.json` with the installer's embedded release key, then checks the exact size and SHA-256 of `Vast-Monitor-Agent-linux-<arch>.tar.gz` against that signed manifest. It runs the packaged `install-user.sh` and computes `VAST_AGENT_TRUSTED_SHA256` from the extracted agent binary. Unsupported architectures, unsigned or invalid manifests and digest mismatches fail closed; the one-line installer never falls back to building from source.
 
-Power limits and fan speeds are changed through a small root helper (`/usr/local/libexec/vast-monitor-agent-helper`, allowed by a sudoers rule limited to `--control` calls) so the agent itself keeps running as your user. When you answer **y** the installer asks for your administrator password once to install that helper; you can enable or revoke it later from the agent folder:
+GPU power limits and fan speeds require privileged operations. Control setup is optional; review the installer and its privilege model before enabling it. See [Linux-Agent-Setup.md](Linux-Agent-Setup.md) for control setup and removal.
 
 ```sh
-sudo ./install-user.sh --enable-controls     # enable GPU power and fan control
-sudo ./install-user.sh --disable-controls    # revoke it again
+# from a checkout — pass the installed binary's verified SHA-256 (see Linux-Agent-Setup.md)
+VAST_AGENT_TRUSTED_SHA256=<64-hex-digest> ./install-user.sh --enable-controls
+./install-user.sh --disable-controls
 ```
 
 ```sh
@@ -56,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/ma
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
 ```
 
-Every release also attaches `Vast-Monitor-Agent-linux-x86_64.tar.gz` and `Vast-Monitor-Agent-linux-aarch64.tar.gz` with `.sha256` files, plus `SHA256-*.txt` checksums for all desktop assets. Full guide, options and diagnostics: [Linux-Agent-Setup.md](Linux-Agent-Setup.md).
+Every release also attaches `Vast-Monitor-Agent-linux-x86_64.tar.gz` and `Vast-Monitor-Agent-linux-aarch64.tar.gz`, `Vast-Monitor-release-manifest.json` (exact size and SHA-256 of every release asset) and its ECDSA signature `Vast-Monitor-release-manifest.sig`, alongside `.sha256` and `SHA256-*.txt` checksum files. The one-line installer authenticates the signed manifest and uses it instead of the adjacent checksum files. Full guide, options and diagnostics: [Linux-Agent-Setup.md](Linux-Agent-Setup.md).
 
 The macOS app is ad-hoc signed and the Windows installer is unsigned — on first launch choose **Open** (macOS) or **More info → Run anyway** (Windows).
 
@@ -100,16 +101,16 @@ The macOS app is native SwiftUI and the Windows app is a native .NET 8 desktop a
 - **Native Windows app** — a real desktop application (C# / .NET 8 + Avalonia, self-contained single executable): no browser or Python needed on Windows; light and dark themes, live vitals history charts, anomaly notifications, a tray icon, a Settings page and the same motion as the macOS build (sliding tab pill, fading/sliding page blocks, growing bars, counting figures).
 - **Community themes** — nine selectable looks in **Settings → Themes** across macOS, Windows and Linux: Graphite plus eight community suggestions (Arc Reactor, Terminal Green, Solar Charge, River & Stone, Gold Rush, Campaign Red, Playroom and Sakura Pop), each with its own palette, accent, chart colours, sharp full-screen wallpaper and glass info panels.
 - **Self-updating widgets** — macOS widgets fetch fresh data from Vast.ai and the selected host on their own timeline schedule, so they update while the app is closed.
-- **Vast Monitor agent** (Linux host telemetry) — single release binary (x86_64 and ARM64) speaking the direct agent protocol or connecting through a [Beszel](https://beszel.dev) Hub; one-line install, update and uninstall, plus optional GPU power and fan control.
+- **Vast Monitor agent** (Linux host telemetry) — single release binary (x86_64 and ARM64) with direct agent connections; one-line install, update and uninstall, plus optional GPU power and fan control.
 
 ## Quick start
 
 1. **Connect Vast.ai** — open the app and choose **Connect Vast.ai**. Paste a Vast.ai API key. Read access covers the fleet, earnings and alerts; `billing_read` is needed for payout history and `machine_write` for confirmed host changes (start/stop, price edits and listing changes).
-2. **Install the agent on each host** — run the one-line installer from [Install](#telemetry-agent--on-each-linux-host-you-want-to-monitor) on the Linux host ([Linux-Agent-Setup.md](Linux-Agent-Setup.md) has the options), or point the app at an existing Beszel Hub.
-3. **Connect the host** — open **Vitals → Connect host**. For a direct agent enter its private IPv4 address, port and password and compare the **Host ID** with the one shown by the installer. For Beszel, enter the Hub address, port, system name and user credentials.
+2. **Install the agent on each host** — run the one-line installer from [Install](#telemetry-agent--on-each-linux-host-you-want-to-monitor) on the Linux host ([Linux-Agent-Setup.md](Linux-Agent-Setup.md) has the options).
+3. **Connect the host** — open **Vitals → Connect host**, enter its private IPv4 address, port and password, and compare the **Host ID** with the one shown by the installer.
 4. **Notifications** — macOS asks for notification permission on first launch; the native Windows app raises desktop notifications (a tray notification from Vast Monitor) — switch them with **Alerts on / Alerts off** in the header; the Linux client uses browser notifications (**Enable alerts** in the header).
 
-macOS stores saved connections in a private file (`~/Library/Application Support/Vast Monitor/connections.json`, mode 0600) so the app never triggers Keychain prompts; Windows encrypts them with DPAPI for your Windows account; Linux saves them owner-only in `~/.local/share/Vast Monitor`. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection.
+Saved connection credentials are local to the desktop account; treat its files and backups as sensitive. **Disconnect** removes the saved API key; **Forget this host** removes the selected host's saved connection. See [SECURITY.md](SECURITY.md) for security guidance.
 
 ## Pages
 
@@ -184,6 +185,7 @@ python -B -m unittest discover -s desktop/windows -v      # backend + Vitals dat
 cargo test --manifest-path agent/Cargo.toml                # agent
 cat desktop/windows/motion.js desktop/windows/app.js desktop/windows/vitals.js | node --check   # shared-scope JS check
 sh -n install-agent.sh && sh -n agent/install-user.sh      # installer scripts
+python3 -B agent/test_bootstrap_security.py -v             # signed manifest bootstrap
 ```
 
 CI also runs `python3 agent/test-install.py` on the Linux agent tarball: it installs the agent through a pseudo-terminal, checks it answers HTTPS, runs `--update` and `--uninstall`.
@@ -201,7 +203,7 @@ git tag v0.x.y
 git push origin v0.x.y
 ```
 
-Pushing a `vX.Y.Z` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums and publishes a GitHub release with the version's `CHANGELOG.md` section as its notes. Tag pushes matching `vX.Y.Z` only.
+Pushing a `vX.Y.Z` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums, generates and signs `Vast-Monitor-release-manifest.json` and publishes a GitHub release with the version's `CHANGELOG.md` section as its notes. Tag pushes matching `vX.Y.Z` only.
 
 Docs, installer-script and CI-only changes are not app updates: keep them under `## [Unreleased]` in the changelog and merge without bumping the version or tagging a release.
 
@@ -209,11 +211,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Troubleshooting
 
-- **macOS asks for Keychain access after upgrading** — builds up to 0.2.1 kept the saved connection in Keychain. Approve the prompt once; 0.2.2 copies it into the app's private file and never touches Keychain again.
+- **macOS asks for Keychain access after upgrading** — older builds stored connections in Keychain. The system may ask permission to access an existing item.
 - **Linux window does not open** — install a Chromium-based browser (Chromium, Chrome or Brave); the Linux client opens in a dedicated app window powered by it.
 - **No Vitals data** — the agent only listens on private networks. Check the IP, port and that the host's firewall allows the connection from this Mac/PC. `ss -ltn | grep 9455` on the host shows whether the agent is listening.
-- **Agent install fails** — the installer needs `curl`, `tar`, `sha256sum`, `python3`, `openssl` and `timeout` on the host and an interactive terminal for the password prompt; rebuilding from source also needs Rust and a C compiler. Run it as the account that will own the agent.
-- **Update an existing agent** — `curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update` replaces the binary and restarts the service; the connection and Host ID stay the same.
+- **Agent install fails** — the installer needs `curl`, `tar`, `python3`, `openssl` and `timeout` on the host and an interactive terminal for the password prompt; enabling controls also needs `sha256sum` and `setfacl`. Run it as the account that will own the agent. The one-line installer has no source fallback; building from a checkout also needs stable Rust and a C compiler.
+- **Update an existing agent** — `curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update` replaces the binary and restarts the service; the connection and Host ID stay the same. From a checkout, set `VAST_AGENT_TRUSTED_SHA256` to the verified binary digest to refresh the control helper.
 - **Payout history missing** — the Vast.ai key needs `billing_read`.
 - **A machine shows `—` for specs** — the Vast.ai API omits fields for machines that never reported them; the app shows what is available.
 

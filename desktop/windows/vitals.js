@@ -1,5 +1,5 @@
 'use strict';
-const login = $('#hubLogin'), loginForm = $('#beszelForm'), hubSubmit = $('#hubSubmit');
+const login = $('#hubLogin'), loginForm = $('#hostForm'), hubSubmit = $('#hubSubmit');
 let hub = null, hubBusy = false, hubSwitching = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
 let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
 let gpuFilter = '', containerFilter = '', preview = false, identifiedHost = null;
@@ -12,7 +12,7 @@ const bandwidth = v => !Number.isFinite(v) ? '—' : v >= 1 ? fmt(v, ' MB/s', 2)
 const timeText = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : 'No readings yet';
 const clock = () => Date.now() / 1000;
 const palette = ['#b198f0', '#669bea', '#5db994', '#ec986a', '#cc78a9', '#59bdc7', '#d6ae53', '#7791f3'];
-const hostLabel = source => source === 'agent' ? 'Direct agent' : 'Beszel';
+const hostLabel = () => 'Direct agent';
 const liveFresh = () => latestTick && clock() - latestTick.updated < 15;
 const gpuOrder = (a, b) => String(a.id).localeCompare(String(b.id), undefined, {numeric: true});
 const gpuName = g => {
@@ -279,10 +279,8 @@ async function ctrlSend(action, body) {
  }
 }
 function ctrlPowerCard() {
- const beszel = !preview && hub && hub.source !== 'agent';
  let body;
- if (beszel) body = '<p class="hint ctrl-note">Power and fan controls need a Direct agent host.</p>';
- else if (!ctrlPower) body = `<p class="hint ctrl-note">${esc(ctrlError || 'Reading GPU power limits…')}</p>`;
+ if (!ctrlPower) body = `<p class="hint ctrl-note">${esc(ctrlError || 'Reading GPU power limits…')}</p>`;
  else if (!ctrlPower.gpus?.length) body = '<p class="hint ctrl-note">No GPU power limits reported.</p>' +
   (ctrlPower.control ? '' : `<p class="hint ctrl-note">${esc(ctrlPower.reason || '')}</p>`);
  else {
@@ -327,12 +325,10 @@ function ctrlGpuGroupRow(index, fans, control) {
  return `<div class="ctrl-row" data-gpu-fans="${index}">${info}${ctl}</div>`;
 }
 function ctrlFanCard() {
- const beszel = !preview && hub && hub.source !== 'agent';
  const showRpm = settings.showFanRpm !== false;
  const toggle = `<span class="ctrl-head-opt"><span class="hint">Show RPM</span><button type="button" class="ctrl-btn${showRpm ? ' primary' : ''}" data-fan-rpm-toggle aria-pressed="${showRpm}" aria-label="Show RPM">${showRpm ? 'On' : 'Off'}</button></span>`;
  let body;
- if (beszel) body = '<p class="hint ctrl-note">Power and fan controls need a Direct agent host.</p>';
- else if (!ctrlFans) body = `<p class="hint ctrl-note">${esc(ctrlError || 'Reading GPU fans…')}</p>`;
+ if (!ctrlFans) body = `<p class="hint ctrl-note">${esc(ctrlError || 'Reading GPU fans…')}</p>`;
  else if (!ctrlFans.fans?.length) body = '<p class="hint ctrl-note">No GPU fans reported.</p>';
  else {
   const control = ctrlFans.control;
@@ -549,7 +545,7 @@ function drawVitals(advance = 0) {
  updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${
   hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port)}</small>` : ''}</div>
   <div class="actions">${switcher}${retry}${action}${forget}</div></div>` +
-  (reading ? vitalBody(reading) : '<div class="standby"><h2>Connect a host</h2><p>Choose the Linux agent or a Beszel system to see hardware telemetry.</p><button data-hub="preview">Preview sample readings</button></div>') +
+  (reading ? vitalBody(reading) : '<div class="standby"><h2>Connect a host</h2><p>Connect the Vast Monitor agent to see hardware telemetry.</p><button data-hub="preview">Preview sample readings</button></div>') +
   (preview ? '<button data-hub="end">Close sample readings</button>' : ''));
  for (const [selector, value] of [['#switchHost', selectedHost], ['#gpuFilter', gpuFilter], ['#containerFilter', containerFilter]]) {
   const control = $(selector);
@@ -588,25 +584,17 @@ async function hubRequest(action = 'view', id = null) {
  try {
   const body = {};
   if (action === 'connect') {
-   const source = $('#hostSource').value;
-   Object.assign(body, {source, ip: $('#hubIP').value.trim(), port: $('#hubPort').valueAsNumber});
-   if (source === 'agent') {
-    if (!identifiedHost) {
-     identifiedHost = await postHub('discover', body);
-     $('#hostID').textContent = identifiedHost.hostID;
-     $('#hostConfirm').hidden = false;
-     $('#hubIP').readOnly = $('#hubPort').readOnly = true;
-     $('#hostSource').disabled = true;
-     hubSubmit.textContent = 'Code matches';
-     return;
-    }
-    body.fingerprint = identifiedHost.fingerprint;
-    body.password = $('#agentPass').value;
-   } else {
-    body.name = $('#hubName').value;
-    if ($('#authType').value === 'token') body.token = $('#hubToken').value;
-    else Object.assign(body, {email: $('#hubEmail').value, password: $('#hubPass').value});
+   Object.assign(body, {source: 'agent', ip: $('#hubIP').value.trim(), port: $('#hubPort').valueAsNumber});
+   if (!identifiedHost) {
+    identifiedHost = await postHub('discover', body);
+    $('#hostID').textContent = identifiedHost.hostID;
+    $('#hostConfirm').hidden = false;
+    $('#hubIP').readOnly = $('#hubPort').readOnly = true;
+    hubSubmit.textContent = 'Code matches';
+    return;
    }
+   body.fingerprint = identifiedHost.fingerprint;
+   body.password = $('#agentPass').value;
    hubSubmit.textContent = 'Connecting…';
   } else if (action === 'select') {
    body.id = id;
@@ -645,25 +633,9 @@ async function hubRequest(action = 'view', id = null) {
 function resetIdentity() {
  identifiedHost = null;
  $('#hostConfirm').hidden = true;
- $('#hostSource').disabled = false;
  $('#hubIP').readOnly = $('#hubPort').readOnly = false;
 }
-function connectionFields(resetPort = false) {
- const agent = $('#hostSource').value === 'agent';
- const token = $('#authType').value === 'token';
- $('#agentGroup').hidden = !agent;
- $('#beszelGroup').hidden = agent;
- $('#passGroup').hidden = token;
- $('#tokenGroup').hidden = !token;
- $('#agentPass').required = agent;
- $('#hubName').required = !agent;
- $('#hubEmail').required = $('#hubPass').required = !agent && !token;
- $('#hubToken').required = !agent && token;
- if (resetPort) $('#hubPort').value = agent ? 9455 : 30333;
-}
-$('#hostSource').onchange = () => connectionFields(true);
-$('#authType').onchange = () => connectionFields();
-login.onclose = () => { loginForm.reset(); resetIdentity(); connectionFields(); };
+login.onclose = () => { loginForm.reset(); resetIdentity(); };
 login.oncancel = event => { if (hubBusy) event.preventDefault(); };
 loginForm.onsubmit = event => { event.preventDefault(); hubRequest('connect'); };
 $('#page').addEventListener('click', event => {
@@ -700,11 +672,8 @@ $('#page').addEventListener('click', event => {
  if (action === 'connect') {
   $('#hubProblem').textContent = '';
   const current = hosts.find(h => h.id === selectedHost) || hub;
-  $('#hostSource').value = current?.source || 'agent';
   $('#hubIP').value = current?.ip || '';
-  $('#hubName').value = current?.source === 'beszel' ? current.name : '';
-  connectionFields(true);
-  if (current) $('#hubPort').value = current.port;
+  $('#hubPort').value = current?.port || 9455;
   login.showModal();
  }
  if (['disconnect', 'view'].includes(action)) hubRequest(action);

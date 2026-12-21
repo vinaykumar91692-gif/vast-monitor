@@ -4,6 +4,19 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.31] - 2026-12-22
+
+### Removed
+- Beszel host support is removed from macOS, Windows native and the Linux client. Existing saved direct-agent hosts are preserved; obsolete Beszel profiles are discarded on migration.
+
+### Changed
+- Direct-agent connections now ask for the password once, verify the host certificate before sending credentials, and authenticate every request using a saved password-derived credential. The agent rejects unauthenticated reads and writes.
+- Agent installation and in-app desktop updates now verify signed Vast Monitor release manifests before using an artifact. In-app updates require a valid publisher signature; Linux desktop credential storage uses the system keyring and requires `secret-tool`.
+
+### Fixed
+- Hardened the agent’s privileged GPU-control setup, validation, rate limits, configuration enforcement and upgrade/disable flow.
+- Corrected saved-credential cleanup when forgetting hosts, removed legacy migration leftovers, and made store corruption/migration errors visible without silently clearing saved data.
+
 ## [0.2.30] - 2026-12-21
 
 ### Added

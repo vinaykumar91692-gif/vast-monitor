@@ -11,7 +11,7 @@ struct UpdateAvailable: Equatable {
     let digest: String?
 
     var canInstall: Bool {
-        archive != nil && (digest?.hasPrefix("sha256:") ?? false)
+        archive != nil
     }
 }
 
@@ -20,12 +20,68 @@ struct UpdateInstallError: Error {
     init(_ message: String) { self.message = message }
 }
 
+/// SPKI DER has a fixed P-256 header followed by the X9.63 public point.
+struct SignedUpdateManifest: Decodable {
+    struct Asset: Decodable {
+        let sha256: String
+        let size: Int64
+
+        func verify(file: URL) throws {
+            let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+            guard let count = attrs[.size] as? NSNumber, count.int64Value == size,
+                  try UpdateChecker.sha256(of: file) == sha256 else {
+                throw UpdateInstallError("The downloaded update didn’t pass its integrity check.")
+            }
+        }
+    }
+    let version: String
+    let assets: [String: Asset]
+    static let filename = "Vast-Monitor-macOS.zip"
+    static let manifestName = "Vast-Monitor-release-manifest.json"
+    static let signatureName = "Vast-Monitor-release-manifest.sig"
+    static let spkiBase64 = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENzn4/jFuNcdkh9xke3F9dUw8sUwu3KG5aGTEIJbRuRD3ahBPfb02wQZvmwZ0xKIXbVdoTrl0Jj0m4Ew8wU+Pow=="
+
+    static func releaseKey() throws -> P256.Signing.PublicKey {
+        let prefix = Data([0x30,0x59,0x30,0x13,0x06,0x07,0x2a,0x86,0x48,0xce,0x3d,0x02,0x01,0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07,0x03,0x42,0x00])
+        guard let der = Data(base64Encoded: spkiBase64), der.count == prefix.count + 65,
+              der.prefix(prefix.count) == prefix else { throw UpdateInstallError("Invalid update verification key.") }
+        return try P256.Signing.PublicKey(x963Representation: der.dropFirst(prefix.count))
+    }
+
+    static func verify(_ bytes: Data, signature: Data, version: String, publicKey: P256.Signing.PublicKey) throws -> Asset {
+        let sig = try P256.Signing.ECDSASignature(derRepresentation: signature)
+        guard publicKey.isValidSignature(sig, for: bytes) else { throw UpdateInstallError("The update signature is invalid.") }
+        let manifest = try JSONDecoder().decode(Self.self, from: bytes)
+        guard manifest.version == version, let asset = manifest.assets[filename], asset.size > 0,
+              asset.sha256.utf8.count == 64,
+              asset.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw UpdateInstallError("The signed update manifest is invalid.")
+        }
+        return asset
+    }
+}
+
+final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
+    static func allowedRedirect(_ url: URL) -> Bool {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              c.scheme?.lowercased() == "https", c.user == nil, c.password == nil,
+              c.port == nil || c.port == 443, let host = c.host?.lowercased() else { return false }
+        return ["github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(host)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map(Self.allowedRedirect) == true ? request : nil)
+    }
+}
+
 /// Settings → Updates: compares the installed version with the latest release published on GitHub
 /// and can download, verify and install the macOS zip in place, then restart the app.
 @MainActor final class UpdateChecker: ObservableObject {
     static let shared = UpdateChecker()
     static let autoKey = "updates.auto"
     static let repo = "vinaykumar91692-gif/vast-monitor"
+    private static let releaseSession = URLSession(configuration: .ephemeral, delegate: ReleaseDownloadPolicy(), delegateQueue: nil)
 
     @Published private(set) var checking = false
     @Published private(set) var installing = false
@@ -61,7 +117,7 @@ struct UpdateInstallError: Error {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 12
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await Self.releaseSession.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
             struct Release: Decodable {
                 struct Asset: Decodable { let name: String; let browser_download_url: URL; let digest: String? }
@@ -73,7 +129,9 @@ struct UpdateInstallError: Error {
             let version = release.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
             if Self.isNewer(version, than: Self.currentVersion) {
                 let manual = release.assets.first { $0.name == "Vast-Monitor-macOS.dmg" }?.browser_download_url ?? release.html_url
-                let archive = release.assets.first { $0.name == "Vast-Monitor-macOS.zip" }
+                let validTag = release.tag_name.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
+                let expectedArchive = "https://github.com/\(Self.repo)/releases/download/\(release.tag_name)/\(SignedUpdateManifest.filename)"
+                let archive = release.assets.first { $0.name == SignedUpdateManifest.filename && validTag && $0.browser_download_url.absoluteString == expectedArchive }
                 update = UpdateAvailable(version: version, url: manual, page: release.html_url,
                                          archive: archive?.browser_download_url, digest: archive?.digest)
                 message = "Version \(version) is available — you have \(Self.currentVersion)."
@@ -86,20 +144,36 @@ struct UpdateInstallError: Error {
         }
     }
 
-    /// Downloads the release zip, checks GitHub's SHA-256 digest, validates the bundle and hands off to a
+    /// Authenticates the manifest, verifies the zip, validates the bundle and hands off to a
     /// detached shell script that replaces the app after this process exits and relaunches it.
     func install() async {
         guard !installing, !checking, let update, update.canInstall,
-              let archive = update.archive, let digest = update.digest else { return }
+              let archive = update.archive else { return }
         installing = true
         var handedOff = false
         defer { if !handedOff { installing = false } }
         do {
+            // Never trust the mutable release digest. Only the pinned publisher key
+            // can authorize the archive hash and length for this exact version.
+            let base = archive.deletingLastPathComponent()
+            func fetch(_ name: String) async throws -> Data {
+                var req = URLRequest(url: base.appendingPathComponent(name))
+                req.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+                req.timeoutInterval = 30
+                let (data, response) = try await Self.releaseSession.data(for: req)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                      data.count <= 1024 * 1024 else { throw UpdateInstallError("Couldn’t download the signed update manifest.") }
+                return data
+            }
+            message = "Verifying update signature…"
+            let manifest = try await fetch(SignedUpdateManifest.manifestName)
+            let signature = try await fetch(SignedUpdateManifest.signatureName)
+            let signedAsset = try SignedUpdateManifest.verify(manifest, signature: signature, version: update.version, publicKey: SignedUpdateManifest.releaseKey())
             message = "Downloading Vast Monitor \(update.version)…"
             var request = URLRequest(url: archive)
             request.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 180
-            let (temp, response) = try await URLSession.shared.download(for: request)
+            let (temp, response) = try await Self.releaseSession.download(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 throw UpdateInstallError("The download failed. Check your connection and try again.")
             }
@@ -113,11 +187,7 @@ struct UpdateInstallError: Error {
             try fm.moveItem(at: temp, to: zipURL)
 
             message = "Verifying download…"
-            let actual = try Self.sha256(of: zipURL)
-            let expected = digest.replacingOccurrences(of: "sha256:", with: "").lowercased()
-            guard actual == expected else {
-                throw UpdateInstallError("The downloaded update didn’t pass its integrity check.")
-            }
+            try signedAsset.verify(file: zipURL)
 
             let stage = work.appendingPathComponent("stage", isDirectory: true)
             try fm.createDirectory(at: stage, withIntermediateDirectories: true)
@@ -156,7 +226,7 @@ struct UpdateInstallError: Error {
         }
     }
 
-    static func sha256(of url: URL) throws -> String {
+    nonisolated static func sha256(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()

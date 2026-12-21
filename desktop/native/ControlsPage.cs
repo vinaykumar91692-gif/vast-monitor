@@ -215,11 +215,7 @@ public sealed partial class MainWindow
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.T("GPU power limits", 14.5, FontWeight.SemiBold));
         sp.Children.Add(head);
-        if (host != null && hostInfo?.Source == "beszel")
-        {
-            sp.Children.Add(Ui.T("Power and fan controls need a Direct agent host.", 12.5, fg: Ui.MutedBrush, wrap: true));
-        }
-        else if (powerInfo is { } info)
+        if (powerInfo is { } info)
         {
             if (info.Gpus.Count == 0) sp.Children.Add(Ui.T("No GPU power limits reported.", 12.5, fg: Ui.MutedBrush));
             else
@@ -333,11 +329,7 @@ public sealed partial class MainWindow
         head.Children.Add(headRight);
         sp.Children.Add(head);
 
-        if (host != null && hostInfo?.Source == "beszel")
-        {
-            sp.Children.Add(Ui.T("Power and fan controls need a Direct agent host.", 12.5, fg: Ui.MutedBrush, wrap: true));
-        }
-        else if (fansInfo is { } info)
+        if (fansInfo is { } info)
         {
             var gpuKeys = info.Fans.Select(f => FanGpu(f) ?? 0).Distinct().OrderBy(k => k).ToList();
             if (info.Fans.Count == 0) sp.Children.Add(Ui.T("No GPU fans reported.", 12.5, fg: Ui.MutedBrush));

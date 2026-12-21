@@ -14,7 +14,8 @@ namespace VastMonitor;
 
 public sealed partial class MainWindow : Window
 {
-    readonly Store.Data store = Store.Load();
+    readonly Store.Data store;
+    string? storageError;
     string page = "overview";
     int span = 30;
     Snapshot? snap;
@@ -55,6 +56,11 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        Store.SaveFailed += OnStoreSaveFailed;
+        Store.SaveSucceeded += OnStoreSaveSucceeded;
+        Store.TryLoad(out var loaded, out var loadError);
+        store = loaded;
+        if (!string.IsNullOrEmpty(loadError)) storageError = loadError;
         Title = "Vast Monitor";
         Width = 1340; Height = 900; MinWidth = 1060; MinHeight = 700;
         Background = Ui.WindowBrush;
@@ -62,8 +68,43 @@ public sealed partial class MainWindow : Window
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
         Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
         BuildChrome();
-        Closed += (_, _) => { pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown(); };
+        Closed += (_, _) =>
+        {
+            pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown();
+            Store.SaveFailed -= OnStoreSaveFailed;
+            Store.SaveSucceeded -= OnStoreSaveSucceeded;
+        };
         _ = InitAsync();
+    }
+
+    void OnStoreSaveFailed(string message)
+    {
+        storageError = message;
+        RefreshStorageNotice();
+    }
+
+    void OnStoreSaveSucceeded()
+    {
+        if (storageError == null) return;
+        storageError = null;
+        RefreshStorageNotice();
+    }
+
+    void RefreshStorageNotice()
+    {
+        if (noticeText == null || building) return;
+        noticeText.Foreground = Ui.BadBrush;
+        noticeText.Text = string.Join("   ·   ", CurrentNotes());
+        noticeText.IsVisible = CurrentNotes().Count > 0;
+    }
+
+    List<string> CurrentNotes()
+    {
+        var notes = new List<string>();
+        if (storageError != null) notes.Add(storageError);
+        if (error != null) notes.Add(error);
+        if (snap != null) notes.AddRange(snap.Errors);
+        return notes;
     }
 
     Button IconBtn(string icon, Action click, string tip)
@@ -363,7 +404,7 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    static string HostKey(HostInfo h) => h.Source + "|" + h.Ip + ":" + h.Port + "|" + h.Name;
+    static string HostKey(HostInfo h) => Store.HostKey(h);
 
     async Task RefreshAsync()
     {
@@ -439,9 +480,7 @@ public sealed partial class MainWindow : Window
             statusText.Text = mode;
             statusText.Foreground = demo ? Ui.MutedBrush : mode == "Live" ? Ui.GoodBrush : mode == "Stale" ? Ui.BadBrush : Ui.MutedBrush;
             timeText.Text = snap?.UpdatedAt != null ? "Updated " + snap.UpdatedAt.Value.ToLocalTime().ToString("h:mm tt") : "";
-            var notes = new List<string>();
-            if (error != null) notes.Add(error);
-            if (snap != null) notes.AddRange(snap.Errors);
+            var notes = CurrentNotes();
             noticeText.Foreground = Ui.BadBrush;
             noticeText.Text = string.Join("   ·   ", notes);
             noticeText.IsVisible = notes.Count > 0;
@@ -1348,8 +1387,14 @@ public sealed partial class MainWindow : Window
             {
                 var test = new VastApi(key);
                 await test.GetAsync("users/current");
+                var previousKey = store.VastKey;
                 store.VastKey = key;
-                Store.Save(store);
+                if (!Store.Save(store))
+                {
+                    store.VastKey = previousKey;
+                    msg.Text = "Could not save the Vast.ai key. Your saved file was not changed.";
+                    return;
+                }
                 api = test;
                 win.Close();
                 await RefreshAsync();
@@ -1366,7 +1411,7 @@ public sealed partial class MainWindow : Window
         var win = new Window { Title = "Connect host", Width = 480, Height = 400, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
         var box = new StackPanel { Margin = new Thickness(22), Spacing = 8 };
         box.Children.Add(Ui.T("Connect host", 19, FontWeight.SemiBold));
-        box.Children.Add(Ui.T("Direct agent — install the Linux agent on the host and enter its address and password. The host ID stays on this PC after the first connection.", 12, fg: Ui.MutedBrush, wrap: true));
+        box.Children.Add(Ui.T("Direct agent — install the agent on the host, then compare its Host ID before connecting.", 12, fg: Ui.MutedBrush, wrap: true));
         var ipBox = new TextBox { Watermark = "Private IPv4 address", FontSize = 13, Text = hostInfo?.Ip ?? "" };
         var portBox = new TextBox { Watermark = "Port", FontSize = 13, Text = (hostInfo?.Port ?? 9455).ToString() };
         var nameBox = new TextBox { Watermark = "Host name (optional)", FontSize = 13, Text = hostInfo?.Name ?? "" };
@@ -1382,8 +1427,21 @@ public sealed partial class MainWindow : Window
             var info = new HostInfo { Source = "agent", Ip = ipBox.Text!.Trim(), Port = port, Name = nameBox.Text?.Trim() ?? "", Secret = "" };
             try
             {
+                if (string.IsNullOrEmpty(passBox.Text)) throw new HostException("Enter the agent password.");
+                var fingerprint = await HostClient.DiscoverFingerprintAsync(info.Ip, info.Port);
+                var code = string.Join("-", Enumerable.Range(0, 5).Select(i => fingerprint.Substring(i * 4, 4).ToUpperInvariant()));
+                var confirm = new Window { Title = "Verify host ID", Width = 460, Height = 220, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
+                var content = new StackPanel { Margin = new Thickness(22), Spacing = 12 };
+                content.Children.Add(Ui.T("Compare this Host ID with the one displayed on the host. Only continue if they match.", 13, fg: Ui.MutedBrush, wrap: true));
+                content.Children.Add(Ui.T("Host ID: " + code, 16, FontWeight.SemiBold));
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+                buttons.Children.Add(Ui.Btn("Cancel", () => confirm.Close(false)));
+                buttons.Children.Add(Ui.Btn("Code matches", () => confirm.Close(true), true));
+                content.Children.Add(buttons); confirm.Content = content;
+                if (!await confirm.ShowDialog<bool>(win)) return;
+                info.Fingerprint = fingerprint;
                 var client = await HostClient.ConnectAsync(info, passBox.Text ?? "");
-                info.Secret = passBox.Text ?? "";
+                passBox.Text = "";
                 await CompleteHostConnect(client, info);
                 win.Close();
             }
@@ -1408,7 +1466,24 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var client = await HostClient.ConnectAsync(info, password ?? info.Secret);
+            if (password == null && string.IsNullOrEmpty(info.Fingerprint))
+            {
+                var fingerprint = await HostClient.DiscoverFingerprintAsync(info.Ip, info.Port);
+                var code = string.Join("-", Enumerable.Range(0, 5).Select(i => fingerprint.Substring(i * 4, 4).ToUpperInvariant()));
+                var confirm = new Window { Title = "Verify saved host ID", Width = 460, Height = 220, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
+                var content = new StackPanel { Margin = new Thickness(22), Spacing = 12 };
+                content.Children.Add(Ui.T("Compare this Host ID with the one displayed on the host. Only continue if they match.", 13, fg: Ui.MutedBrush, wrap: true));
+                content.Children.Add(Ui.T("Host ID: " + code, 16, FontWeight.SemiBold));
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+                buttons.Children.Add(Ui.Btn("Cancel", () => confirm.Close(false)));
+                buttons.Children.Add(Ui.Btn("Code matches", () => confirm.Close(true), true));
+                content.Children.Add(buttons); confirm.Content = content;
+                if (!await confirm.ShowDialog<bool>(this)) return;
+                // Do not mutate the saved entry until pinned authentication succeeds.
+                info = new HostInfo { Source = info.Source, Ip = info.Ip, Port = info.Port, Name = info.Name,
+                    Secret = info.Secret, CredentialFormat = info.CredentialFormat, Fingerprint = fingerprint };
+            }
+            var client = password == null ? await HostClient.RestoreAsync(info) : await HostClient.ConnectAsync(info, password);
             await CompleteHostConnect(client, info);
         }
         catch (Exception ex) { hostError = ex.Message; Render(); }

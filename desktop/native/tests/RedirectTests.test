@@ -1,0 +1,97 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using VastMonitor;
+
+static class RedirectTests
+{
+    static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
+
+    static async Task Main()
+    {
+        using var target = new TinyHttp(200, "{\"id\":123}");
+        using var redirect = new TinyHttp(302, "", $"http://127.0.0.1:{target.Port}/api/v0/users/current/");
+        var api = new VastApi("secret-key", $"http://127.0.0.1:{redirect.Port}/api/");
+        string? error = null;
+        try { await api.GetAsync("users/current"); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error != null && error.Contains("redirect", StringComparison.OrdinalIgnoreCase), "Vast API client accepted or followed a redirect");
+        Check(redirect.Requests == 1, "redirect response was not requested");
+        Check(target.Requests == 0, "Vast API followed a redirect to another endpoint");
+        Check(redirect.Authorization == "Bearer secret-key", "initial authenticated request missing");
+
+        var direct = new VastApi("secret-key", $"http://127.0.0.1:{target.Port}/api");
+        var result = await direct.GetAsync("users/current");
+        Check(result is JsonObject && result["id"]?.GetValue<int>() == 123, "direct Vast API response failed");
+        Check(target.Requests == 1, "direct request count mismatch");
+        Check(target.Authorization == "Bearer secret-key", "direct request missing authorization");
+        Console.WriteLine("PASS Vast API rejects redirects without forwarding credentials and parses direct responses");
+    }
+}
+
+sealed class TinyHttp : IDisposable
+{
+    readonly TcpListener listener = new(IPAddress.Loopback, 0);
+    readonly CancellationTokenSource stop = new();
+    readonly int status;
+    readonly string body;
+    readonly string? location;
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    public int Requests;
+    public string? Authorization;
+
+    public TinyHttp(int status, string body, string? location = null)
+    {
+        this.status = status;
+        this.body = body;
+        this.location = location;
+        listener.Start();
+        _ = Run();
+    }
+
+    async Task Run()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            TcpClient tcp;
+            try { tcp = await listener.AcceptTcpClientAsync(stop.Token); } catch { break; }
+            _ = Handle(tcp);
+        }
+    }
+
+    async Task Handle(TcpClient tcp)
+    {
+        using (tcp)
+        {
+            try
+            {
+                using var stream = tcp.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                var requestLine = await reader.ReadLineAsync();
+                if (string.IsNullOrEmpty(requestLine)) return;
+                string? line;
+                while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync()))
+                {
+                    var colon = line.IndexOf(':');
+                    if (colon > 0 && line[..colon].Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+                        Authorization = line[(colon + 1)..].Trim();
+                }
+                Interlocked.Increment(ref Requests);
+                var reason = status switch { 200 => "OK", 302 => "Found", _ => "Response" };
+                var bytes = Encoding.UTF8.GetBytes(body);
+                var headers = new StringBuilder()
+                    .Append($"HTTP/1.1 {status} {reason}\r\n")
+                    .Append("Content-Type: application/json\r\n")
+                    .Append($"Content-Length: {bytes.Length}\r\n");
+                if (location != null) headers.Append($"Location: {location}\r\n");
+                headers.Append("Connection: close\r\n\r\n");
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(headers.ToString()));
+                await stream.WriteAsync(bytes);
+            }
+            catch { }
+        }
+    }
+
+    public void Dispose() { stop.Cancel(); listener.Stop(); }
+}

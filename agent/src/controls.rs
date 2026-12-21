@@ -3,13 +3,16 @@
 //! Reads are unprivileged (nvidia-smi, NVML through dlopen). Changes run through
 //! the setuid helper installed at `/usr/local/libexec/vast-monitor-agent-helper` (a copy of this
 //! binary invoked with `--control`), or directly when the agent itself runs as root.
+//! The service flag only gates HTTP requests: any local account allowed to execute
+//! the helper can invoke `--control` itself. Use a dedicated restricted service
+//! account and restrict helper execution to that account; this is not per-process auth.
 
 use serde_json::{json, Value};
 use std::{
     env,
     ffi::{c_char, c_int, c_uint, c_void, CString},
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
@@ -19,6 +22,7 @@ pub const HELPER: &str = "/usr/local/libexec/vast-monitor-agent-helper";
 
 extern "C" {
     fn geteuid() -> c_uint;
+    fn faccessat(dirfd: c_int, path: *const c_char, mode: c_int, flags: c_int) -> c_int;
     fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
@@ -28,13 +32,38 @@ fn euid() -> u32 {
 }
 
 fn helper_ready() -> bool {
-    fs::metadata(HELPER)
-        .map(|m| m.uid() == 0 && (m.mode() & 0o4000) != 0 && (m.mode() & 0o111) != 0)
+    fs::symlink_metadata(HELPER)
+        .map(|m| m.is_file() && safe_helper_mode(m.uid(), m.mode()) && effective_execute(Path::new(HELPER)))
         .unwrap_or(false)
+}
+
+// faccessat with AT_EACCESS checks effective credentials, supplementary groups,
+// search permission and ACLs. Root still needs an execute bit on a regular file.
+fn effective_execute(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    const AT_FDCWD: c_int = -100;
+    #[cfg(target_os = "linux")]
+    const AT_EACCESS: c_int = 0x200;
+    #[cfg(target_os = "macos")]
+    const AT_FDCWD: c_int = -2;
+    #[cfg(target_os = "macos")]
+    const AT_EACCESS: c_int = 0x10;
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    unsafe { faccessat(AT_FDCWD, path.as_ptr(), 1, AT_EACCESS) == 0 }
+}
+
+fn safe_helper_mode(owner: u32, mode: u32) -> bool {
+    owner == 0 && mode & 0o4000 != 0 && mode & 0o100 != 0 && mode & 0o027 == 0
+}
+
+pub fn current_helper_safe() -> bool {
+    fs::metadata("/proc/self/exe").map(|m| m.is_file() && safe_helper_mode(m.uid(), m.mode())).unwrap_or(false)
 }
 
 /// Controls run in-process when the agent is root, otherwise through the setuid helper.
 pub fn can_control() -> bool {
+    #[cfg(test)]
+    if fixture::enabled() { return true; }
     euid() == 0 || helper_ready()
 }
 
@@ -42,10 +71,20 @@ pub fn control_reason() -> &'static str {
     "Power and fan controls need the agent control helper. Re-run the Vast Monitor agent install script on this host as an administrator."
 }
 
+fn root_trusted_executable(path: &Path) -> bool {
+    let trusted_dirs = |path: &Path| path.ancestors().skip(1).all(|dir| {
+        fs::metadata(dir).map(|m| m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0).unwrap_or(false)
+    });
+    if !trusted_dirs(path) { return false; }
+    let Ok(path) = fs::canonicalize(path) else { return false };
+    let Ok(file) = fs::metadata(&path) else { return false };
+    file.is_file() && file.uid() == 0 && file.mode() & 0o022 == 0 && trusted_dirs(&path)
+}
+
 fn nvidia_smi() -> Option<&'static str> {
     ["/usr/bin/nvidia-smi", "/usr/local/nvidia/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"]
         .into_iter()
-        .find(|path| Path::new(path).is_file())
+        .find(|path| Path::new(path).is_file() && (euid() != 0 || root_trusted_executable(Path::new(path))))
 }
 
 fn run_nvidia_smi(args: &[&str]) -> Result<String, String> {
@@ -253,6 +292,8 @@ fn parse_percent(value: &str) -> Option<u32> {
 /// Applies one validated control operation. Shared by the helper (as root) and the agent (when root).
 pub fn apply_control(args: &[String]) -> Result<(), String> {
     let arg = |index: usize| args.get(index).map(String::as_str).unwrap_or_default();
+    let expected = match arg(0) { "power" => 3, "fan-gpu" => 4, "fan-gpu-auto" => 3, _ => 0 };
+    if expected != 0 && args.len() != expected { return Err("Invalid control arguments.".to_string()); }
     match arg(0) {
         "power" => {
             let gpu = parse_bounded(arg(1), 63).ok_or_else(|| "Invalid GPU index.".to_string())?;
@@ -298,6 +339,8 @@ pub fn helper_main(args: &[String]) -> Result<(), Box<dyn std::error::Error + Se
 }
 
 fn run_control(args: &[&str]) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = fixture::write(args) { return result; }
     if euid() == 0 {
         let owned: Vec<String> = args.iter().map(|value| value.to_string()).collect();
         return apply_control(&owned);
@@ -336,6 +379,8 @@ struct GpuRow {
 }
 
 fn gpu_rows() -> Vec<GpuRow> {
+    #[cfg(test)]
+    if let Some(rows) = fixture::rows() { return rows; }
     let Ok(text) = run_nvidia_smi(&[
         "--query-gpu=index,name,power.limit,power.default_limit,power.min_limit,power.max_limit,power.draw",
         "--format=csv,noheader,nounits",
@@ -451,6 +496,8 @@ struct FanRecord {
 }
 
 fn gpu_fans() -> Vec<FanRecord> {
+    #[cfg(test)]
+    if let Some(fans) = fixture::fans() { return fans; }
     let mut fans = Vec::new();
     let rows = gpu_rows();
     if rows.is_empty() {
@@ -536,6 +583,8 @@ fn apply_gpu_fan(id: &str, percent: Option<u32>) -> Result<(), String> {
         Some(value) => run_control(&["fan-gpu", &gpu.to_string(), &index.to_string(), &value.to_string()])?,
         None => run_control(&["fan-gpu-auto", &gpu.to_string(), &index.to_string()])?,
     }
+    #[cfg(test)]
+    if fixture::enabled() { return Ok(()); }
     remember_gpu_manual(id, percent.is_some());
     Ok(())
 }
@@ -609,9 +658,65 @@ pub fn set_fan(body: &Value) -> Result<Value, String> {
     read_gpu_fan_change(std::slice::from_ref(&fan.id), percent)
 }
 
+// In-memory device and helper substitute, compiled only into tests. It never
+// calls the real helper, NVIDIA tools, driver, or persistent control config.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    struct Device { watts: f64, fan: Option<u32>, confirm: bool }
+    static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
+    pub fn start() { *DEVICE.lock().unwrap() = Some(Device { watts: 250.0, fan: None, confirm: true }); }
+    pub fn stop() { *DEVICE.lock().unwrap() = None; }
+    pub fn reject_readback() { DEVICE.lock().unwrap().as_mut().unwrap().confirm = false; }
+    pub fn enabled() -> bool { DEVICE.lock().unwrap().is_some() }
+    pub(super) fn rows() -> Option<Vec<GpuRow>> {
+        let device = DEVICE.lock().unwrap();
+        let device = device.as_ref()?;
+        Some(vec![GpuRow { index: 0, name: "fixture GPU".into(), limit: Some(device.watts), default: Some(250.0), min: Some(100.0), max: Some(400.0), draw: Some(150.0) }])
+    }
+    pub(super) fn fans() -> Option<Vec<FanRecord>> {
+        let device = DEVICE.lock().unwrap();
+        let device = device.as_ref()?;
+        Some(vec![FanRecord { id: "gpu0/fan0".into(), title: "fixture fan".into(), detail: "fixture GPU".into(), percent: Some(device.fan.unwrap_or(40)), min: 20, max: 100, rpm: Some(1000), mode: if device.fan.is_some() { "manual" } else { "auto" }, target_percent: device.fan, nvml_manual: Some(device.fan.is_some()) }])
+    }
+    pub(super) fn write(args: &[&str]) -> Option<Result<(), String>> {
+        let mut device = DEVICE.lock().unwrap();
+        let device = device.as_mut()?;
+        match args {
+            ["power", "0", watts] => if device.confirm { device.watts = watts.parse().unwrap(); },
+            ["fan-gpu", "0", "0", percent] => if device.confirm { device.fan = Some(percent.parse().unwrap()); },
+            ["fan-gpu-auto", "0", "0"] => if device.confirm { device.fan = None; },
+            _ => return Some(Err("Unexpected fixture operation".into())),
+        }
+        Some(Ok(()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn execute_access_checks_actual_effective_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("vast-execute-{}", std::process::id()));
+        fs::write(&path, b"fixture").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!effective_execute(&path));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(effective_execute(&path));
+        fs::remove_file(&path).unwrap();
+        assert!(!effective_execute(&path));
+    }
+
+    #[test]
+    fn helper_must_be_root_owned_and_not_world_accessible_or_group_writable() {
+        assert!(safe_helper_mode(0, 0o4750));
+        assert!(!safe_helper_mode(0, 0o4755));
+        assert!(!safe_helper_mode(0, 0o4770));
+        assert!(!safe_helper_mode(1000, 0o4750));
+        assert!(!safe_helper_mode(0, 0o0750));
+        assert!(apply_control(&["fan-gpu-auto".into(), "0".into(), "0".into(), "extra".into()]).is_err());
+    }
 
     fn gpu_fan(id: &str, policy: Option<bool>, target: Option<u32>) -> FanRecord {
         FanRecord {

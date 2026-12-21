@@ -4,24 +4,26 @@ The Vast Monitor agent runs on the Linux host and serves telemetry over HTTPS. T
 
 The agent reports CPU, RAM, swap, load, disk, network and readable hardware sensors. NVIDIA metrics use the host’s `nvidia-smi`. Docker metrics are optional and use `docker stats` under the existing login account. The service keeps up to an hour of minute samples in memory. History starts again after a restart.
 
-It can also change **GPU power limits** (`nvidia-smi -pl`) and **fan speeds** — GPU fans per fan through NVML, motherboard CPU / system fans through hwmon PWM channels — for the Vitals page of the desktop apps.
+It can also change **GPU power limits** (`nvidia-smi -pl`) and GPU fan speeds through NVML on the Controls page of the desktop apps.
 
 ## GPU power and fan control
 
-The installer asks whether to allow power and fan control. The changes themselves need root on the host, so the agent does not run as root: it calls a small root helper at `/usr/local/libexec/vast-monitor-agent-helper` (a copy of the agent binary) with `--control` arguments. A sudoers rule in `/etc/sudoers.d/vast-monitor-agent` allows only that helper for the installing account, and the helper validates every argument — a GPU index, a watt limit, a hwmon device/channel and a percentage — before writing any `/sys/class/hwmon` attribute or running `nvidia-smi` / NVML.
+GPU power and fan changes require privileged operations. The installer offers optional control setup that installs a root-owned copy of the agent binary at `/usr/local/libexec/vast-monitor-agent-helper` with execute-only named-account ACL access; no sudoers rule is installed. Telemetry does not require enabling controls, and you should review the installer and helper before enabling it.
 
-The installer asks whether to allow power and fan control (also when an address and port are passed as arguments); when you answer **y** it runs `sudo` once (asking for your administrator password on the terminal) to install the helper and removes `NoNewPrivileges=yes` from the agent’s systemd user unit — with that setting the setuid helper cannot elevate and the app shows “The Vast Monitor control helper needs root privileges.” You can enable or revoke it later on the host:
+Controls are enabled against an expected SHA-256 digest supplied in `VAST_AGENT_TRUSTED_SHA256`. The one-line installer computes this variable from the agent binary inside the signed-manifest-verified release archive before running the packaged installer, so answering **yes** at the prompt or using `--enable-controls` works without extra setup. `--disable-controls` and `--uninstall` do not need a digest.
+
+For a manual enable from a checkout, set `VAST_AGENT_TRUSTED_SHA256` to the SHA-256 of the installed `~/.local/bin/vast-monitor-agent` binary obtained from an independently verified source: verify `Vast-Monitor-Agent-linux-<arch>.tar.gz` against the signed `Vast-Monitor-release-manifest.json`, extract `agent/vast-monitor-agent`, and hash that file with `sha256sum`. Do not treat the adjacent `.sha256` asset as independent proof.
 
 ```sh
-# via the installer (no checkout needed)
+# via the installer (no checkout needed; the verified digest is supplied automatically)
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --enable-controls
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --disable-controls
-# from a checkout of this repository
-./install-user.sh --enable-controls     # asks for your administrator password via sudo
-./install-user.sh --disable-controls    # revoke it again
+# from a checkout, as the agent account; the script invokes sudo itself
+VAST_AGENT_TRUSTED_SHA256=<64-hex-digest> ./install-user.sh --enable-controls
+./install-user.sh --disable-controls
 ```
 
-`--update` refreshes the helper copy along with the binary, repairs the service unit if it still has `NoNewPrivileges=yes`, and `--uninstall` removes the helper and the sudoers rule.
+Use `--update` to update the agent, and `--uninstall` to remove it and its control setup. An existing restricted helper stays in place until a replacement has been staged and matched the trusted digest; without `VAST_AGENT_TRUSTED_SHA256` the restricted helper is kept unrefreshed, while a legacy world-accessible helper is revoked and controls are not re-enabled.
 
 The Controls page controls **GPU power limits** and **GPU fans** only. Motherboard / system fan control is not part of the agent or the apps. Without the helper the agent still serves telemetry and the Controls page shows a read-only note with the reason. On hosts without an NVIDIA driver or controllable fans the cards say so; GPU fan control also needs a driver that exposes the NVML fan control calls.
 
@@ -33,7 +35,7 @@ Run this on the Linux host, as the account that will own the agent:
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh
 ```
 
-The installer downloads the latest release binary for the machine’s architecture (x86_64 or aarch64), verifies its SHA-256 checksum and runs the setup wizard. If no release binary matches, it builds from source — that path needs a [current stable Rust toolchain](https://rust-lang.org/install/), a C compiler and Cargo registry access. Either way, setup needs Python 3, OpenSSL 3 and GNU coreutils on the host.
+The installer resolves the latest `vMAJOR.MINOR.PATCH` release and downloads `Vast-Monitor-release-manifest.json`, its ECDSA P-256 SHA-256 signature `Vast-Monitor-release-manifest.sig`, and `Vast-Monitor-Agent-linux-x86_64.tar.gz` or `Vast-Monitor-Agent-linux-aarch64.tar.gz` from that exact tag. It verifies the manifest signature with the embedded release public key, then checks the archive's exact size and SHA-256 against the signed manifest before extracting the packaged installer, `setup-ui.py`, `README.md` and `vast-monitor-agent`. There is no source fallback and no release files are fetched from a mutable branch: unsupported architectures (anything other than x86_64 or aarch64), missing or unsigned manifests, wrong versions, size or digest mismatches, and invalid archives fail closed before `install-user.sh` runs. Setup needs Python 3, OpenSSL 3, `curl`, `tar`, `timeout` and GNU coreutils on the host; building from a checkout also needs a [current stable Rust toolchain](https://rust-lang.org/install/) and a C compiler.
 
 The terminal wizard lists private IPv4 addresses on active interfaces. Pick the LAN address your desktop can reach or enter it manually, choose a port (default `9455`), then set a password of at least 12 characters. The installer hides password input. Docker monitoring uses the current account’s existing Docker access when available.
 
@@ -55,7 +57,11 @@ Add `--no-docker` to skip Docker metrics and `--no-service` to skip the systemd 
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --update
 ```
 
-This downloads the latest release binary, verifies the checksum, replaces `~/.local/bin/vast-monitor-agent` and restarts the service (or the background process) with the same address, port and Docker setting. The certificate, password and Host ID stay the same, so the desktop app keeps working without reconnecting. From a checkout run `cd agent && ./install-user.sh --update` — it rebuilds with Cargo when there is no release binary next to the script.
+This verifies the signed release manifest and archive, replaces `~/.local/bin/vast-monitor-agent` and restarts the service (or the background process) with the same address, port and Docker setting. The bootstrap computes `VAST_AGENT_TRUSTED_SHA256` from the manifest-verified binary before running the packaged installer, so an existing restricted control helper is refreshed to the verified binary. The certificate, password and Host ID stay the same, so the desktop app keeps working without reconnecting.
+
+From a checkout run `cd agent && ./install-user.sh --update` — it rebuilds with Cargo when there is no release binary next to the script. Set `VAST_AGENT_TRUSTED_SHA256` to the verified new binary digest to refresh a restricted helper; without it, the working restricted helper is preserved unrefreshed and a legacy world-accessible helper is revoked without re-enabling controls.
+
+An updater or helper installed before signed-manifest verification is a one-time trust boundary: the signed installer verifies the replacement and revokes legacy helpers, but it cannot retroactively authenticate what was already on the host. Verify or remove such an installation before relying on it.
 
 ## Uninstall
 

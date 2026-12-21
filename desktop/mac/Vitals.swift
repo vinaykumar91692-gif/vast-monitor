@@ -178,13 +178,10 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                 }
                 .labelsHidden().frame(width: 118)
             }
-            if let source = store.vitalsSource {
+            if store.vitalsSource != nil {
                 let status = status(for: store, live: live, range: range)
                 VitalsStatus(label: status.label, color: status.color)
                 Menu {
-                    if let url = source.beszelPage {
-                        Link("Open in Beszel", destination: url)
-                    }
                     Button("Add or update host", action: connect)
                     Button("Forget this host", role: .destructive) { Task { await store.disconnectVitals() } }
                 } label: {

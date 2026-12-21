@@ -13,7 +13,25 @@ jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Test macOS layout, pairing and forgotten-host security fixtures
+        run: |
+          python3 -B -m unittest desktop/mac/tests/test_gpu_table_layout.py -v
+          python3 -B desktop/mac/tests/test_agent_pairing.py -v
+          python3 -B desktop/mac/tests/test_forget_host.py -v
+          python3 -B desktop/mac/tests/test_credential_storage.py -v
+      - name: Test macOS saved-host migration, thermal alerts and signed updates
+        run: |
+          tmp="$(mktemp -d)"
+          xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/Services.swift desktop/mac/MachineData.swift desktop/mac/SavedConnections.swift desktop/mac/tests/SavedHostsMigrationTests.swift -o "$tmp/saved-hosts-migration-tests"
+          "$tmp/saved-hosts-migration-tests"
+          xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/{Services,MachineData,Beszel,DirectAgent}.swift desktop/mac/tests/ThermalAlertsTests.swift -o "$tmp/thermal-alert-tests"
+          "$tmp/thermal-alert-tests"
+          xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/UpdateChecker.swift desktop/mac/tests/UpdateManifestTests.swift -o "$tmp/update-manifest-tests"
+          "$tmp/update-manifest-tests"
       - run: sh desktop/release-mac.sh
       - name: Check the native application bundle
         run: |
@@ -22,7 +40,7 @@ jobs:
           lipo "$app/Contents/MacOS/VastMonitor" -verify_arch arm64 x86_64
           codesign --verify --strict "$app"
           shasum -a 256 dist/Vast-Monitor-macOS.{dmg,zip} | sed 's|  dist/|  |' > dist/SHA256-macOS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos
           path: dist/*
@@ -31,12 +49,12 @@ jobs:
   windows:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
           architecture: x64
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '8.0.x'
       - name: Install Inno Setup
@@ -55,7 +73,7 @@ jobs:
           $exe = Get-Item dist/Vast-Monitor-Setup-Windows-x64.exe
           $sha = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$sha  $($exe.Name)" | Set-Content -Encoding ascii dist/SHA256-Windows.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
           path: |
@@ -66,27 +84,43 @@ jobs:
   linux-desktop:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Test the backend and Vitals data
         run: python -B -m unittest discover -s desktop/windows -v
+      - name: Test native store, pairing, migration and update verification
+        run: |
+          run_home="$(mktemp -d)"
+          for project in StoreTests HostMigrationTests PairingTests UpdateTests RedirectTests; do
+            home="$run_home/$project"
+            mkdir -p "$home"
+            STORE_TEST_HOME="$home" HOME="$run_home" XDG_DATA_HOME="$home" TMPDIR="$home" \
+              dotnet run --project "desktop/native/tests/$project.csproj" -c Release
+          done
       - name: Test Controls request ordering
         run: node --test desktop/windows/test_controls_order.js
+      - name: Test release manifest generation
+        run: python3 -B -m unittest scripts/test_release_manifest.py -v
       - name: Check the installer scripts
         run: |
           sh -n install-agent.sh
           sh -n agent/install-user.sh
           sh -n desktop/linux/install.sh
           sh -n desktop/linux/vast-monitor
+      - name: Test Linux keyring preflight
+        run: sh desktop/linux/test-preflight.sh
       - name: Build the Linux desktop app
         run: sh desktop/linux/build-linux.sh
       - name: Write checksum
         run: |
           cd dist
           sha256sum Vast-Monitor-Linux-x64.tar.gz > SHA256-Linux.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-desktop
           path: dist/*
@@ -103,7 +137,11 @@ jobs:
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Test the bootstrap and installer security contracts
+        run: |
+          python3 -B agent/test_bootstrap_security.py -v
+          python3 -B agent/test-install.py --security-tests
       - run: |
           cargo test --manifest-path agent/Cargo.toml
           cargo build --release --manifest-path agent/Cargo.toml
@@ -122,7 +160,7 @@ jobs:
       - name: Smoke-test the installer (install, update, uninstall)
         if: matrix.arch == 'x86_64'
         run: python3 agent/test-install.py "dist/Vast-Monitor-Agent-linux-${{ matrix.arch }}.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-${{ matrix.arch }}
           path: dist/*
@@ -135,11 +173,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          sparse-checkout: CHANGELOG.md
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            scripts/release_manifest.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           merge-multiple: true
           path: dist
@@ -154,6 +195,30 @@ jobs:
           else
             echo "notes=" >> "$GITHUB_ENV"
           fi
+      - name: Generate release manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 -B scripts/release_manifest.py "$RELEASE_TAG" dist
+      - name: Sign and verify release manifest
+        env:
+          VAST_RELEASE_SIGNING_KEY: ${{ secrets.VAST_RELEASE_SIGNING_KEY }}
+        run: |
+          set +x
+          if [ -z "$VAST_RELEASE_SIGNING_KEY" ]; then
+            echo "VAST_RELEASE_SIGNING_KEY is required" >&2
+            exit 1
+          fi
+          public_key="$RUNNER_TEMP/vast-release-public.pem"
+          printf '%s\n' \
+            '-----BEGIN PUBLIC KEY-----' \
+            'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENzn4/jFuNcdkh9xke3F9dUw8sUwu' \
+            '3KG5aGTEIJbRuRD3ahBPfb02wQZvmwZ0xKIXbVdoTrl0Jj0m4Ew8wU+Pow==' \
+            '-----END PUBLIC KEY-----' > "$public_key"
+          printf '%s\n' "$VAST_RELEASE_SIGNING_KEY" | /usr/bin/openssl dgst -sha256 -sign /dev/stdin \
+            -out dist/Vast-Monitor-release-manifest.sig dist/Vast-Monitor-release-manifest.json
+          unset VAST_RELEASE_SIGNING_KEY
+          /usr/bin/openssl dgst -sha256 -verify "$public_key" \
+            -signature dist/Vast-Monitor-release-manifest.sig dist/Vast-Monitor-release-manifest.json
       - name: Publish the desktop apps and Linux agent
         env:
           GH_TOKEN: ${{ github.token }}

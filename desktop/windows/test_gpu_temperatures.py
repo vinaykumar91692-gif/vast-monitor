@@ -18,11 +18,11 @@ class GpuTemperatureTests(unittest.TestCase):
             self.assertIsNone(devices[1]['memory_temp'])
 
     def test_mixed_vendor_ids_and_old_history_fields_survive_normalization(self):
-        import beszel
+        import host_data
         stats = {'g': {'0': {'n': 'NVIDIA', 'hotspot_temp': 101},
                        'amd-0000:03:00.0': {'n': 'AMD', 'memory_temp': 102},
                        '1': {'n': 'Old GPU'}}, 't': {'GPU 1': 71}}
-        point = beszel.chart_point(stats, 123)
+        point = host_data.chart_point(stats, 123)
         devices = {device['id']: device for device in point['gpus']}
         self.assertEqual(devices['amd-0000:03:00.0']['memory_temp'], 102)
         self.assertEqual(devices['0']['hotspot_temp'], 101)

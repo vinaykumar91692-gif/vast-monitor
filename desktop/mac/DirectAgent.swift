@@ -1,40 +1,48 @@
 import CommonCrypto
 import CryptoKit
 import Foundation
+import Network
 import Security
 
 struct AgentEndpoint: Sendable {
+    static func address(_ ip: String, _ port: String) throws -> Int {
+        let pieces = ip.components(separatedBy: ".")
+        let octets = pieces.compactMap { UInt8($0) }
+        guard octets.count == 4, octets.map({ String($0) }) == pieces,
+              octets[0] == 10 || octets[0] == 127 ||
+              (octets[0] == 192 && octets[1] == 168) ||
+              (octets[0] == 172 && (16...31).contains(octets[1])),
+              let p = Int(port), (1...65535).contains(p) else {
+            throw Problem("Enter a private IPv4 address and a port between 1 and 65535.")
+        }
+        return p
+    }
     let ip: String
     let port: Int
     var address: String { "\(ip):\(port)" }
 
     init(ip: String, port: String) throws {
         self.ip = ip.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.port = try Hub.address(self.ip, port.trimmingCharacters(in: .whitespacesAndNewlines))
+        self.port = try AgentEndpoint.address(self.ip, port.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func discover() async throws -> AgentIdentity {
-        let trust = AgentTrust(host: ip)
-        let session = makeAgentSession(trust)
-        defer { session.finishTasksAndInvalidate() }
-        let response = try await agentRequest("auth", endpoint: self, session: session)
-        let salt = text(response["salt"])
-        guard let fingerprint = trust.fingerprint, AgentIdentity.isHexDigest(salt) else {
-            throw Problem("The host did not provide valid agent authentication information.")
-        }
-        return AgentIdentity(endpoint: self, fingerprint: fingerprint, salt: salt)
+        let fingerprint = try await AgentDiscovery(endpoint: self).run()
+        return AgentIdentity(endpoint: self, fingerprint: fingerprint)
     }
 }
 
 struct AgentIdentity: Sendable {
     let endpoint: AgentEndpoint
     let fingerprint: String
-    let salt: String
     private var storageKey: String { "agentCertificate." + endpoint.address }
 
     @MainActor var isTrusted: Bool { UserDefaults.standard.string(forKey: storageKey) == fingerprint }
     @MainActor var hasChanged: Bool { UserDefaults.standard.string(forKey: storageKey).map { $0 != fingerprint } ?? false }
     @MainActor func remember() { UserDefaults.standard.set(fingerprint, forKey: storageKey) }
+    @MainActor static func forget(endpoint: AgentEndpoint) {
+        UserDefaults.standard.removeObject(forKey: "agentCertificate." + endpoint.address)
+    }
 
     var identificationCode: String {
         let digits = Array(fingerprint.prefix(20).uppercased())
@@ -47,7 +55,21 @@ struct AgentIdentity: Sendable {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    func deriveToken(password: String) throws -> String {
+    func authenticate(password: String) async throws -> String {
+        let normalized = password.precomposedStringWithCanonicalMapping
+        guard (1...1024).contains(normalized.utf8.count) else { throw Problem("Enter the agent password.") }
+        let session = makeAgentSession(AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint))
+        defer { session.invalidateAndCancel() }
+        let response = try await agentRequest("auth", endpoint: endpoint, session: session,
+                                              method: "POST", body: ["password": normalized])
+        let salt = text(response["salt"])
+        guard Self.isHexDigest(salt) else { throw Problem("Invalid authentication parameters.") }
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.deriveToken(password: normalized, salt: salt)
+        }.value
+    }
+
+    static func deriveToken(password: String, salt: String) throws -> String {
         let bytes = Array(password.precomposedStringWithCanonicalMapping.utf8)
         guard (1...1024).contains(bytes.count) else { throw Problem("Enter the agent password.") }
         guard Self.isHexDigest(salt) else { throw Problem("Invalid authentication parameters.") }
@@ -68,14 +90,70 @@ struct AgentIdentity: Sendable {
     }
 }
 
+// Establish TLS only: discovery sends no HTTP request and no credentials.
+private final class AgentDiscovery: @unchecked Sendable {
+    private let endpoint: AgentEndpoint
+    private let queue = DispatchQueue(label: "agent.certificate.discovery")
+    private var connection: NWConnection?
+    private var continuation: CheckedContinuation<String, Error>?
+    private var fingerprint: String?
+
+    init(endpoint: AgentEndpoint) { self.endpoint = endpoint }
+
+    func run() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                self.continuation = continuation
+                let tls = NWProtocolTLS.Options()
+                sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+                sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, secTrust, complete in
+                    let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+                    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                          let certificate = chain.first,
+                          SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
+                          SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+                          SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, self.endpoint.ip as CFString)) == errSecSuccess,
+                          SecTrustEvaluateWithError(trust, nil) else { complete(false); return }
+                    self.fingerprint = SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
+                        .map { String(format: "%02x", $0) }.joined()
+                    complete(true)
+                }, self.queue)
+                let parameters = NWParameters(tls: tls)
+                let connection = NWConnection(host: NWEndpoint.Host(self.endpoint.ip),
+                                              port: NWEndpoint.Port(rawValue: UInt16(self.endpoint.port))!,
+                                              using: parameters)
+                self.connection = connection
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        if let fingerprint = self.fingerprint { self.finish(.success(fingerprint)) }
+                        else { self.finish(.failure(Problem("The host did not provide a certificate."))) }
+                    case .failed(let error): self.finish(.failure(error))
+                    default: break
+                    }
+                }
+                connection.start(queue: self.queue)
+                self.queue.asyncAfter(deadline: .now() + 8) {
+                    self.finish(.failure(Problem("Timed out checking the agent certificate.")))
+                }
+            }
+        }
+    }
+
+    private func finish(_ result: Result<String, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        connection?.cancel()
+        connection = nil
+        continuation.resume(with: result)
+    }
+}
+
 private final class AgentTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let host: String
-    let expectedFingerprint: String?
-    private let lock = NSLock()
-    private var observed: String?
-    var fingerprint: String? { lock.withLock { observed } }
+    let expectedFingerprint: String
 
-    init(host: String, expectedFingerprint: String? = nil) {
+    init(host: String, expectedFingerprint: String) {
         self.host = host
         self.expectedFingerprint = expectedFingerprint
     }
@@ -91,15 +169,13 @@ private final class AgentTrust: NSObject, URLSessionTaskDelegate, @unchecked Sen
         }
         let hash = SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
             .map { String(format: "%02x", $0) }.joined()
-        // Only the discovery session can omit a pin, and it never sends credentials.
-        guard expectedFingerprint == nil || hash == expectedFingerprint,
+        guard hash == expectedFingerprint,
               SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustEvaluateWithError(trust, nil) else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        lock.withLock { observed = hash }
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
@@ -317,13 +393,11 @@ struct FansState: Sendable {
 
 enum VitalsSource {
     case direct(DirectAgent, name: String)
-    case beszel(Hub)
     case demo(name: String)
 
     var name: String {
         switch self {
         case let .direct(_, name): return name
-        case let .beszel(hub): return hub.name
         case let .demo(name): return name
         }
     }
@@ -331,7 +405,6 @@ enum VitalsSource {
     var label: String {
         switch self {
         case .direct: return "Direct agent"
-        case .beszel: return "Beszel"
         case .demo: return "Sample"
         }
     }
@@ -339,20 +412,13 @@ enum VitalsSource {
     var address: String {
         switch self {
         case let .direct(agent, _): return "\(agent.ip):\(agent.port)"
-        case let .beszel(hub): return "\(hub.ip):\(hub.port)"
         case .demo: return ""
         }
-    }
-
-    var beszelPage: URL? {
-        guard case let .beszel(hub) = self else { return nil }
-        return URL(string: "http://\(hub.ip):\(hub.port)/system/\(hub.system)")
     }
 
     func listen(_ receive: @escaping @MainActor (Reading) -> Void) async throws {
         switch self {
         case let .direct(agent, _): try await agent.listen(receive)
-        case let .beszel(hub): try await hub.listen(receive)
         case .demo: while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) }
         }
     }

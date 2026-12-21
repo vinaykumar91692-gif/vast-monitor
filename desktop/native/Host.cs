@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -63,40 +65,71 @@ public sealed class HostException : Exception
     public HostException(string message) : base(message) { }
 }
 
-/// <summary>Reads a host running the Vast Monitor Linux agent (direct HTTPS) or a Beszel Hub.</summary>
+/// <summary>Reads a host running the Vast Monitor agent over pinned HTTPS.</summary>
 public sealed class HostClient
 {
     public HostInfo Info { get; }
     string _token = "";
 
     HttpClient? _http;
-    HttpClient? _beszel;
-    string _beszelSystem = "";
 
     HostClient(HostInfo info) { Info = info; }
 
     public static async Task<HostClient> ConnectAsync(HostInfo info, string password)
     {
         var client = new HostClient(info);
-        if (info.Source == "beszel") await client.ConnectBeszelAsync(password);
-        else await client.ConnectAgentAsync(password);
+        if (info.Source != "agent" || !ValidFingerprint(info.Fingerprint))
+            throw new HostException("Confirm the host ID before connecting.");
+        await client.ConnectAgentAsync(password);
+        return client;
+    }
+
+    public static async Task<HostClient> RestoreAsync(HostInfo info)
+    {
+        if (info.Source != "agent" || !ValidFingerprint(info.Fingerprint))
+            throw new HostException("Confirm the host ID before connecting.");
+        if (info.CredentialFormat == "password") return await ConnectAsync(info, info.Secret);
+        if (info.CredentialFormat != "token-v1")
+            throw new HostException("The saved agent credential format is unsupported. Reconnect this host.");
+        if (info.Secret.Length != 64 || !info.Secret.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F'))
+            throw new HostException("The saved agent credential is invalid. Reconnect this host.");
+        var client = new HostClient(info) { _token = info.Secret.ToLowerInvariant() };
+        await client.VerifyConnectionAsync();
         return client;
     }
 
     // ---------- Direct agent ----------
 
-    string? _observed;
+    static bool ValidFingerprint(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
 
-    HttpClient AgentHttp(bool forAuth)
+    // Discovery sends no HTTP request or credentials; the result is untrusted until
+    // the user compares it with the ID displayed on the host.
+    public static async Task<string> DiscoverFingerprintAsync(string ip, int port)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(ip, port, timeout.Token);
+        string? observed = null;
+        using var tls = new SslStream(tcp.GetStream(), false, (_, cert, _, _) =>
+        {
+            if (cert == null) return false;
+            observed = Convert.ToHexString(SHA256.HashData(cert.GetRawCertData())).ToLowerInvariant();
+            return true; // Discovery only: no application data is sent on this stream.
+        });
+        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = ip }, timeout.Token);
+        return observed ?? throw new HostException("The host did not provide a certificate.");
+    }
+
+    HttpClient AgentHttp()
     {
         if (_http != null) return _http;
+        var expected = Convert.FromHexString(Info.Fingerprint); // snapshot, never mutable during requests
         var handler = new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
-            {
-                if (cert != null) _observed = Convert.ToHexString(SHA256.HashData(cert.RawData)).ToLowerInvariant();
-                return true;
-            }
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert != null &&
+                CryptographicOperations.FixedTimeEquals(SHA256.HashData(cert.RawData), expected)
         };
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
         return _http;
@@ -104,10 +137,14 @@ public sealed class HostClient
 
     async Task<JsonNode?> AgentSendAsync(HttpMethod method, string path, JsonObject? body)
     {
-        var http = AgentHttp(false);
+        var http = AgentHttp();
         using var req = new HttpRequestMessage(method, $"https://{Info.Ip}:{Info.Port}/v1/{path}");
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (_token != "") req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        if (path != "auth")
+        {
+            if (_token == "") throw new HostException("Agent credentials are required.");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        }
         if (body != null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var resp = await http.SendAsync(req);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized) throw new HostException("The agent rejected the saved credentials. Check the password.");
@@ -122,9 +159,7 @@ public sealed class HostClient
             throw new HostException(string.IsNullOrEmpty(message) ? $"The agent returned HTTP {(int)resp.StatusCode}." : message);
         }
         var node = JsonNode.Parse(text);
-        if (node is not JsonObject o || (int?)Json.Num(o["version"]) != 1) throw new HostException("The host returned an unsupported agent response.");
-        if (_observed != null && Info.Fingerprint != "" && !string.Equals(_observed, Info.Fingerprint, StringComparison.OrdinalIgnoreCase))
-            throw new HostException("The agent certificate changed. Edit the connection and verify the new fingerprint.");
+        if (node is not JsonObject o || Json.Num(o["version"]) != 1) throw new HostException("The host returned an unsupported agent response.");
         return node;
     }
 
@@ -195,78 +230,36 @@ public sealed class HostClient
 
     async Task ConnectAgentAsync(string password)
     {
-        JsonNode? auth;
-        try { auth = await AgentGetAsync("auth"); }
-        catch (HttpRequestException) { throw new HostException("Couldn’t read the agent. Check the host, port and network connection."); }
+        if (string.IsNullOrEmpty(password)) throw new HostException("Enter the agent password.");
+        var normalized = password.Normalize(NormalizationForm.FormC);
+        try
+        {
+            var auth = await AgentSendAsync(HttpMethod.Post, "auth", new JsonObject { ["password"] = normalized });
+            var salt = Json.Text(Json.Field(auth, "salt"));
+            if (salt.Length != 64 || !salt.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                throw new HostException("The host returned an invalid agent authentication response.");
+            var bytes = Encoding.UTF8.GetBytes(normalized);
+            try { _token = Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(bytes, Convert.FromHexString(salt), 600000, HashAlgorithmName.SHA256, 32)).ToLowerInvariant(); }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            await VerifyConnectionAsync();
+            Info.Secret = _token;
+            Info.CredentialFormat = "token-v1";
+        }
+        catch (HttpRequestException) { throw new HostException("Couldn’t verify the agent certificate or connect. Check the host ID and network."); }
         catch (TaskCanceledException) { throw new HostException("Couldn’t read the agent. Check the host, port and network connection."); }
-        var salt = Json.Text(Json.Field(auth, "salt"));
-        if (salt.Length != 64 || !salt.All(Uri.IsHexDigit)) throw new HostException("The host did not provide valid agent authentication information.");
-        if (Info.Fingerprint == "") Info.Fingerprint = _observed ?? "";
-        else if (_observed != null && !string.Equals(_observed, Info.Fingerprint, StringComparison.OrdinalIgnoreCase))
-            throw new HostException("The host certificate changed. Confirm the host ID again.");
-        if (password.Length == 64 && password.All(Uri.IsHexDigit))
-        {
-            // Already a derived agent token (saved by the macOS app or an earlier run).
-            _token = password.ToLowerInvariant();
-        }
-        else if (password.Length > 0)
-        {
-            var hash = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), Convert.FromHexString(salt), 600000, HashAlgorithmName.SHA256, 32);
-            _token = Convert.ToHexString(hash).ToLowerInvariant();
-        }
     }
 
-    // ---------- Beszel ----------
-
-    HttpClient BeszelHttp()
+    async Task VerifyConnectionAsync()
     {
-        if (_beszel != null) return _beszel;
-        _beszel = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        return _beszel;
-    }
-
-    async Task<JsonNode?> BeszelAsync(string path, string? token = null, JsonObject? credentials = null, string? query = null)
-    {
-        var http = BeszelHttp();
-        var url = $"http://{Info.Ip}:{Info.Port}/api/collections/{path}";
-        if (!string.IsNullOrEmpty(query)) url += "?" + query;
-        using var req = new HttpRequestMessage(credentials != null ? HttpMethod.Post : HttpMethod.Get, url);
-        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        // Beszel (PocketBase) expects the raw token, not a "Bearer" prefix.
-        if (!string.IsNullOrEmpty(token)) req.Headers.TryAddWithoutValidation("Authorization", token);
-        else if (!string.IsNullOrEmpty(_token)) req.Headers.TryAddWithoutValidation("Authorization", _token);
-        if (credentials != null) req.Content = new StringContent(credentials.ToJsonString(), Encoding.UTF8, "application/json");
-        using var resp = await http.SendAsync(req);
-        if (resp.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
-            throw new HostException(credentials != null ? "Beszel rejected sign-in. Check the email and password or use a user token." : "Beszel denied this request. Check access to the selected system or reconnect.");
-        if (!resp.IsSuccessStatusCode) throw new HostException($"Beszel returned HTTP {(int)resp.StatusCode}. Check your Hub and try again.");
-        var body = await resp.Content.ReadAsStringAsync();
-        return JsonNode.Parse(body);
-    }
-
-    async Task ConnectBeszelAsync(string password)
-    {
-        var token = password.Trim();
-        if (token == "")
-        {
-            if (Info.Email == "" || password == "") throw new HostException("Enter your Beszel email and password or a user token.");
-            var auth = await BeszelAsync("users/auth-with-password", credentials: new JsonObject { ["identity"] = Info.Email, ["password"] = password });
-            token = Json.Text(Json.Field(auth, "token"));
-        }
-        if (token.Length is < 8 or > 4096 || token.Any(c => c < '!' || c > '~')) throw new HostException("Beszel requires a valid user token.");
-        _token = token;
-        var filter = Uri.EscapeDataString("name=" + System.Text.Json.JsonSerializer.Serialize(Info.Name));
-        var systems = await BeszelAsync("systems/records", _token, query: $"filter={filter}&perPage=2&fields=id,name,status,updated,info");
-        if (Json.Field(systems, "items") is not JsonArray items || items.Count != 1 || Json.Text(Json.Field(items[0], "name")) != Info.Name)
-            throw new HostException("Beszel must show exactly one matching system. Check its name and your account access.");
-        _beszelSystem = Json.Text(Json.Field(items[0], "id"));
+        try { await AgentGetAsync("latest"); }
+        catch (HttpRequestException) { throw new HostException("Couldn’t verify the agent certificate or connect. Check the host ID and network."); }
+        catch (TaskCanceledException) { throw new HostException("Couldn’t read the agent. Check the host, port and network connection."); }
     }
 
     // ---------- Reading ----------
 
     public async Task<Reading> LatestAsync()
     {
-        if (Info.Source == "beszel") return await BeszelLatestAsync();
         var data = await AgentGetAsync("latest");
         var sample = Json.Field(data, "sample");
         var reading = ParseReading(sample, "Linux host");
@@ -278,7 +271,6 @@ public sealed class HostClient
     public async Task<List<Reading>> HistoryAsync()
     {
         var list = new List<Reading>();
-        if (Info.Source == "beszel") return await BeszelHistoryAsync();
         var data = await AgentGetAsync("history");
         if (Json.Field(data, "samples") is JsonArray samples)
             foreach (var s in samples)
@@ -287,68 +279,6 @@ public sealed class HostClient
                 if (r != null) list.Add(r);
             }
         return list;
-    }
-
-    async Task<List<Reading>> BeszelHistoryAsync()
-    {
-        var list = new List<Reading>();
-        foreach (var rec in (await BeszelStatsAsync(61)).OrderBy(r => r.time))
-        {
-            var r = ParseReading(rec.stats, Info.Name);
-            if (r == null) continue;
-            r.Name = Info.Name;
-            r.Time = rec.time;
-            list.Add(r);
-        }
-        return list;
-    }
-
-    async Task<Reading> BeszelLatestAsync()
-    {
-        var records = await BeszelStatsAsync(1);
-        if (records.Count == 0) throw new HostException("No one-minute samples returned.");
-        var reading = ParseReading(records[0].stats, Info.Name);
-        if (reading == null) throw new HostException("Beszel returned an unexpected sample.");
-        reading.Name = Info.Name;
-        reading.Time = records[0].time;
-        try
-        {
-            reading.Containers = await BeszelContainersAsync();
-        }
-        catch (HostException) { /* container stats are optional */ }
-        return reading;
-    }
-
-    async Task<List<ContainerInfo>> BeszelContainersAsync()
-    {
-        var list = new List<ContainerInfo>();
-        var filter = Uri.EscapeDataString($"system=\"{_beszelSystem}\" && type=\"1m\"");
-        var data = await BeszelAsync("container_stats/records", _token, query: $"filter={filter}&sort=-created&perPage=1&fields=stats,created");
-        if (Json.Field(data, "items") is not JsonArray items || items.Count == 0) return list;
-        if (items[0] is not JsonObject first || first["stats"] is not JsonArray rows) return list;
-        foreach (var row in rows)
-        {
-            if (row is not JsonObject c) continue;
-            var name = Json.Text(Json.Field(c, "n"));
-            if (name.Length > 0) list.Add(new ContainerInfo { Name = name, Cpu = Json.Num(Json.Field(c, "c")), Memory = Json.Num(Json.Field(c, "m")) });
-        }
-        return list;
-    }
-
-    async Task<List<(JsonObject stats, DateTime time)>> BeszelStatsAsync(int perPage)
-    {
-        var result = new List<(JsonObject stats, DateTime time)>();
-        var filter = Uri.EscapeDataString($"system=\"{_beszelSystem}\" && type=\"1m\"");
-        var data = await BeszelAsync("system_stats/records", _token, query: $"filter={filter}&sort=-created&perPage={perPage}&fields=stats,created");
-        if (Json.Field(data, "items") is not JsonArray items) return result;
-        foreach (var item in items)
-        {
-            if (item is not JsonObject row || row["stats"] is not JsonObject stats) continue;
-            var created = Json.Text(Json.Field(row, "created"));
-            var time = DateTime.TryParse(created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : DateTime.UtcNow;
-            result.Add((stats, time));
-        }
-        return result;
     }
 
     static Reading? ParseReading(JsonNode? sample, string name)
@@ -411,7 +341,7 @@ public sealed class HostClient
         if (gpuU.Count > 0) r.GpuPeak = gpuU.Max();
         var powers = r.Gpus.Where(g => g.P.HasValue).Select(g => g.P!.Value).ToList();
         if (powers.Count > 0) r.Power = powers.Sum();
-        // containers (Beszel container_stats uses lists; direct agent sample may include container list)
+        // Direct agent container list.
         if (Json.Field(s, "container") is JsonArray cs)
         {
             foreach (var c in cs.OfType<JsonObject>())

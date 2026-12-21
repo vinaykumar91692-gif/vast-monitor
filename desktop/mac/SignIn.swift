@@ -4,15 +4,9 @@ import SwiftUI
     @ObservedObject var store: Dashboard
     let kind: Login
     @Environment(\.dismiss) private var dismiss
-    @State private var ip = UserDefaults.standard.string(forKey: "hubIP") ?? ""
-    @State private var port = UserDefaults.standard.string(forKey:"hubPort") ?? "30333"
-    @State private var hubName = UserDefaults.standard.string(forKey: "hubName") ?? ""
     @State private var agentIP = UserDefaults.standard.string(forKey: "agentIP") ?? ""
     @State private var agentPort = UserDefaults.standard.string(forKey: "agentPort") ?? "9455"
-    @State private var direct = UserDefaults.standard.object(forKey: "useDirectAgent") as? Bool ?? true
-    @State private var email = ""
     @State private var secret = ""
-    @State private var useToken = false
     @State private var error = ""
     @State private var submitting = false
     @State private var identity: AgentIdentity?
@@ -37,40 +31,19 @@ import SwiftUI
                 SecureField("Vast.ai API key",text:$secret)
                 Link("Manage API keys ↗",destination:URL(string:"https://cloud.vast.ai/manage-keys/")!)
             } else {
-                Picker("Source", selection: $direct) {
-                    Text("Direct agent").tag(true)
-                    Text("Beszel").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: direct) { _, _ in
-                    secret = ""
-                    error = ""
-                }
                 HStack {
                     VStack(alignment:.leading) {
-                        Text(direct ? "Host IP address" : "Hub IP address").font(.caption)
-                        TextField("Private IPv4 address", text: direct ? $agentIP : $ip)
+                        Text("Host IP address").font(.caption)
+                        TextField("Private IPv4 address", text: $agentIP)
                     }
                     VStack(alignment:.leading) {
                         Text("Port").font(.caption)
-                        TextField(direct ? "9455" : "30333", text: direct ? $agentPort : $port)
+                        TextField("9455", text: $agentPort)
                     }.frame(width:112)
                 }
-                if direct {
-                    SecureField("Agent password", text: $secret)
-                } else {
-                    TextField("Beszel system name", text: $hubName)
-                    Text("HTTP sends credentials unencrypted. Use a trusted network and an account that can read this system.")
-                        .foregroundStyle(.orange)
-                    Picker("Sign in with",selection:$useToken) {
-                        Text("Email and password").tag(false)
-                        Text("User token").tag(true)
-                    }.onChange(of:useToken) { _,_ in secret = "" }
-                    if !useToken { TextField("Beszel email",text:$email) }
-                    SecureField(useToken ? "Beszel user token" : "Beszel password",text:$secret)
-                }
+                SecureField("Agent password", text: $secret)
             }
-            Text("Connections are saved in Keychain. Forget a host to remove its saved credentials.")
+            Text("Connections and API keys are saved locally in this app’s private container file, readable only by your user. Forget a connection to remove its saved credentials.")
                 .foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }
             HStack {
@@ -101,7 +74,7 @@ import SwiftUI
             do {
                 if kind == .vast {
                     try await store.signIn(value)
-                } else if direct {
+                } else {
                     let host: AgentIdentity
                     if let confirmed {
                         host = confirmed
@@ -114,9 +87,6 @@ import SwiftUI
                         }
                     }
                     try await store.signInAgent(identity: host, password: value)
-                } else {
-                    try await store.signInHub(ip: ip, port: port, name: hubName, email: email,
-                                              password: useToken ? "" : value, token: useToken ? value : "")
                 }
                 dismiss()
             } catch {

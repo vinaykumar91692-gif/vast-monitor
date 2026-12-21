@@ -1,0 +1,58 @@
+using System.Security.Cryptography;
+using System.Text;
+using VastMonitor;
+
+static void Reject(string name, Action action)
+{
+    try { action(); } catch (Exception) { Console.WriteLine("PASS " + name); return; }
+    throw new Exception("Accepted " + name);
+}
+static async Task RejectAsync(string name, Func<Task> action)
+{
+    try { await action(); } catch (Exception) { Console.WriteLine("PASS " + name); return; }
+    throw new Exception("Accepted " + name);
+}
+using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+using var wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var publicKey = key.ExportSubjectPublicKeyInfo();
+var data = Encoding.UTF8.GetBytes("test installer");
+var hash = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+byte[] MakeManifest(string version, string name, string sha, long size) => Encoding.UTF8.GetBytes($"{{\"version\":\"{version}\",\"assets\":{{\"{name}\":{{\"sha256\":\"{sha}\",\"size\":{size}}}}}}}");
+byte[] Sign(byte[] bytes) => key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+var manifest = MakeManifest("0.2.31", "setup.exe", hash, data.Length);
+var signature = Sign(manifest);
+var entry = UpdateChecker.VerifyManifest(manifest, signature, publicKey, "0.2.31", "setup.exe");
+if (entry.Size != data.Length || entry.Sha256 != hash) throw new Exception("valid manifest rejected");
+Console.WriteLine("PASS signed manifest");
+Reject("tampered manifest", () => UpdateChecker.VerifyManifest(MakeManifest("0.2.32", "setup.exe", hash, data.Length), signature, publicKey, "0.2.32", "setup.exe"));
+Reject("missing signature", () => UpdateChecker.VerifyManifest(manifest, Array.Empty<byte>(), publicKey, "0.2.31", "setup.exe"));
+Reject("wrong key", () => UpdateChecker.VerifyManifest(manifest, signature, wrongKey.ExportSubjectPublicKeyInfo(), "0.2.31", "setup.exe"));
+Reject("wrong version", () => UpdateChecker.VerifyManifest(manifest, signature, publicKey, "0.2.32", "setup.exe"));
+Reject("wrong asset", () => UpdateChecker.VerifyManifest(manifest, signature, publicKey, "0.2.31", "Setup.exe"));
+foreach (var bad in new[] { hash.ToUpperInvariant(), "abc", new string('z', 64) })
+{
+    var invalid = MakeManifest("0.2.31", "setup.exe", bad, data.Length);
+    Reject("invalid hash " + bad[..3], () => UpdateChecker.VerifyManifest(invalid, Sign(invalid), publicKey, "0.2.31", "setup.exe"));
+}
+var negative = MakeManifest("0.2.31", "setup.exe", hash, -1);
+Reject("negative size", () => UpdateChecker.VerifyManifest(negative, Sign(negative), publicKey, "0.2.31", "setup.exe"));
+var update = new UpdateAvailable { Url = "https://example.com/setup", ManifestUrl = "https://example.com/manifest" };
+if (update.CanInstall || await new UpdateChecker { Update = update }.InstallAsync()) throw new Exception("Missing signature allowed installation");
+update.SignatureUrl = "http://example.com/signature";
+if (update.CanInstall) throw new Exception("HTTP signature URL allowed");
+update.SignatureUrl = "https://example.com/signature";
+if (!update.CanInstall) throw new Exception("Complete HTTPS release unavailable");
+Console.WriteLine("PASS missing signature and URL gating");
+var file = Path.Combine(Path.GetTempPath(), "vast-update-test-" + Guid.NewGuid().ToString("N"));
+try
+{
+    await File.WriteAllBytesAsync(file, data);
+    await UpdateChecker.VerifyFileAsync(file, entry);
+    Console.WriteLine("PASS matching file");
+    await RejectAsync("wrong size", () => UpdateChecker.VerifyFileAsync(file, entry with { Size = data.Length + 1 }));
+    data[0] ^= 1;
+    await File.WriteAllBytesAsync(file, data);
+    await RejectAsync("wrong hash", () => UpdateChecker.VerifyFileAsync(file, entry));
+}
+finally { File.Delete(file); }
+Console.WriteLine("All update verification tests passed");

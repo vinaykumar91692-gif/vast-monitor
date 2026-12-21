@@ -1,0 +1,127 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json.Nodes;
+using VastMonitor;
+
+static class MigrationTests
+{
+ static void Check(bool b, string s) { if (!b) throw new Exception(s); }
+ static async Task Main()
+ {
+  var home = Environment.GetEnvironmentVariable("STORE_TEST_HOME") ?? throw new Exception("missing isolated home");
+  Check(Path.GetFullPath(Store.Dir).StartsWith(Path.GetFullPath(home) + Path.DirectorySeparatorChar), "store not isolated");
+  Directory.CreateDirectory(Store.Dir); var path = Path.Combine(Store.Dir, "native.json");
+  using var server = new Fixture();
+  foreach (var password in new[] { "café password", new string('a', 64) })
+  {
+   server.ExpectedPassword = password;
+   var saved = new JsonObject { ["selectedHost"] = "beszel|127.0.0.2:8090|old", ["currency"] = "USD", ["gpuTemp"] = 77, ["hosts"] = new JsonArray(
+     new JsonObject { ["source"]="beszel", ["ip"]="127.0.0.2", ["port"]=8090, ["name"]="old", ["secret"]="obsolete-beszel-credential", ["email"]="old@example.com" },
+     new JsonObject { ["source"]="agent", ["ip"]="127.0.0.1", ["port"]=server.Port, ["name"]="direct", ["secret"]=password, ["fingerprint"]=server.Fingerprint }) };
+   File.WriteAllText(path, saved.ToJsonString());
+   var data = Store.Load(); var host = data.Hosts.Single();
+   Check(data.SelectedHost == $"agent|127.0.0.1:{server.Port}|direct", "removed selected Beszel must select direct host");
+   var migratedText = File.ReadAllText(path);
+   Check(!migratedText.Contains("beszel", StringComparison.OrdinalIgnoreCase) && !migratedText.Contains("obsolete-beszel-credential", StringComparison.Ordinal) && !migratedText.Contains("old@example.com", StringComparison.Ordinal), "removed Beszel fields and credentials must be scrubbed from disk");
+   var migrated = JsonNode.Parse(migratedText)!.AsObject();
+   Check(migrated["currency"]!.GetValue<string>() == "USD" && migrated["gpuTemp"]!.GetValue<double>() == 77, "migration lost remaining settings");
+   var migratedHosts = migrated["hosts"]!.AsArray();
+   Check(migratedHosts.Count == 1 && migratedHosts[0]!["source"]!.GetValue<string>() == "agent" && migratedHosts[0]!["secret"]!.GetValue<string>() == password && migratedHosts[0]!["fingerprint"]!.GetValue<string>() == server.Fingerprint, "migration lost remaining agent host");
+   Check(migrated["selectedHost"]!.GetValue<string>() == $"agent|127.0.0.1:{server.Port}|direct", "migration did not persist fallback selection");
+   Check(Directory.GetFiles(Store.Dir, ".native-*.tmp").Length == 0, "migration left staging files");
+   Store.Save(data); data = Store.Load(); host = data.Hosts.Single();
+   var before = server.AuthCount;
+   await HostClient.RestoreAsync(host);
+   Check(server.AuthCount == before + 1 && server.Password == password, "legacy secret must be sent as password irrespective of length");
+   Check(host.Secret == server.Token && host.Secret != password, "successful pairing must replace password with token");
+   Store.Save(data); var restored = Store.Load().Hosts.Single(); before = server.AuthCount;
+   await HostClient.RestoreAsync(restored);
+   Check(server.AuthCount == before, "marked token must restore without password pairing");
+   File.WriteAllText(path, saved.ToJsonString()); host = Store.Load().Hosts.Single(); host.Fingerprint = new string('0',64);
+   try { await HostClient.RestoreAsync(host); throw new Exception("bad pin accepted"); } catch (HostException) {}
+   Check(host.Secret == password, "failed pairing must retain legacy password");
+   Store.Save(new Store.Data { Hosts = new() { host } }); host = Store.Load().Hosts.Single();
+   Check(host.Secret == password, "failed pairing must retain legacy password on disk");
+   host.Fingerprint = ""; before = server.AuthCount;
+   try { await HostClient.RestoreAsync(host); throw new Exception("missing pin accepted"); } catch (HostException) {}
+   Check(server.AuthCount == before && host.Secret == password, "unconfirmed host must not receive password");
+   host.Fingerprint = server.Fingerprint; server.ExpectedPassword = "different";
+   try { await HostClient.RestoreAsync(host); throw new Exception("wrong password accepted"); } catch (HostException) {}
+   Check(host.Secret == password && host.CredentialFormat == "password", "rejected password must remain migratable");
+   host.CredentialFormat = "unknown"; before = server.AuthCount;
+   try { await HostClient.RestoreAsync(host); throw new Exception("unknown format accepted"); } catch (HostException) {}
+   Check(server.AuthCount == before, "unknown credential format must fail closed");
+  }
+  Console.WriteLine("PASS legacy password migration and selected-host fallback");
+ }
+}
+sealed class Fixture : IDisposable
+{
+    readonly TcpListener listener = new(IPAddress.Loopback, 0);
+    readonly X509Certificate2 cert;
+    readonly CancellationTokenSource stop = new();
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    public string Fingerprint { get; }
+    public string Password = "", Token = "";
+    public int AuthCount, BearerCount;
+    public bool BadSalt = false;
+    public string ExpectedPassword = "café password";
+    const string Salt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    public Fixture()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        Fingerprint = Convert.ToHexString(SHA256.HashData(cert.RawData)).ToLowerInvariant();
+        listener.Start(); _ = Run();
+    }
+    async Task Run()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            TcpClient tcp;
+            try { tcp = await listener.AcceptTcpClientAsync(stop.Token); } catch { break; }
+            _ = Handle(tcp);
+        }
+    }
+    async Task Handle(TcpClient tcp)
+    {
+        using (tcp) using (var tls = new SslStream(tcp.GetStream()))
+        try
+        {
+            await tls.AuthenticateAsServerAsync(cert);
+            using var reader = new StreamReader(tls, Encoding.UTF8, false, 1024, true);
+            var line = await reader.ReadLineAsync(); if (line == null) return;
+            var requestLine = line;
+            var headers = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync())) { var i = line.IndexOf(':'); if(i > 0) headers[line[..i]] = line[(i+1)..].Trim(); }
+            int length = headers.TryGetValue("Content-Length", out var len) ? int.Parse(len) : 0;
+            var bodyText = new StringBuilder(); var byteCount = 0;
+            while (byteCount < length) { var one = new char[1]; if (await reader.ReadAsync(one.AsMemory()) == 0) break; bodyText.Append(one[0]); byteCount = Encoding.UTF8.GetByteCount(bodyText.ToString()); }
+            string body; var status = "200 OK";
+            if (!headers.ContainsKey("Authorization"))
+            {
+                if (!requestLine.StartsWith("POST /v1/auth ")) throw new Exception("anonymous endpoint");
+                AuthCount++; Password = JsonNode.Parse(bodyText.ToString())!["password"]!.GetValue<string>();
+                if (Password != ExpectedPassword) { status = "401 Unauthorized"; body = "{}"; }
+                else
+                {
+                    Token = Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(Password), Convert.FromHexString(Salt), 600000, HashAlgorithmName.SHA256, 32)).ToLowerInvariant();
+                    body = "{\"version\":1,\"salt\":\"" + (BadSalt ? Salt.ToUpperInvariant() : Salt) + "\"}";
+                }
+            }
+            else
+            {
+                if (requestLine.Contains(" /v1/auth ") || headers["Authorization"] != "Bearer " + Token) throw new Exception("wrong bearer");
+                BearerCount++; body = "{\"version\":1,\"sample\":{},\"samples\":[],\"gpus\":[],\"fans\":[]}";
+            }
+            var bytes = Encoding.UTF8.GetBytes(body); var header = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
+            await tls.WriteAsync(header); await tls.WriteAsync(bytes);
+        } catch { }
+    }
+    public void Dispose() { stop.Cancel(); listener.Stop(); cert.Dispose(); }
+}
