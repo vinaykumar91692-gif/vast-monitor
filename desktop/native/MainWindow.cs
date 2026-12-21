@@ -30,6 +30,8 @@ public sealed partial class MainWindow : Window
     readonly List<Reading> vitalsHistory = new();
     Button notifyBtn = null!, themeBtn = null!;
     ScrollViewer? scrollHost;
+    ScrollViewer? gpuTableScroll;
+    readonly Dictionary<string, double> gpuTableOffsets = new();
     DispatcherTimer? pollTimer;
     DispatcherTimer? refreshTimer;
 
@@ -457,6 +459,9 @@ public sealed partial class MainWindow : Window
             animatePage = false;
             hadData = hasData;
             chartAnimating = enter;
+            if (gpuTableScroll != null && lastRenderedPage != null)
+                gpuTableOffsets[lastRenderedPage] = gpuTableScroll.Offset.X;
+            gpuTableScroll = null;
             pageHost.Children.Clear();
             switch (page)
             {
@@ -682,33 +687,16 @@ public sealed partial class MainWindow : Window
         if (r.Gpus.Count > 0)
         {
             sp.Children.Add(new Border { Height = 1, Background = Ui.LineBrush, Margin = new Thickness(0, 4) });
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("1.8*,*,*,*,*") };
-            var header = new[] { "Device", "Utilization", "VRAM", "Temperature", "Power" };
-            for (var i = 0; i < header.Length; i++)
-            {
-                var tb = Ui.T(header[i], 11.5, fg: Ui.MutedBrush);
-                if (i > 0) tb.TextAlignment = TextAlignment.Right;
-                Grid.SetColumn(tb, i);
-                g.Children.Add(tb);
-            }
-            var row = 1;
-            g.RowDefinitions = new RowDefinitions("Auto," + string.Join(",", Enumerable.Repeat("Auto", Math.Min(r.Gpus.Count, 8))));
-            foreach (var gpu in r.Gpus.OrderBy(x => x.Id.Length).ThenBy(x => x.Id).Take(8))
-            {
-                var name = $"GPU {gpu.Id} · {gpu.Name}";
-                var vals = new[] { name, Ui.Pct(gpu.U), gpu.Mu != null && gpu.Mt is > 0 ? $"{gpu.Mu / 1024:0.0} / {gpu.Mt / 1024:0.0} GiB" : "—", Ui.Temp(gpu.Temp), Ui.Watts(gpu.P) };
-                for (var i = 0; i < vals.Length; i++)
+            sp.Children.Add(GpuReadingsHeader(r, r.Gpus));
+            var rows = r.Gpus.OrderBy(x => x.Id.Length).ThenBy(x => x.Id).Take(8)
+                .Select(gpu => new[]
                 {
-                    var tb = Ui.T(vals[i], 12, i == 0 ? FontWeight.Medium : null);
-                    if (i > 0) tb.TextAlignment = TextAlignment.Right;
-                    tb.Margin = new Thickness(0, row == 1 ? 4 : 2, 0, 0);
-                    Grid.SetColumn(tb, i);
-                    Grid.SetRow(tb, row);
-                    g.Children.Add(tb);
-                }
-                row++;
-            }
-            sp.Children.Add(g);
+                    $"GPU {gpu.Id} · {gpu.Name}", Ui.Pct(gpu.U),
+                    gpu.Mu != null && gpu.Mt is > 0 ? $"{gpu.Mu / 1024:0.0} / {gpu.Mt / 1024:0.0} GiB" : "—",
+                    Ui.Temp1(gpu.Temp), Ui.Temp1(gpu.HotspotTemp), Ui.Temp1(gpu.MemoryTemp), Ui.Temp1(gpu.HotspotDelta), Ui.Watts(gpu.P)
+                }).ToList();
+            var g = Ui.GpuTable(Ui.GpuTableColumns(), Ui.GpuHeaders, rows, 11.5, 12);
+            sp.Children.Add(GpuTableScroll(g));
         }
         if (r.Containers.Count > 0)
         {
@@ -717,6 +705,18 @@ public sealed partial class MainWindow : Window
                 sp.Children.Add(KeyValue(c.Name, $"{(c.Cpu != null ? c.Cpu.Value.ToString("0.0", CultureInfo.InvariantCulture) + "%" : "—")} · {(c.Memory != null ? (c.Memory.Value / 1048576).ToString("0", CultureInfo.InvariantCulture) + " MB" : "—")}"));
         }
         return Ui.Box(sp);
+    }
+
+    ScrollViewer GpuTableScroll(Grid grid)
+    {
+        var scroll = Ui.GpuTableScroll(grid);
+        gpuTableScroll = scroll;
+        var offset = gpuTableOffsets.GetValueOrDefault(page);
+        scroll.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (gpuTableScroll == scroll) scroll.Offset = new Vector(offset, 0);
+        }, DispatcherPriority.Background);
+        return scroll;
     }
 
     // ------------------------------------------------------------------ machines
@@ -1037,6 +1037,8 @@ public sealed partial class MainWindow : Window
         }));
         alerts.Children.Add(Ui.Divider());
         alerts.Children.Add(NumberRow("GPU temperature", "Alert when a GPU reaches this temperature.", store.GpuTemp, "°C", v => { store.GpuTemp = v; SaveSettings(); }, 50, 110));
+        alerts.Children.Add(NumberRow("GPU hotspot", "Alert when a reported GPU hotspot reaches this temperature.", store.GpuHotspot, "°C", v => { store.GpuHotspot = v; SaveSettings(); }, 50, 150));
+        alerts.Children.Add(NumberRow("GPU memory temperature", "Alert when reported GPU memory reaches this temperature.", store.GpuMemoryTemp, "°C", v => { store.GpuMemoryTemp = v; SaveSettings(); }, 50, 150));
         alerts.Children.Add(NumberRow("Reliability", "Alert when machine reliability drops below this value.", store.ReliabilityAlert, "%", v => { store.ReliabilityAlert = v; SaveSettings(); }, 80, 100));
         alerts.Children.Add(NumberRow("CPU usage", "Alert when host CPU usage reaches this level.", store.CpuAlert, "%", v => { store.CpuAlert = v; SaveSettings(); }, 50, 100));
         alerts.Children.Add(NumberRow("Memory usage", "Alert when host memory usage reaches this level.", store.RamAlert, "%", v => { store.RamAlert = v; SaveSettings(); }, 50, 100));
@@ -1049,7 +1051,7 @@ public sealed partial class MainWindow : Window
         resetRow.Children.Add(Ui.Btn("Reset alert defaults", () =>
         {
             store.AlertsEnabled = true;
-            store.GpuTemp = 85; store.ReliabilityAlert = 98; store.CpuAlert = 95; store.RamAlert = 95; store.DiskAlert = 95;
+            store.GpuTemp = 85; store.GpuHotspot = 100; store.GpuMemoryTemp = 100; store.ReliabilityAlert = 98; store.CpuAlert = 95; store.RamAlert = 95; store.DiskAlert = 95;
             store.AlertOffline = true; store.AlertReports = true; store.CooldownHours = 6;
             SaveSettings();
             RefreshNotifyButton();

@@ -169,7 +169,11 @@ enum Login: String, Identifiable {
     }
     private var background: Color { colors.background }
     private var s: Snapshot { store.snapshot }
-    private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } }
+    private var thermalAlerts: [GPUThermalAlert] {
+        let rules = AlertRules.current()
+        return store.reading?.gpuThermalAlerts(hotspotThreshold: rules.gpuHotspot, memoryThreshold: rules.gpuMemoryTemperature) ?? []
+    }
+    private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } + thermalAlerts.count }
     var body: some View {
         GeometryReader { window in
             let width = window.size.width
@@ -624,6 +628,14 @@ enum Login: String, Identifiable {
         VStack(alignment:.leading,spacing:15) {
             if alertCount == 0 {
                 Text(s.machines.isEmpty ? "No machine readings." : "No alerts in the available readings.")
+            }
+            ForEach(thermalAlerts, id: \.key) { alert in
+                HStack {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(store.vitalsSource?.name ?? "Host").bold()
+                    Text("GPU \(alert.gpuID) \(alert.sensor.rawValue) at " + measure(alert.temperature, " °C"))
+                    Spacer()
+                }
             }
             ForEach(s.machines) { m in
                 ForEach(m.warnings,id:\.self) { message in

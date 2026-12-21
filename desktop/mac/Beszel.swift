@@ -46,6 +46,15 @@ struct ContainerReading: Codable, Sendable {
     }
 }
 
+struct GPUThermalAlert {
+    enum Sensor: String { case hotspot, memory }
+
+    let gpuID: String
+    let sensor: Sensor
+    let temperature: Double
+    var key: String { "host:gpu:\(gpuID):\(sensor.rawValue)" }
+}
+
 struct Reading {
     let date: Date
     let values: Row
@@ -85,6 +94,26 @@ struct Reading {
         if let indexed = temperatures["GPU " + id] { return indexed }
         guard !name.isEmpty, gpus.values.filter({ text($0["n"]) == name }).count == 1 else { return nil }
         return temperatures[name]
+    }
+
+    func gpuHotspot(_ id: String) -> Double? { number(gpus[id]?["hotspot_temp"]) }
+    func gpuMemoryTemperature(_ id: String) -> Double? { number(gpus[id]?["memory_temp"]) }
+    func gpuHotspotDelta(_ id: String) -> Double? {
+        guard let hotspot = gpuHotspot(id), let core = gpuTemperature(id) else { return nil }
+        return hotspot - core
+    }
+
+    func gpuThermalAlerts(hotspotThreshold: Double, memoryThreshold: Double) -> [GPUThermalAlert] {
+        var result = [GPUThermalAlert]()
+        for id in gpus.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            if hotspotThreshold > 0, let value = gpuHotspot(id), value >= hotspotThreshold {
+                result.append(GPUThermalAlert(gpuID: id, sensor: .hotspot, temperature: value))
+            }
+            if memoryThreshold > 0, let value = gpuMemoryTemperature(id), value >= memoryThreshold {
+                result.append(GPUThermalAlert(gpuID: id, sensor: .memory, temperature: value))
+            }
+        }
+        return result
     }
 
     func network(_ index: Int) -> Double? {

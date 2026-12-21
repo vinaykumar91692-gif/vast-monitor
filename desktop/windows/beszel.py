@@ -236,7 +236,7 @@ def fill_stats(result, latest, containers=None):
             if temperature is None and sum(isinstance(g, dict) and g.get('n') == name for g in devices.values()) == 1:
                 temperature = result['temps'].get(name)
             result['gpus'].append(dict(id=str(index)[:48], name=name, temp=temperature,
-                                       **pairs(device, ('mu', 'mt', 'u', 'p'))))
+                                       **pairs(device, ('mu', 'mt', 'u', 'p', 'hotspot_temp', 'memory_temp'))))
     return result
 
 

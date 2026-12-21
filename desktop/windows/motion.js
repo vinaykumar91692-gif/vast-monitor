@@ -36,10 +36,15 @@ function navigation(slide){
   link.classList.toggle('active',current);
   if(current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
  }
- const alerts=$('nav a[href="#alerts"]');
- alerts.querySelector('b')?.remove();
- if(issues.length)alerts.insertAdjacentHTML('beforeend','<b class="alarm">'+issues.length+'</b>');
+ updateAlertBadge();
  positionTab(slide);
+}
+function updateAlertBadge(){
+ const alerts=$('nav a[href="#alerts"]');
+ if(!alerts)return;
+ alerts.querySelector('b')?.remove();
+ const count=issues.length+thermalAlerts().length;
+ if(count)alerts.insertAdjacentHTML('beforeend','<b class="alarm">'+count+'</b>');
 }
 function revealPlot(){
  if(reducedMotion.matches)return;

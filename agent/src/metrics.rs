@@ -141,20 +141,111 @@ fn sensors(metrics: &mut Map<String, Value>) {
     }
 }
 
+fn merge_gpu_cards(metrics: &mut Map<String, Value>, extra: Map<String, Value>) {
+    if extra.is_empty() { return; }
+    let cards = metrics.entry("g".to_owned()).or_insert_with(|| json!({}));
+    if let Some(cards) = cards.as_object_mut() { cards.extend(extra); }
+}
+
+fn nvidia_memory_type(detected: Option<crate::nvidia_memory_type::MemoryType>) -> crate::nvidia_thermal::MemoryType {
+    use crate::nvidia_memory_type::MemoryType as Detected;
+    use crate::nvidia_thermal::MemoryType as Thermal;
+    match detected {
+        Some(Detected::Gddr6x) => Thermal::Gddr6x,
+        Some(Detected::Gddr7) => Thermal::Gddr7,
+        None => Thermal::OtherOrUnknown,
+    }
+}
+
 fn gpu(metrics: &mut Map<String, Value>) {
     let Some(text) = command("nvidia-smi", &[
-        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu",
+        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu,pci.bus_id",
         "--format=csv,noheader,nounits",
     ]) else { return };
+    gpu_from_text(metrics, &text);
+    let pci = text.lines().filter_map(|line| {
+        let cols: Vec<_> = line.split(',').map(str::trim).collect();
+        (cols.len() == 8).then(|| format!("{},{}", cols[0], cols[7]))
+    }).collect::<Vec<_>>().join("\n");
+    gpu_hwmon(metrics, &pci, Path::new("/sys/bus/pci/devices"));
+    #[cfg(target_os = "linux")]
+    gpu_nvidia_thermal(metrics, &pci, |address| {
+        let values = crate::nvidia_thermal::read(address,
+            crate::nvidia_thermal::architecture(address),
+            nvidia_memory_type(crate::nvidia_memory_type::read(address)));
+        (values.hotspot, values.memory)
+    });
+}
+
+fn gpu_nvidia_thermal(metrics: &mut Map<String, Value>, pci: &str, mut read_sensor: impl FnMut(&str) -> (Option<f64>, Option<f64>)) {
+    let rows: Vec<_> = pci.lines().take(32).filter_map(|line| {
+        let (index, address) = line.split_once(',')?;
+        let index = index.trim().parse::<u16>().ok()?.to_string();
+        let address = crate::nvidia_thermal::pci_address(address.trim())?.0;
+        Some((index, address))
+    }).collect();
+    let Some(cards) = metrics.get_mut("g").and_then(Value::as_object_mut) else { return };
+    for (index, address) in &rows {
+        if rows.iter().filter(|(i, _)| i == index).count() != 1 || rows.iter().filter(|(_, a)| a == address).count() != 1 { continue; }
+        let Some(card) = cards.get_mut(index).and_then(Value::as_object_mut) else { continue };
+        if !["hotspot_temp", "memory_temp"].iter().any(|key| card.get(*key).is_some_and(Value::is_null)) { continue; }
+        let (hotspot, memory) = read_sensor(address);
+        for (field, value) in [("hotspot_temp", hotspot), ("memory_temp", memory)] {
+            if card.get(field).is_some_and(Value::is_null) {
+                if let Some(value) = value.filter(|v| v.is_finite() && *v >= 1.0 && *v < 255.0) { card.insert(field.into(), json!(value)); }
+            }
+        }
+    }
+}
+
+fn gpu_hwmon(metrics: &mut Map<String, Value>, pci: &str, root: &Path) {
+    let Some(cards) = metrics.get_mut("g").and_then(Value::as_object_mut) else { return };
+    for line in pci.lines().take(32) {
+        let Some((index, address)) = line.split_once(',') else { continue };
+        let Ok(index) = index.trim().parse::<u16>() else { continue };
+        let parts: Vec<_> = address.trim().split([':', '.']).collect();
+        if parts.len() != 4 || parts.iter().any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_hexdigit())) { continue; }
+        let Some(domain) = u16::from_str_radix(parts[0], 16).ok() else { continue };
+        let Some(bus) = u8::from_str_radix(parts[1], 16).ok() else { continue };
+        let Some(device) = u8::from_str_radix(parts[2], 16).ok().filter(|x| *x < 32) else { continue };
+        let Some(function) = u8::from_str_radix(parts[3], 16).ok().filter(|x| *x < 8) else { continue };
+        let Some(card) = cards.get_mut(&index.to_string()).and_then(Value::as_object_mut) else { continue };
+        let path = root.join(format!("{domain:04x}:{bus:02x}:{device:02x}.{function:x}/hwmon"));
+        let Ok(monitors) = fs::read_dir(path) else { continue };
+        let mut candidates: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for monitor in monitors.flatten().take(32) {
+            for n in 1..=64 {
+                let path = monitor.path();
+                let Some(label) = read(path.join(format!("temp{n}_label"))) else { continue };
+                let field = match label.trim().to_ascii_lowercase().as_str() {
+                    "hotspot" | "hot spot" | "junction" => "hotspot_temp",
+                    "memory" | "vram" => "memory_temp",
+                    _ => continue,
+                };
+                if let Some(value) = read(path.join(format!("temp{n}_input"))).and_then(|v| decimal(&v)) {
+                    candidates.entry(field).or_default().push(value / 1000.0);
+                }
+            }
+        }
+        for (field, values) in candidates {
+            if values.len() == 1 && card.get(field).is_some_and(Value::is_null) {
+                card.insert(field.into(), json!(values[0]));
+            }
+        }
+    }
+}
+
+fn gpu_from_text(metrics: &mut Map<String, Value>, text: &str) {
     let mut cards = Map::new();
     let mut temperatures = metrics.get("t").and_then(Value::as_object).cloned().unwrap_or_default();
     for line in text.lines().take(32) {
         let cols: Vec<_> = line.split(',').map(str::trim).collect();
-        if cols.len() != 7 || cols[0].parse::<u16>().is_err() { continue; }
+        if cols.len() != 8 || cols[0].parse::<u16>().is_err() { continue; }
         let name = format!("{} {}", cols[1], cols[0]);
         cards.insert(cols[0].into(), json!({
             "n": name, "u": decimal(cols[2]), "mu": decimal(cols[3]),
-            "mt": decimal(cols[4]), "p": decimal(cols[5]), "temp": decimal(cols[6])
+            "mt": decimal(cols[4]), "p": decimal(cols[5]), "temp": decimal(cols[6]),
+            "hotspot_temp": Value::Null, "memory_temp": Value::Null
         }));
         if let Some(value) = decimal(cols[6]) { temperatures.insert(name, json!(value)); }
     }
@@ -215,6 +306,7 @@ impl Sampler {
         }
         sensors(&mut metrics);
         gpu(&mut metrics);
+        merge_gpu_cards(&mut metrics, crate::amd_temperatures::collect(Path::new("/sys")));
         metrics
     }
 }
@@ -290,6 +382,80 @@ fn docker_cpu_count() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvidia_memory_types_enable_only_matching_register_fallbacks() {
+        use crate::nvidia_memory_type::MemoryType as Detected;
+        use crate::nvidia_thermal::MemoryType as Thermal;
+        assert_eq!(nvidia_memory_type(Some(Detected::Gddr6x)), Thermal::Gddr6x);
+        assert_eq!(nvidia_memory_type(Some(Detected::Gddr7)), Thermal::Gddr7);
+        assert_eq!(nvidia_memory_type(None), Thermal::OtherOrUnknown);
+    }
+
+    #[test]
+    fn nvidia_thermal_joins_pci_and_preserves_existing_fields() {
+        let mut metrics = Map::new();
+        gpu_from_text(&mut metrics, "1, GPU, 0, 0, 1, 1, 40, 0000:02:00.0\n0, GPU, 0, 0, 1, 1, 40, 0000:01:00.0\n");
+        metrics.get_mut("g").unwrap()["1"]["hotspot_temp"] = json!(70);
+        gpu_nvidia_thermal(&mut metrics, "1,0000:02:00.0\n0,0000:01:00.0", |pci| {
+            if pci == "0000:01:00.0" { (Some(81.5), None) } else { (Some(90.0), Some(95.0)) }
+        });
+        assert_eq!(metrics["g"]["0"]["hotspot_temp"], json!(81.5));
+        assert_eq!(metrics["g"]["0"]["memory_temp"], Value::Null);
+        assert_eq!(metrics["g"]["1"]["hotspot_temp"], json!(70));
+        assert_eq!(metrics["g"]["1"]["memory_temp"], json!(95.0));
+    }
+
+    #[test]
+    fn nvidia_thermal_rejects_ambiguous_pci_joins_and_invalid_temperatures() {
+        let text = "0, GPU, 0, 0, 1, 1, 40, 0000:01:00.0\n1, GPU, 0, 0, 1, 1, 40, 0000:02:00.0\n";
+        let mut metrics = Map::new();
+        gpu_from_text(&mut metrics, text);
+        gpu_nvidia_thermal(&mut metrics, "0,0000:01:00.0\n1,00000000:01:00.0", |_| panic!("ambiguous identity"));
+        assert_eq!(metrics["g"]["0"]["hotspot_temp"], Value::Null);
+        gpu_nvidia_thermal(&mut metrics, "0,0000:01:00.0\n1,0000:02:00.0", |_| (Some(f64::NAN), Some(255.0)));
+        assert_eq!(metrics["g"]["1"]["memory_temp"], Value::Null);
+    }
+
+    #[test]
+    fn amd_cards_merge_without_removing_nvidia_and_work_without_nvidia() {
+        let mut metrics = Map::new();
+        let amd = Map::from_iter([("amd-0000:02:00.0".to_owned(), json!({"temp": 45}))]);
+        merge_gpu_cards(&mut metrics, amd.clone());
+        assert_eq!(metrics["g"]["amd-0000:02:00.0"]["temp"], json!(45));
+        gpu_from_text(&mut metrics, "0, Example GPU, 10, 50, 200, 80, 45, 0000:01:00.0\n");
+        merge_gpu_cards(&mut metrics, amd);
+        assert_eq!(metrics["g"].as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn gpu_temperature_fields_are_present_when_unavailable() {
+        let mut metrics = Map::new();
+        gpu_from_text(&mut metrics,
+            "1, Example GPU, 20, 100, 200, 90, 55, 0000:01:00.0\n0, Example GPU, 10, 50, 200, 80, 45, 0000:02:00.0\n");
+        assert_eq!(metrics["g"]["0"]["memory_temp"], Value::Null);
+        assert_eq!(metrics["g"]["0"]["hotspot_temp"], Value::Null);
+        assert_eq!(metrics["g"]["1"]["memory_temp"], Value::Null);
+        assert_eq!(metrics["g"]["1"]["hotspot_temp"], Value::Null);
+    }
+
+    #[test]
+    fn per_gpu_labeled_hwmon_is_mapped_by_full_pci_address() {
+        let root = std::env::temp_dir().join(format!("vm-gpu-fixture-{}", std::process::id()));
+        let path = root.join("0000:02:00.0/hwmon/hwmon0");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("temp1_label"), "hotspot\n").unwrap();
+        fs::write(path.join("temp1_input"), "78000\n").unwrap();
+        fs::write(path.join("temp2_label"), "memory\n").unwrap();
+        fs::write(path.join("temp2_input"), "86000\n").unwrap();
+        let mut metrics = Map::new();
+        gpu_from_text(&mut metrics, "0, Example GPU, 10, 50, 200, 80, 45, 0000:02:00.0\n1, Other GPU, 2, 1, 2, 3, 4, 0001:02:00.0\n");
+        gpu_hwmon(&mut metrics, "0, 00000000:02:00.0\n1, 00000001:02:00.0\n", &root);
+        assert_eq!(metrics["g"]["0"]["hotspot_temp"], json!(78.0));
+        assert_eq!(metrics["g"]["0"]["memory_temp"], json!(86.0));
+        assert_eq!(metrics["g"]["1"]["hotspot_temp"], Value::Null);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn parses_docker_units_and_counter_resets() {

@@ -1,5 +1,8 @@
 mod controls;
+mod amd_temperatures;
 mod metrics;
+mod nvidia_thermal;
+mod nvidia_memory_type;
 
 use axum::{
     extract::State,

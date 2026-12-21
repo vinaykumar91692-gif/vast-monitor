@@ -2,6 +2,12 @@
 
 The Vast Monitor agent monitors CPU, memory, swap, load, disk, network, NVIDIA GPUs, readable sensors and optional Docker containers on a Linux host, and can control GPU power limits and fan speeds. It serves live readings and up to an hour of minute samples over HTTPS.
 
+## GPU temperatures
+
+For NVIDIA cards, `stats.g["<index>"]` contains `hotspot_temp` and `memory_temp` in degrees Celsius, with `null` for an unavailable or ambiguous sensor. The existing `nvidia-smi` query supplies the PCI address used to associate the card with read-only Linux hwmon files; only explicitly labelled hotspot/junction and memory/VRAM sensors are used. Access depends on driver support and ordinary read permissions; no privilege changes are made. This path may return null on NVIDIA drivers that do not expose those sensors through hwmon.
+
+The agent also reads AMD GPU temperatures (including `junction` as hotspot and `mem` as memory temperature) through `amdgpu` hwmon files, matched to each GPU by PCI address. For NVIDIA, it uses read-only NVAPI thermal channels and, where the GPU architecture and VRAM type are positively identified, undocumented register reads for Blackwell hotspot and GDDR6X/GDDR7 memory temperatures. These NVIDIA paths are adapted from MIT-licensed [LACT](https://github.com/ilya-zlobintsev/LACT) (Copyright 2023 Ilya Zlobintsev), implemented directly in Rust; no third-party daemon is needed. The driver may deny these reads; the agent never requests privileges or changes security settings, and reports `null` when a reading cannot be trusted. Some GPUs/drivers do not expose these sensors. These paths have fixture tests but have not been validated on physical NVIDIA or AMD hardware.
+
 ## GPU power and fan control
 
 The Vitals page of the desktop apps adds two cards through the agent:
