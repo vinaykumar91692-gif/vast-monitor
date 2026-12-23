@@ -13,11 +13,12 @@ import SwiftUI
 
         func alpha(_ image: CGImage, x: Int, y: Int) -> UInt8 {
             let dot = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1))!
-            let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
-                                    space: nil, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue))!
+            let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
             context.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return context.data!.load(as: UInt8.self)
+            return context.data!.load(fromByteOffset: 3, as: UInt8.self)
         }
         let x = dark.width / 2
         let upperEdge = Int(PanelShadow.margin * PanelShadow.scale)
