@@ -15,6 +15,8 @@ import monitor
 @unittest.skipUnless(shutil.which('openssl'), 'OpenSSL is required for signed update tests')
 class UpdateSecurityTests(unittest.TestCase):
     def setUp(self):
+        major, minor, patch = map(int, monitor.VERSION.split('.'))
+        self.next_version = f'{major}.{minor}.{patch + 1}'
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -40,7 +42,8 @@ class UpdateSecurityTests(unittest.TestCase):
                     tar.addfile(info, io.BytesIO(value))
         return buf.getvalue()
 
-    def signed(self, version='0.2.32', archive=None, entry=None):
+    def signed(self, version=None, archive=None, entry=None):
+        version = self.next_version if version is None else version
         archive = self.archive if archive is None else archive
         entry = entry if entry is not None else {'sha256': hashlib.sha256(archive).hexdigest(), 'size': len(archive)}
         raw = json.dumps({'version': version, 'assets': {monitor.UPDATE_ARCHIVE: entry}}).encode()
@@ -52,7 +55,7 @@ class UpdateSecurityTests(unittest.TestCase):
                      'https://test/archive': self.archive if archive is None else archive}
         def urlopen(request, timeout):
             return io.BytesIO(downloads[request.full_url])
-        release = {'latest': '0.2.32', 'asset': 'https://test/archive', 'manifest': 'https://test/manifest', 'signature': 'https://test/signature', 'retry': float('inf')}
+        release = {'latest': self.next_version, 'asset': 'https://test/archive', 'manifest': 'https://test/manifest', 'signature': 'https://test/signature', 'retry': float('inf')}
         work = self.root / ('update-' + str(len(list(self.root.glob('update-*')))))
         work.mkdir()
         real_popen = subprocess.Popen
@@ -83,7 +86,7 @@ class UpdateSecurityTests(unittest.TestCase):
 
     def test_modified_manifest_signature_and_wrong_version_fail(self):
         raw, sig = self.signed()
-        for manifest, signature in ((raw + b' ', sig), (raw, sig[:-1] + bytes([sig[-1] ^ 1])), self.signed(version='0.2.33')):
+        for manifest, signature in ((raw + b' ', sig), (raw, sig[:-1] + bytes([sig[-1] ^ 1])), self.signed(version=monitor.VERSION)):
             with self.subTest(manifest=manifest):
                 self.assertIn('error', self.attempt(manifest, signature))
 
@@ -100,8 +103,10 @@ class UpdateSecurityTests(unittest.TestCase):
         self.assertIn('error', self.attempt(*self.signed(), openssl=False))
 
     def test_missing_asset_and_duplicate_manifest_key_fail(self):
-        for raw in (b'{"version":"0.2.32","assets":{}}',
-                    b'{"version":"0.2.32","version":"0.2.32","assets":{}}'):
+        version = json.dumps(self.next_version)
+        for bad_manifest in (f'{{"version":{version},"assets":{{}}}}',
+                             f'{{"version":{version},"version":{version},"assets":{{}}}}'):
+            raw = bad_manifest.encode()
             signature = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(self.private)], input=raw, check=True, capture_output=True).stdout
             self.assertIn('error', self.attempt(raw, signature))
 
