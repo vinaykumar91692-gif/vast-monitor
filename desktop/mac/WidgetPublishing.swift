@@ -8,6 +8,7 @@ import os
     private static let logger = Logger(subsystem: "local.vastmonitor.desktop", category: "widgets")
 
     static func refreshCatalog() {
+        guard !DemoData.enabled else { return }
         restartStaleExtension()
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -84,7 +85,7 @@ import os
     }
 
     static func clear(_ widget: MonitorWidget) {
-        guard let url = widget.cacheURL else { return }
+        guard !DemoData.enabled, let url = widget.cacheURL else { return }
         saved[widget] = nil
         reloaded[widget] = nil
         do {
@@ -100,7 +101,7 @@ import os
 
     @discardableResult
     private static func write(_ data: WidgetData, for widget: MonitorWidget, force: Bool) -> Bool {
-        guard let url = widget.cacheURL,
+        guard !DemoData.enabled, let url = widget.cacheURL,
               force || data.updated.timeIntervalSince(saved[widget] ?? .distantPast) >= 59 else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -135,7 +136,8 @@ import os
     }
 
     static func source(key: String?, hosts: SavedHosts, currency: String, rate: Double) {
-        guard let folder = MonitorWidget.overview.cacheURL?.deletingLastPathComponent() else { return }
+        // Demo fixtures must never replace the live widgets’ data or credentials.
+        guard !DemoData.enabled, let folder = MonitorWidget.overview.cacheURL?.deletingLastPathComponent() else { return }
         let host = hosts.active.map {
             SourceFile.Host(source: $0.source.rawValue, ip: $0.ip, port: $0.port, name: $0.name, email: $0.email,
                             secret: $0.secret, fingerprint: $0.fingerprint)

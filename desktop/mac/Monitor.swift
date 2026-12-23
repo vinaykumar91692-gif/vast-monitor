@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import QuartzCore
-import CoreImage
 
 @main
 @MainActor struct VastMonitor: App {
@@ -44,6 +43,7 @@ extension Color {
 struct VMCanvasGeometry: Equatable {
     var size: CGSize
     var origin: CGPoint
+    var wallpaper: CGImage? = nil
 }
 
 private struct VMCanvasKey: EnvironmentKey {
@@ -56,32 +56,22 @@ extension EnvironmentValues {
     }
 }
 
-/// Draws the theme wallpaper aligned to the window inside a glass shape and blurs it by the
-/// user's Glass blur setting, so every panel gets a real adjustable frosted-backdrop effect.
+/// Samples the already-frosted wallpaper at this glass surface's window-global position.
 struct BlurredWallpaper<S: Shape>: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.monitorTheme) private var theme
     @Environment(\.vmCanvas) private var canvas
-    @AppStorage("glassTransparency") private var glassTransparency = 0.0
     let shape: S
 
     var body: some View {
-        GeometryReader { geo in
-            // Window-global origin for both the wallpaper and the panel, so the picture behind
-            // the glass is the exact slice of the window wallpaper that sits at that spot.
-            let origin = geo.frame(in: .global).origin
-            if theme.id != "graphite", let wallpaper = theme.backgroundImage(dark: scheme == .dark) {
-                // Same frame and centring as the window wallpaper, shifted by the panel's offset from
-                // the wallpaper's top-left, so the picture behind the glass lines up exactly.
-                Image(nsImage: wallpaper).resizable().scaledToFill()
+        if let wallpaper = canvas.wallpaper {
+            GeometryReader { geo in
+                let origin = geo.frame(in: .global).origin
+                Image(decorative: wallpaper, scale: 1).resizable().scaledToFill()
                     .frame(width: canvas.size.width, height: canvas.size.height)
-                    // Blur follows the single Glass transparency slider: 0 % = 16 pt frosted, 100 % = crystal clear.
-                    .blur(radius: max(0, 16 * (1 - min(100, max(0, glassTransparency)) / 100)), opaque: true)
                     .offset(x: canvas.origin.x - origin.x, y: canvas.origin.y - origin.y)
             }
+            .clipShape(shape)
+            .allowsHitTesting(false)
         }
-        .clipShape(shape)
-        .allowsHitTesting(false)
     }
 }
 
@@ -93,7 +83,7 @@ struct BlurredWallpaper<S: Shape>: View {
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         let colors = theme.colors(dark: dark)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PanelShadow.cornerRadius, style: .continuous)
         let backdrop = inverted ? colors.accent : colors.panel
         // Lead (inverted) cards are solid accent for guaranteed contrast; glass panels use the
         // per-theme fill strength derived from the wallpaper's brightest / darkest regions.
@@ -118,7 +108,7 @@ struct BlurredWallpaper<S: Shape>: View {
                 .allowsHitTesting(false)
             }
             .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.34 : 0.80), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-            .shadow(color: .black.opacity(dark ? 0.22 : 0.07), radius: 18, y: 8)
+            .background { PanelShadow.backdrop(dark: dark) }
     }
 }
 extension View {
@@ -147,6 +137,7 @@ enum Login: String, Identifiable {
     @ObservedObject var store: Dashboard
     @Binding var dark: Bool
     @Namespace private var tabs
+    @State private var wallpaper = GlassWallpaper()
     @State private var canvasSize: CGSize = .zero
     @State private var canvasOrigin: CGPoint = .zero
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -177,6 +168,7 @@ enum Login: String, Identifiable {
     var body: some View {
         GeometryReader { window in
             let width = window.size.width
+            let backdropSize = canvasSize == .zero ? window.size : canvasSize
             let gutter = max(24, min(76, width * 0.028))
             let chartHeight = 200 + max(0, min(500, (window.size.height - 900) * 0.9))
             VStack(spacing: 0) {
@@ -199,7 +191,10 @@ enum Login: String, Identifiable {
                 }
                 .id(store.page)
             }
-            .environment(\.vmCanvas, VMCanvasGeometry(size: canvasSize == .zero ? window.size : canvasSize, origin: canvasOrigin))
+            .environment(\.vmCanvas, VMCanvasGeometry(
+                size: backdropSize, origin: canvasOrigin,
+                wallpaper: wallpaper.frosted(for: theme.id, canvas: backdropSize,
+                                             transparency: glassTransparency)))
         }
         .coordinateSpace(name: "vmRoot")
         .foregroundStyle(ink).tint(colors.accent)
@@ -207,8 +202,8 @@ enum Login: String, Identifiable {
             GeometryReader { canvas in
                 ZStack {
                     background
-                    if theme.id != "graphite", let wallpaper = theme.backgroundImage(dark: dark) {
-                        Image(nsImage: wallpaper).resizable().scaledToFill()
+                    if let artwork = wallpaper.sharp(for: theme.id) {
+                        Image(decorative: artwork, scale: 1).resizable().scaledToFill()
                             .frame(width: canvas.size.width, height: canvas.size.height)
                             .clipped()
                     }
