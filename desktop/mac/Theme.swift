@@ -46,12 +46,6 @@ struct MonitorTheme: Decodable, Identifiable, Equatable {
         return NSImage(contentsOf: url)
     }
 
-    /// One sharp 2880×1800 wallpaper per theme, shared by dark and light.
-    func backgroundImage(dark: Bool) -> NSImage? {
-        guard let url = Bundle.main.url(forResource: id, withExtension: "jpg", subdirectory: "bg") else { return nil }
-        return NSImage(contentsOf: url)
-    }
-
     func colors(dark useDark: Bool) -> (background: Color, panel: Color, accent: Color, ink: Color) {
         let colors = (useDark ? dark : light).compactMap { UInt32($0, radix: 16) }.map { hex in
             Color(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255,

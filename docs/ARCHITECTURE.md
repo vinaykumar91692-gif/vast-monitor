@@ -24,6 +24,7 @@ Vast Monitor has three desktop apps (macOS, Windows and Linux), the Linux teleme
 ## macOS app
 
 - `Monitor.swift` — window chrome, page shell (Overview / Machines / Vitals / Earnings / Alerts), sign-in flow, earnings tables.
+- `GlassWallpaper.swift` — keeps the sharp wallpaper and one full-resolution frosted raster for the selected theme. Glass surfaces share that raster and sample it at their window position; only a change to the theme or effective blur radius needs another render.
 - `Dashboard.swift` — observable state: snapshot refreshes, host vitals stream, history archive, notification hooks.
 - `Services.swift` — Vast.ai API client (`users/current`, `machines`, `machine-earnings`, `invoices`, machine contracts) and the `Snapshot` model.
 - `MachineData.swift` + `MachinesPage.swift` — machine parsing and the filterable card grid.
