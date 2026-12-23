@@ -32,11 +32,14 @@ jobs:
           "$tmp/thermal-alert-tests"
           xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/UpdateChecker.swift desktop/mac/tests/UpdateManifestTests.swift -o "$tmp/update-manifest-tests"
           "$tmp/update-manifest-tests"
-      - name: Test macOS glass wallpaper rendering and cache
+      - name: Test macOS glass wallpaper and panel shadow caches
         run: |
           xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/GlassWallpaper.swift \
             desktop/mac/tests/GlassWallpaperTests.swift -o "$RUNNER_TEMP/glass-wallpaper-tests"
           "$RUNNER_TEMP/glass-wallpaper-tests"
+          xcrun swiftc -swift-version 5 -parse-as-library desktop/mac/PanelShadow.swift \
+            desktop/mac/tests/PanelShadowTests.swift -o "$RUNNER_TEMP/panel-shadow-tests"
+          "$RUNNER_TEMP/panel-shadow-tests"
       - run: sh desktop/release-mac.sh
       - name: Check the native application bundle
         run: |

@@ -7,7 +7,7 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 ## [0.2.32] - 2026-12-23
 
 ### Changed
-- The macOS app uses less graphics memory on wallpaper themes by sharing one frosted wallpaper across its glass panels. Wallpaper resolution, glass controls, and live refresh are unchanged.
+- The macOS app shares its frosted wallpaper and reuses card shadows rather than recompositing shadows when live charts refresh. Wallpaper resolution, glass controls, chart motion, and live refresh are unchanged.
 
 ### Fixed
 - macOS demo previews no longer overwrite live widget data or connection settings.

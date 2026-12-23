@@ -83,7 +83,7 @@ struct BlurredWallpaper<S: Shape>: View {
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         let colors = theme.colors(dark: dark)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PanelShadow.cornerRadius, style: .continuous)
         let backdrop = inverted ? colors.accent : colors.panel
         // Lead (inverted) cards are solid accent for guaranteed contrast; glass panels use the
         // per-theme fill strength derived from the wallpaper's brightest / darkest regions.
@@ -108,7 +108,7 @@ struct BlurredWallpaper<S: Shape>: View {
                 .allowsHitTesting(false)
             }
             .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(dark ? 0.34 : 0.80), Color.white.opacity(dark ? 0.07 : 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-            .shadow(color: .black.opacity(dark ? 0.22 : 0.07), radius: 18, y: 8)
+            .background { PanelShadow.backdrop(dark: dark) }
     }
 }
 extension View {
