@@ -98,9 +98,20 @@ public sealed class HostClient
             throw new HostException("The saved agent credential format is unsupported. Reconnect this host.");
         if (info.Secret.Length != 64 || !info.Secret.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F'))
             throw new HostException("The saved agent credential is invalid. Reconnect this host.");
-        var client = new HostClient(info) { _token = info.Secret.ToLowerInvariant() };
+        var client = CreateRestored(info);
         await client.VerifyConnectionAsync();
         return client;
+    }
+
+    public static HostClient CreateRestored(HostInfo info)
+    {
+        if (info.Source != "agent" || !ValidFingerprint(info.Fingerprint))
+            throw new HostException("Confirm the host ID before connecting.");
+        if (info.CredentialFormat != "token-v1")
+            throw new HostException("The saved agent credential format is unsupported. Reconnect this host.");
+        if (info.Secret.Length != 64 || !info.Secret.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F'))
+            throw new HostException("The saved agent credential is invalid. Reconnect this host.");
+        return new HostClient(info) { _token = info.Secret.ToLowerInvariant() };
     }
 
     // ---------- Direct agent ----------

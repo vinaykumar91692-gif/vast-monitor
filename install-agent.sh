@@ -50,7 +50,7 @@ signature=Vast-Monitor-release-manifest.sig
 
 # Pin the agent separately from the desktop app's GitHub "latest" release.
 # The signed agent-channel manifest must also match this exact version.
-tag=agent-v0.1.3
+tag=agent-v0.1.4
 release="https://github.com/$repo/releases/download/$tag"
 download "$release/$manifest" "$manifest"
 download "$release/$signature" "$signature"

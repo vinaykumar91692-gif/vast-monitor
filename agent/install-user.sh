@@ -25,6 +25,30 @@ system_helper=/usr/local/libexec/vast-monitor-agent-helper
 sudoers_dir=/etc/sudoers.d
 sudoers_file="$sudoers_dir/vast-monitor-agent"
 
+# The agent runs as a systemd *user* service. Without lingering, systemd stops the user
+# manager (and the agent) when the last login session ends, so Vitals disconnects as soon
+# as nobody is logged in to the host. Keep the user manager alive across logouts and reboots.
+# linger-begin
+ensure_linger() {
+    command -v loginctl >/dev/null 2>&1 || return 0
+    linger_user=$(id -un)
+    [ "$(loginctl show-user "$linger_user" -p Linger --value 2>/dev/null)" = yes ] && return 0
+    if loginctl enable-linger "$linger_user" >/dev/null 2>&1; then
+        echo "Enabled lingering so the agent keeps running after you log out."
+        return 0
+    fi
+    if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then
+        if sudo -n loginctl enable-linger "$linger_user" >/dev/null 2>&1 ||
+            { [ -t 0 ] && [ -r /dev/tty ] && sudo loginctl enable-linger "$linger_user" </dev/tty; }; then
+            echo "Enabled lingering so the agent keeps running after you log out."
+            return 0
+        fi
+    fi
+    echo "The agent stops when you log out of this host. Run once as an administrator: sudo loginctl enable-linger $linger_user" >&2
+    return 0
+}
+# linger-end
+
 as_admin() {
     if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
 }
@@ -413,6 +437,7 @@ if [ "$mode" = update ]; then
         if systemctl --user restart vast-monitor-agent.service; then
             restarted=1
             echo "Vast Monitor agent updated and restarted (systemd user service)."
+            ensure_linger
         else
             echo "Could not restart the systemd user service. Starting the agent as a background process." >&2
             systemctl --user stop vast-monitor-agent.service >/dev/null 2>&1 || true
@@ -568,7 +593,7 @@ UNIT
 
     if systemctl --user daemon-reload >/dev/null 2>&1 &&
         systemctl --user enable --now vast-monitor-agent.service; then
-        :
+        ensure_linger
     else
         echo "Could not start the systemd user service. Starting the agent as a background process instead." >&2
         systemctl --user disable vast-monitor-agent.service >/dev/null 2>&1 || true

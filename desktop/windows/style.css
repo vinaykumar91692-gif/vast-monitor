@@ -440,3 +440,21 @@ nav,.pill{background-color:var(--glass-bg)!important;background-image:linear-gra
 :root[data-vast-theme="graphite"] .panel,:root[data-vast-theme="graphite"] .figure,:root[data-vast-theme="graphite"] .vital-chart,:root[data-vast-theme="graphite"] .vital-devices,:root[data-vast-theme="graphite"] .vital-sensors,:root[data-vast-theme="graphite"] .standby,:root[data-vast-theme="graphite"] #vitals>.panel,:root[data-vast-theme="graphite"] #vitals>.hubbar{background:var(--panel)!important;background-image:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:var(--shadow)!important}
 :root[data-vast-theme="graphite"] nav,:root[data-vast-theme="graphite"] .pill{background:var(--panel)!important;background-image:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:var(--shadow)!important}
 :root .settings .setToggle[aria-pressed="true"]{background:var(--accent)!important;color:var(--bg);background-image:none!important}
+
+/* Multi-host Overview table */
+.hostsPanel .vhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.hostsScroll{overflow-x:auto}
+.hostsTable{width:100%;min-width:820px;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.hostsTable th,.hostsTable td{padding:9px 8px;border-top:1px solid var(--line);white-space:nowrap;text-align:left;vertical-align:middle}
+.hostsTable thead th{font-size:12px;font-weight:500;color:var(--muted);border-top:0;padding-top:0;padding-bottom:8px}
+.hostsTable th.n,.hostsTable td.n{text-align:right;width:78px}
+.hostsTable th:last-child,.hostsTable td:last-child{width:86px;padding-right:0}
+.hostsTable th:first-child,.hostsTable td:first-child{padding-left:0}
+.hostsTable td.upd{font-size:12px;color:var(--muted)}
+.hostsTable tbody tr{cursor:pointer}
+.hostsTable tbody tr:hover{background:var(--control)}
+.hostCell{display:flex;flex-direction:column;gap:2px}
+.hostCell strong{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:13px}
+.hostCell small{font-size:11.5px;color:var(--muted)}
+.hostCheck{color:var(--moss);flex:none}
+.hostsTable .tag{padding:4px 8px;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent)}

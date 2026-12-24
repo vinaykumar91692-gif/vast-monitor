@@ -33,19 +33,55 @@ public static class AlertEngine
         if (reading != null)
         {
             var host = string.IsNullOrEmpty(reading.Name) ? "Host" : reading.Name;
-            if (reading.Cpu >= rules.Cpu) items.Add(new AlertItem { Key = "host:cpu", Title = $"{host} CPU is at {reading.Cpu:0}%", Detail = $"CPU usage is at or above {rules.Cpu:0}%." });
-            if (reading.RamPct >= rules.Ram) items.Add(new AlertItem { Key = "host:ram", Title = $"{host} memory is at {reading.RamPct:0}%", Detail = $"Memory usage is at or above {rules.Ram:0}%." });
-            if (reading.DiskPct >= rules.Disk) items.Add(new AlertItem { Key = "host:disk", Title = $"{host} root disk is at {reading.DiskPct:0}%", Detail = $"Root disk usage is at or above {rules.Disk:0}%." });
-            if (rules.GpuTemp > 0 && reading.GpuTemp >= rules.GpuTemp) items.Add(new AlertItem { Key = "host:gpu", Title = $"{host} GPU is at {reading.GpuTemp:0.0}°C", Detail = $"A GPU is at or above {rules.GpuTemp:0}°C. Check cooling and airflow." });
+            EvaluateHost(reading, host, rules, "host:", items, includeSingleHostFormat: true);
+        }
+        return items;
+    }
+
+    public static List<AlertItem> EvaluateFleet(IEnumerable<HostRow> rows, AlertRules? custom = null)
+    {
+        var rules = custom ?? new AlertRules();
+        var items = new List<AlertItem>();
+        foreach (var row in rows)
+        {
+            if (row.Selected || row.State != HostRowState.Live || row.Reading == null) continue;
+            EvaluateHost(row.Reading, row.Name, rules, $"fleet.{row.Id}.", items, includeSingleHostFormat: false);
+        }
+        return items;
+    }
+
+    static void EvaluateHost(Reading reading, string host, AlertRules rules, string prefix, List<AlertItem> items, bool includeSingleHostFormat)
+    {
+        if (includeSingleHostFormat)
+        {
+            if (reading.Cpu >= rules.Cpu) items.Add(new AlertItem { Key = prefix + "cpu", Title = $"{host} CPU is at {reading.Cpu:0}%", Detail = $"CPU usage is at or above {rules.Cpu:0}%." });
+            if (reading.RamPct >= rules.Ram) items.Add(new AlertItem { Key = prefix + "ram", Title = $"{host} memory is at {reading.RamPct:0}%", Detail = $"Memory usage is at or above {rules.Ram:0}%." });
+            if (reading.DiskPct >= rules.Disk) items.Add(new AlertItem { Key = prefix + "disk", Title = $"{host} root disk is at {reading.DiskPct:0}%", Detail = $"Root disk usage is at or above {rules.Disk:0}%." });
+            if (rules.GpuTemp > 0 && reading.GpuTemp >= rules.GpuTemp) items.Add(new AlertItem { Key = prefix + "gpu", Title = $"{host} GPU is at {reading.GpuTemp:0.0}°C", Detail = $"A GPU is at or above {rules.GpuTemp:0}°C. Check cooling and airflow." });
             foreach (var gpu in reading.Gpus)
             {
                 if (rules.GpuHotspot > 0 && gpu.HotspotTemp >= rules.GpuHotspot)
-                    items.Add(new AlertItem { Key = $"host:gpu:{gpu.Id}:hotspot", Title = $"{host} GPU {gpu.Id} hotspot is at {gpu.HotspotTemp:0.0}°C", Detail = $"At or above {rules.GpuHotspot:0}°C. Check cooling and airflow." });
+                    items.Add(new AlertItem { Key = prefix + $"gpu:{gpu.Id}:hotspot", Title = $"{host} GPU {gpu.Id} hotspot is at {gpu.HotspotTemp:0.0}°C", Detail = $"At or above {rules.GpuHotspot:0}°C. Check cooling and airflow." });
                 if (rules.GpuMemoryTemp > 0 && gpu.MemoryTemp >= rules.GpuMemoryTemp)
-                    items.Add(new AlertItem { Key = $"host:gpu:{gpu.Id}:memory", Title = $"{host} GPU {gpu.Id} memory is at {gpu.MemoryTemp:0.0}°C", Detail = $"At or above {rules.GpuMemoryTemp:0}°C. Check cooling and airflow." });
+                    items.Add(new AlertItem { Key = prefix + $"gpu:{gpu.Id}:memory", Title = $"{host} GPU {gpu.Id} memory is at {gpu.MemoryTemp:0.0}°C", Detail = $"At or above {rules.GpuMemoryTemp:0}°C. Check cooling and airflow." });
             }
+            return;
         }
-        return items;
+        if (rules.GpuTemp > 0 && reading.GpuTemp >= rules.GpuTemp)
+            items.Add(new AlertItem { Key = prefix + "gpu.temperature", Title = host, Detail = $"GPU at {reading.GpuTemp:0}°C" });
+        foreach (var gpu in reading.Gpus)
+        {
+            if (rules.GpuHotspot > 0 && gpu.HotspotTemp >= rules.GpuHotspot)
+                items.Add(new AlertItem { Key = prefix + $"gpu.{gpu.Id}.hotspot", Title = host, Detail = $"GPU {gpu.Id} hotspot at {gpu.HotspotTemp:0.0}°C" });
+            if (rules.GpuMemoryTemp > 0 && gpu.MemoryTemp >= rules.GpuMemoryTemp)
+                items.Add(new AlertItem { Key = prefix + $"gpu.{gpu.Id}.memory", Title = host, Detail = $"GPU {gpu.Id} memory at {gpu.MemoryTemp:0.0}°C" });
+        }
+        if (reading.Cpu >= rules.Cpu)
+            items.Add(new AlertItem { Key = prefix + "cpu", Title = host, Detail = $"CPU at {reading.Cpu:0}%" });
+        if (reading.RamPct >= rules.Ram)
+            items.Add(new AlertItem { Key = prefix + "ram", Title = host, Detail = $"RAM at {reading.RamPct:0}%" });
+        if (reading.DiskPct >= rules.Disk)
+            items.Add(new AlertItem { Key = prefix + "disk", Title = host, Detail = $"root disk at {reading.DiskPct:0}%" });
     }
 }
 

@@ -3,6 +3,7 @@ const login = $('#hubLogin'), loginForm = $('#hostForm'), hubSubmit = $('#hubSub
 let hub = null, hubBusy = false, hubSwitching = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
 let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
 let gpuFilter = '', containerFilter = '', containerQuery = '', preview = false, identifiedHost = null;
+let fleetRows = [], fleetTimer = null;
 const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits) + unit : '—';
 const percent = v => fmt(v, '%');
 const watts = v => fmt(v, ' W', 0);
@@ -507,6 +508,114 @@ function updateReadings(root,html){
  }
  sync(root,template.content);
 }
+const HOST_LIVE_WINDOW = 45;
+function hostRowState(row) {
+ if (row.reading) {
+  const age = clock() - (row.reading.updated ?? 0);
+  if (age <= HOST_LIVE_WINDOW) return 'live';
+  return row.error ? 'unreachable' : 'stale';
+ }
+ return row.error ? 'unreachable' : 'connecting';
+}
+function hostStatusMeta(state) {
+ if (state === 'live') return ['Live', 'good'];
+ if (state === 'stale') return ['Stale', 'warn'];
+ if (state === 'connecting') return ['Connecting', 'warn'];
+ return ['Unreachable', 'bad'];
+}
+function demoHostRows(selectedReading) {
+ const now = Math.floor(clock());
+ const gpus = [
+  {id: '0', name: 'RTX 3090', u: 97, mu: 9216, mt: 24576, p: 342, temp: 88, hotspot_temp: 98, memory_temp: 94},
+  {id: '1', name: 'RTX 3090', u: 91, mu: 9216, mt: 24576, p: 318, temp: 84, hotspot_temp: 94, memory_temp: 90},
+  {id: '2', name: 'RTX 3090', u: 88, mu: 9216, mt: 24576, p: 301, temp: 80, hotspot_temp: 90, memory_temp: 86},
+  {id: '3', name: 'RTX 3090', u: 62, mu: 9216, mt: 24576, p: 205, temp: 71, hotspot_temp: 81, memory_temp: 77},
+ ];
+ return [
+  {id: 'demo-1', name: 'sample-host', address: '192.168.1.10:9455', selected: true, reading: selectedReading, error: ''},
+  {id: 'demo-2', name: 'sample-rig-2', address: '192.168.1.11:9455', selected: false,
+   reading: {updated: now - 4, stats: {cpu: 71, mp: 64.2, dp: 58, d: 1000, du: 580}, gpus}, error: ''},
+  {id: 'demo-3', name: 'sample-edge', address: '192.168.1.12:9455', selected: false, reading: null, error: 'The agent did not respond.'},
+ ];
+}
+function hostRows() {
+ const selectedReading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
+ if (preview) return demoHostRows(selectedReading);
+ const list = typeof hosts !== 'undefined' ? hosts : [];
+ const peers = typeof fleetRows !== 'undefined' ? fleetRows : [];
+ return list.map(h => {
+  const addr = h.ip + ':' + h.port;
+  const fallback = h.name || addr;
+  if (h.id === selectedHost) {
+   return {id: h.id, name: selectedReading?.name || fallback, address: addr, selected: true,
+    reading: selectedReading, error: hubError || selectedReading?.warning || ''};
+  }
+  const peer = peers.find(r => r.id === h.id);
+  return {id: h.id, name: peer?.name || fallback, address: addr, selected: false,
+   reading: peer?.reading || null, error: peer?.error || ''};
+ });
+}
+function drawHostsPanel() {
+ const panel = $('#hostsPanel');
+ if (!panel) return;
+ const items = hostRows();
+ if (items.length <= 1) { panel.hidden = true; panel.innerHTML = ''; return; }
+ panel.hidden = false;
+ const rowsHtml = items.map(row => {
+  const st = hostRowState(row);
+  const [stLabel, stClass] = hostStatusMeta(st);
+  const r = row.reading, s = r?.stats || r?.point || {}, gpus = r?.gpus || s.gpus || [];
+  const loads = gpus.map(g => g.u).filter(Number.isFinite);
+  const temps = gpus.map(g => g.temp).filter(Number.isFinite);
+  const powers = gpus.map(g => g.p).filter(Number.isFinite);
+  const updated = r?.updated ? new Date(r.updated * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '—';
+  const check = row.selected ? '<svg class="hostCheck" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm-1.1 14.2-3.6-3.6 1.4-1.4 2.2 2.2 4.9-4.9 1.4 1.4z"/></svg>' : '';
+  return `<tr data-open-host="${esc(row.id)}" tabindex="0" aria-label="${esc(row.name + ', ' + stLabel + '. Open vitals')}">
+   <td><div class="hostCell"><strong>${esc(row.name)}${check}</strong><small>${esc(row.address)}</small></div></td>
+   <td><span class="tag ${stClass}" title="${esc(row.error || '')}">${esc(stLabel)}</span></td>
+   <td class="n">${percent(s.cpu)}</td>
+   <td class="n">${percent(s.mp)}</td>
+   <td class="n">${loads.length ? percent(Math.max(...loads)) : '—'}</td>
+   <td class="n">${temps.length ? degrees(Math.max(...temps)) : '—'}</td>
+   <td class="n">${powers.length ? watts(powers.reduce((a, b) => a + b, 0)) : '—'}</td>
+   <td class="n">${percent(s.dp)}</td>
+   <td class="n upd">${esc(updated)}</td>
+  </tr>`;
+ }).join('');
+ updateReadings(panel, `<div class="vhead"><div class="l">${icon('server', 17)}<h2>Hosts</h2><span class="host">${items.length} saved</span></div></div>
+  <div class="hostsScroll"><table class="hostsTable"><thead><tr>
+   <th scope="col">Host</th><th scope="col">Status</th><th scope="col" class="n">CPU</th><th scope="col" class="n">RAM</th><th scope="col" class="n">GPU</th><th scope="col" class="n">GPU temp</th><th scope="col" class="n">Power</th><th scope="col" class="n">Root disk</th><th scope="col" class="n">Updated</th>
+  </tr></thead><tbody>${rowsHtml}</tbody></table></div>`);
+}
+async function fetchFleet() {
+ if (preview || (typeof hosts !== 'undefined' && hosts.length <= 1)) {
+  if (typeof fleetRows !== 'undefined') fleetRows = [];
+  drawHostsPanel();
+  if (typeof evaluateFleetAlerts === 'function') evaluateFleetAlerts();
+  return;
+ }
+ try {
+  const res = await fetch('/api/hub/fleet', {signal: AbortSignal.timeout(15000)});
+  const info = await res.json();
+  if (res.ok && Array.isArray(info.hosts)) {
+   fleetRows = info.hosts;
+   drawHostsPanel();
+   if (typeof evaluateFleetAlerts === 'function') evaluateFleetAlerts();
+  }
+ } catch {}
+}
+function syncFleetTimer() {
+ if (!preview && typeof hosts !== 'undefined' && hosts.length > 1) {
+  if (!fleetTimer) {
+   fetchFleet();
+   fleetTimer = setInterval(() => { if (!document.hidden && !preview && hosts.length > 1) fetchFleet(); }, 15000);
+  }
+ } else {
+  clearInterval(fleetTimer);
+  fleetTimer = null;
+  if (typeof fleetRows !== 'undefined') fleetRows = [];
+ }
+}
 function updateHostAlerts() {
  const selected = hosts.find(host => host.id === selectedHost);
  const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
@@ -516,6 +625,7 @@ function updateHostAlerts() {
  lastVitals = reading ? {host: reading.name || selected?.name || '', cpu: point.cpu, ram: point.mp, disk: point.dp,
   gpuTemp: temps.length ? Math.max(...temps) : null, gpus} : null;
  if (typeof evaluateAlerts === 'function') evaluateAlerts();
+ if (typeof evaluateFleetAlerts === 'function') evaluateFleetAlerts();
 }
 function drawVitals(advance = 0) {
  watchFeed();
@@ -567,6 +677,7 @@ function drawVitals(advance = 0) {
     <div class="acts">${label}${reading ? '<button data-goto="vitals">View vitals</button>' : action}</div></div>
     ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
     ${reading ? `<div class="vtiles">${tiles}</div>${gpuRows}` : '<p class="hint">Connect a Linux host to see system and GPU readings.</p>'}`);
+  if (typeof drawHostsPanel === 'function') drawHostsPanel();
   return;
  }
  $('#mode').innerHTML = label;
@@ -643,6 +754,7 @@ async function hubRequest(action = 'view', id = null) {
   savedHost = !!result.saved;
   hubError = hub ? '' : result.warning || (result.expired ? 'Session expired. Connect again.' : '');
   if (hub || action !== 'view') preview = false;
+  if (typeof syncFleetTimer === 'function') syncFleetTimer();
   updateHostAlerts();
   if (action === 'connect') { chartRange = 60; login.close(); }
  } catch (error) {
@@ -697,6 +809,15 @@ $('#page').addEventListener('click', event => {
     ctrlSend('fans', {gpu, mode, percent});
    } else ctrlSend('fans', {gpu, mode: 'auto'});
   }
+  return;
+ }
+ const openHost = event.target.closest('[data-open-host]');
+ if (openHost) {
+  const id = openHost.dataset.openHost;
+  (async () => {
+   if (!preview && id && id !== selectedHost) await hubRequest('select', id);
+   location.hash = 'vitals';
+  })();
   return;
  }
  const containerRow = event.target.closest('[data-container-row]');
