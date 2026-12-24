@@ -153,6 +153,8 @@ jobs:
       - run: |
           cargo test --manifest-path agent/Cargo.toml
           cargo build --release --manifest-path agent/Cargo.toml
+      - name: Check that NVIDIA telemetry cannot exhaust agent descriptors
+        run: python3 -B agent/test_telemetry_fds.py agent/target/release/vast-monitor-agent
       - name: Package the installer and binary
         env:
           AGENT_ARCH: ${{ matrix.arch }}
