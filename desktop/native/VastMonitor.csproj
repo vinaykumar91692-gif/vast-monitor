@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VastMonitor</AssemblyName>
     <RootNamespace>VastMonitor</RootNamespace>
-    <Version>0.2.36</Version>
+    <Version>0.2.37</Version>
     <ApplicationIcon>..\windows\VastMonitor.ico</ApplicationIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>

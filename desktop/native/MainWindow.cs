@@ -564,7 +564,7 @@ public sealed partial class MainWindow : Window
             titleBlock.Text = page switch { "machines" => "Machines", "vitals" => "Vitals", "controls" => "Controls", "earnings" => "Earnings", "alerts" => "Alerts", "settings" => "Settings", _ => "Host overview" };
             var filters = page != "vitals" && page != "controls" && page != "settings";
             currencyBox.IsVisible = filters; periodBox.IsVisible = filters; exportBtn.IsVisible = filters;
-            accountBtn.Content = snap == null || string.IsNullOrEmpty(snap.Account) ? "Connect Vast.ai" : "Account #" + snap.Account;
+            accountBtn.Content = snap != null && !string.IsNullOrEmpty(snap.Account) ? "Account #" + snap.Account : !demo && !string.IsNullOrEmpty(store.VastKey) ? "Saved Vast.ai account" : "Connect Vast.ai";
             var mode = snap == null ? "" : demo ? "Sample data" : error != null ? "Stale" : snap.Errors.Count > 0 ? "Partial" : "Live";
             statusText.Text = mode;
             statusText.Foreground = demo ? Ui.MutedBrush : mode == "Live" ? Ui.GoodBrush : mode == "Stale" ? Ui.BadBrush : Ui.MutedBrush;
@@ -1562,12 +1562,51 @@ public sealed partial class MainWindow : Window
 
     void ShowConnectDialog()
     {
-        var win = new Window { Title = "Connect Vast.ai", Width = 480, Height = 300, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
-        var box = new StackPanel { Margin = new Thickness(22), Spacing = 10 };
-        box.Children.Add(Ui.T("Connect Vast.ai", 19, FontWeight.SemiBold));
+        var connected = api != null || (demo && snap != null && !string.IsNullOrEmpty(snap.Account));
+        var hasSaved = !demo && !string.IsNullOrEmpty(store.VastKey);
+        var win = new Window { Title = "Vast.ai account", Width = 480, SizeToContent = SizeToContent.Height, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.PanelBrush, ShowInTaskbar = false };
+        var box = new StackPanel { Margin = new Thickness(22), Spacing = 12 };
+        box.Children.Add(Ui.T("Vast.ai account", 19, FontWeight.SemiBold));
+        var msg = Ui.T("", 12, fg: Ui.BadBrush, wrap: true);
+        if (connected || hasSaved)
+        {
+            var cur = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            var label = connected && !string.IsNullOrEmpty(snap?.Account) ? "Account #" + snap!.Account : "Saved Vast.ai account";
+            cur.Children.Add(Ui.T(label, 13, FontWeight.Medium));
+            var discBtn = Ui.Btn(connected ? "Disconnect" : "Forget connection", () =>
+            {
+                if (busy) return;
+                if (!demo)
+                {
+                    var previousKey = store.VastKey;
+                    store.VastKey = null;
+                    if (!Store.Save(store))
+                    {
+                        store.VastKey = previousKey;
+                        msg.Text = "Could not remove the saved Vast.ai key. Your saved file was not changed.";
+                        return;
+                    }
+                }
+                api = null;
+                snap = null;
+                error = null;
+                EvaluateAlerts();
+                Render();
+                win.Close();
+            }, false, 12);
+            discBtn.Foreground = Ui.BadBrush;
+            Grid.SetColumn(discBtn, 1);
+            cur.Children.Add(discBtn);
+            box.Children.Add(new Border
+            {
+                Background = Ui.ControlBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 9),
+                Child = cur
+            });
+        }
         box.Children.Add(Ui.T("Use a key with read access to your account, machines and earnings. Confirmed host changes also need machine_write.", 12, fg: Ui.MutedBrush, wrap: true));
         var keyBox = new TextBox { Watermark = "Paste your Vast.ai API key", PasswordChar = '•', FontSize = 13 };
-        var msg = Ui.T("", 12, fg: Ui.BadBrush, wrap: true);
         box.Children.Add(keyBox);
         box.Children.Add(msg);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
