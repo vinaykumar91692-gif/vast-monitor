@@ -182,7 +182,9 @@ public sealed partial class MainWindow
             Child = Ui.Icon(Ico.Server, 18), VerticalAlignment = VerticalAlignment.Center
         });
         var info = new StackPanel { Spacing = 3, Margin = new Thickness(13, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-        var name = hostInfo?.Name is { Length: > 0 } hn ? hn : !string.IsNullOrEmpty(reading?.Name) && reading!.Name != "Linux host" ? reading!.Name : host != null ? "Linux host" : "System telemetry";
+        var switcherRows = HostRows();
+        var activeDemo = demo ? switcherRows.FirstOrDefault(x => x.Selected) : null;
+        var name = activeDemo != null ? activeDemo.Name : hostInfo?.Name is { Length: > 0 } hn ? hn : !string.IsNullOrEmpty(reading?.Name) && reading!.Name != "Linux host" ? reading!.Name : host != null ? "Linux host" : "System telemetry";
         info.Children.Add(Ui.T(name, 18, FontWeight.SemiBold));
         var sub = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         if (host != null)
@@ -190,7 +192,7 @@ public sealed partial class MainWindow
             var label = "Direct agent";
             sub.Children.Add(Ui.T($"{label} · {hostInfo?.Ip}:{hostInfo?.Port}", 12, fg: Ui.MutedBrush));
         }
-        else if (demo) sub.Children.Add(Ui.T("Sample data", 12, fg: Ui.MutedBrush));
+        else if (demo) sub.Children.Add(Ui.T($"Sample data · {activeDemo?.Address ?? "192.168.1.10:9455"}", 12, fg: Ui.MutedBrush));
         else sub.Children.Add(Ui.T("Connect a host to see system and container metrics.", 12, fg: Ui.MutedBrush));
         if (reading != null && (host != null || demo))
         {
@@ -204,25 +206,11 @@ public sealed partial class MainWindow
         var col = 2;
         if (host != null || demo || reading != null)
         {
-            if (!demo && store.Hosts.Count > 1)
+            if (switcherRows.Count > 1)
             {
-                var labels = store.Hosts.Select(h => string.IsNullOrEmpty(h.Name) ? $"{h.Ip}:{h.Port}" : $"{h.Name} · {h.Ip}:{h.Port}").ToList();
-                var idx = store.Hosts.FindIndex(h => HostKey(h) == store.SelectedHost);
-                var switcher = new ComboBox
-                {
-                    ItemsSource = labels, SelectedIndex = Math.Max(0, idx),
-                    FontSize = 12, MinWidth = 150, VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(6, 0, 6, 0)
-                };
-                ToolTip.SetTip(switcher, "Switch host");
-                switcher.SelectionChanged += (_, _) =>
-                {
-                    if (building || switcher.SelectedIndex < 0) return;
-                    var picked = store.Hosts[switcher.SelectedIndex];
-                    if (HostKey(picked) != store.SelectedHost) _ = SelectHostAsync(picked);
-                };
-                Grid.SetColumn(switcher, col++);
-                g.Children.Add(switcher);
+                var picker = HostSwitcherPicker(switcherRows);
+                Grid.SetColumn(picker, col++);
+                g.Children.Add(picker);
             }
             if (showRange && reading != null)
             {
@@ -274,6 +262,151 @@ public sealed partial class MainWindow
             g.Children.Add(connect);
         }
         return Ui.Box(g);
+    }
+
+    Control HostSwitcherPicker(List<HostRow> rows)
+    {
+        var active = rows.FirstOrDefault(r => r.Selected) ?? rows[0];
+        var labelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        labelRow.Children.Add(new Avalonia.Controls.Shapes.Ellipse
+        {
+            Width = 7, Height = 7, Fill = new SolidColorBrush(active.StatusColor), VerticalAlignment = VerticalAlignment.Center
+        });
+        var activeName = Ui.T(active.Name, 12.5, FontWeight.Medium);
+        activeName.MaxWidth = 160;
+        labelRow.Children.Add(activeName);
+        var countBadge = new Border
+        {
+            CornerRadius = new CornerRadius(99), Padding = new Thickness(6, 1),
+            Background = new SolidColorBrush(Ui.Alpha(Ui.InkColor, 0.12)),
+            Child = Ui.T(rows.Count.ToString(Inv), 10.5, FontWeight.SemiBold, Ui.MutedBrush),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        labelRow.Children.Add(countBadge);
+        labelRow.Children.Add(Ui.Icon("M7 15l5 5 5-5M7 9l5-5 5 5", 11, Ui.MutedBrush, 2.0));
+
+        var trigger = new Button
+        {
+            Content = labelRow,
+            Background = Ui.ControlBrush,
+            BorderBrush = Ui.LineBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(11, 5),
+            Margin = new Thickness(6, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Focusable = false,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        ToolTip.SetTip(trigger, $"Switch host ({rows.Count} saved)");
+        Avalonia.Automation.AutomationProperties.SetName(trigger, $"Switch host, {active.Name}, {rows.Count} saved");
+
+        var flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        var pop = new StackPanel { Spacing = 8, Width = 316 };
+        var searchBox = new TextBox { Watermark = "Search hosts…", FontSize = 12.5 };
+        var listHost = new StackPanel { Spacing = 3 };
+        var listScroll = new ScrollViewer
+        {
+            Content = listHost, MaxHeight = 280,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+
+        void Fill(string filter)
+        {
+            listHost.Children.Clear();
+            var q = filter.Trim().ToLowerInvariant();
+            var matches = string.IsNullOrEmpty(q)
+                ? rows
+                : rows.Where(h => h.Name.ToLowerInvariant().Contains(q) || h.Address.ToLowerInvariant().Contains(q)).ToList();
+            if (matches.Count == 0)
+            {
+                var empty = Ui.T("No hosts match this filter.", 12.5, fg: Ui.MutedBrush);
+                empty.HorizontalAlignment = HorizontalAlignment.Center;
+                empty.Margin = new Thickness(0, 14);
+                listHost.Children.Add(empty);
+                return;
+            }
+            foreach (var h in matches)
+            {
+                var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+                var dot = new Avalonia.Controls.Shapes.Ellipse
+                {
+                    Width = 7, Height = 7, Fill = new SolidColorBrush(h.StatusColor),
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0)
+                };
+                rowGrid.Children.Add(dot);
+
+                var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                textStack.Children.Add(Ui.T(h.Name, 13, h.Selected ? FontWeight.SemiBold : FontWeight.Medium));
+                textStack.Children.Add(Ui.T(h.Address, 11, fg: Ui.MutedBrush));
+                Grid.SetColumn(textStack, 1);
+                rowGrid.Children.Add(textStack);
+
+                var detail = HostPillSummary(h);
+                if (!string.IsNullOrEmpty(detail))
+                {
+                    var det = Ui.T(detail, 11.5, fg: Ui.MutedBrush);
+                    det.Margin = new Thickness(10, 0, h.Selected ? 8 : 0, 0);
+                    Grid.SetColumn(det, 2);
+                    rowGrid.Children.Add(det);
+                }
+                if (h.Selected)
+                {
+                    var check = Ui.Icon("M20 6L9 17l-5-5", 12, Ui.GoodBrush, 2.4);
+                    Grid.SetColumn(check, 3);
+                    rowGrid.Children.Add(check);
+                }
+
+                var captured = h;
+                var rowBtn = new Button
+                {
+                    Content = rowGrid,
+                    Background = h.Selected ? Ui.ControlBrush : Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(10, 7),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Focusable = false,
+                    Cursor = new Cursor(StandardCursorType.Hand)
+                };
+                ToolTip.SetTip(rowBtn, string.IsNullOrEmpty(h.Error) ? $"{h.Address} · {h.StatusLabel}" : h.Error);
+                rowBtn.Click += (_, _) =>
+                {
+                    flyout.Hide();
+                    if (captured.Selected) return;
+                    if (demo) SelectDemoHost(captured.Id);
+                    else
+                    {
+                        var target = store.Hosts.FirstOrDefault(x => HostKey(x) == captured.Id);
+                        if (target != null) _ = SelectHostAsync(target);
+                    }
+                };
+                listHost.Children.Add(rowBtn);
+            }
+        }
+
+        searchBox.TextChanged += (_, _) => Fill(searchBox.Text ?? "");
+        flyout.Opened += (_, _) => { searchBox.Text = ""; Fill(""); };
+        pop.Children.Add(searchBox);
+        pop.Children.Add(Ui.Divider());
+        pop.Children.Add(listScroll);
+        flyout.Content = pop;
+        trigger.Flyout = flyout;
+        return trigger;
+    }
+
+    static string HostPillSummary(HostRow host)
+    {
+        if (host.Reading == null) return host.StatusLabel;
+        if (host.Reading.Gpus.Count > 0)
+        {
+            var gpus = $"{host.Reading.Gpus.Count} GPU{(host.Reading.Gpus.Count == 1 ? "" : "s")}";
+            return host.Reading.GpuTemp is { } t ? $"{gpus} · {t:0}°C" : gpus;
+        }
+        return host.Reading.Cpu is { } cpu ? $"CPU {cpu:0}%" : "";
     }
 
     string GpuLabel(List<Reading> pts, string id)

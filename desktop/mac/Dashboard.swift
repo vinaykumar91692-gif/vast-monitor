@@ -82,6 +82,7 @@ enum Page: String, CaseIterable, Identifiable {
     private var historyRequest: UUID?
     private var demoTask: Task<Void, Never>?
     private var demoPhase = 0.0
+    @Published var demoHostID = "demo-1"
     private let archive = VitalsArchive()
     let fleet = HostFleet()
     private var fleetObserver: AnyCancellable?
@@ -92,7 +93,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
     /// Every saved host with its latest reading: the selected host from its live feed, the others from `fleet`.
     var hostRows: [HostRow] {
-        if DemoData.enabled { return DemoData.hostRows(selected: reading) }
+        if DemoData.enabled { return DemoData.hostRows(selected: reading, selectedID: demoHostID) }
         return hostProfiles.hosts.map { host in
             let fallback = host.name.isEmpty ? host.address : host.name
             if host.id == hostProfiles.selected {
@@ -109,7 +110,7 @@ enum Page: String, CaseIterable, Identifiable {
         fleet.start(hosts: hostProfiles.hosts, excluding: hostProfiles.selected)
     }
     func openHost(_ row: HostRow) async {
-        if !row.selected && !DemoData.enabled { await selectHost(row.id) }
+        if !row.selected { await selectHost(row.id) }
         page = .vitals
     }
     func fleetAlerts(rules: AlertRules) -> [HostAlert] {
@@ -354,22 +355,37 @@ enum Page: String, CaseIterable, Identifiable {
         savedVast = true
         api = Vast(key: "demo")
         snapshot = DemoData.snapshot()
-        history = DemoData.history()
+        warning = ""
+        applyDemoHost(demoHostID)
+    }
+
+    private func applyDemoHost(_ id: String) {
+        demoHostID = id
+        demoTask?.cancel()
+        history = DemoData.history(hostID: id)
         ticks = Array(history.suffix(1))
         containerHistory = history.compactMap(\.containers)
-        vitalsSource = .demo(name: DemoData.hostName)
-        warning = ""
-        restoreWarning = ""
-        // Keep the sample host ticking so the vitals panel reads "Live".
+        vitalsSource = .demo(name: DemoData.demoHostName(id))
+        restoreWarning = id == "demo-3" ? "The agent did not respond." : ""
+        streamError = restoreWarning
+        streamPaused = id == "demo-3"
+        if id == "demo-3" {
+            powerState = nil; fansState = nil
+            controlsError = "The agent did not respond."
+            return
+        }
+        controlsError = ""
+        powerState = DemoData.powerState(for: id)
+        fansState = DemoData.fansState(for: id)
         demoPhase = Double(30) * 0.35
-        demoTask?.cancel()
         demoTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled else { return }
-                let point = DemoData.reading(at: Date(), phase: self.demoPhase)
-                self.demoPhase += 0.35
-                self.ticks = [point]
+                if let point = DemoData.reading(at: Date(), phase: self.demoPhase, hostID: self.demoHostID) {
+                    self.demoPhase += 0.35
+                    self.ticks = [point]
+                }
             }
         }
     }
@@ -431,6 +447,11 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func selectHost(_ id: String) async {
+        if DemoData.enabled {
+            guard id != demoHostID else { return }
+            applyDemoHost(id)
+            return
+        }
         guard hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
         await cancelInitialRetry()
         guard !connecting, hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
