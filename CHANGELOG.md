@@ -2,6 +2,11 @@
 
 All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
 
+## [0.2.37] - 2026-12-24
+
+### Fixed
+- Windows native now includes the **Disconnect** / **Forget connection** button in the **Vast.ai account** dialog (matching macOS and Linux) so you can sign out or clear a saved API key directly from the app.
+
 ## [0.2.36] - 2026-12-24
 
 ### Fixed
