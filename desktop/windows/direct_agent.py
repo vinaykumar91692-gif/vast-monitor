@@ -109,6 +109,10 @@ def reading(data, record, *, live=False):
     name = str(data.get("name") or "Linux host")[:100]
     result = dict(name=name, status="up", updated=timestamp, uptime=None, gpus=[], temps={}, fans={},
                   warning="", point=host_data.chart_point(stats, timestamp, record.get("container")))
+    status = stats.get("docker_status")
+    result["dockerStatus"] = status if status in ("ok", "failed", "disabled", "starting") else None
+    metadata_status = stats.get("docker_metadata_status")
+    result["dockerMetadataStatus"] = metadata_status if metadata_status in ("ok", "failed") else None
     return host_data.fill_stats(result, stats, record.get("container"))
 
 

@@ -197,6 +197,10 @@ private func makeAgentSession(_ trust: AgentTrust) -> URLSession {
     return URLSession(configuration: config, delegate: trust, delegateQueue: nil)
 }
 
+struct AgentNotReady: LocalizedError {
+    var errorDescription: String? { "The agent is waiting for its first reading. Try again in a few seconds." }
+}
+
 private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, token: String? = nil,
                           method: String = "GET", body: Row? = nil) async throws -> Row {
     let url = URL(string: "https://\(endpoint.address)/v1/\(path)")!
@@ -220,7 +224,7 @@ private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLS
     switch status {
     case 401: throw Problem("The agent did not accept this password.")
     case 404 where path == "auth": throw Problem("Update the host to the password-based agent.")
-    case 503: throw Problem("The agent is waiting for its first reading. Try again in a few seconds.")
+    case 503: throw AgentNotReady()
     default: break
     }
     if !(200...299).contains(status) {

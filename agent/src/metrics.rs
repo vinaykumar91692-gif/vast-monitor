@@ -358,14 +358,12 @@ fn docker_status(raw: &str) -> (String, Option<String>) {
     (text.to_owned(), None)
 }
 
-fn docker_ps() -> BTreeMap<String, ContainerMeta> {
+fn docker_ps(text: Option<String>) -> Option<BTreeMap<String, ContainerMeta>> {
     let mut map = BTreeMap::new();
-    let Some(text) = command("docker", &["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Image}}\t{{.Status}}"]) else {
-        return map;
-    };
+    let text = text?;
     for line in text.lines().take(96) {
         let fields: Vec<_> = line.split('\t').collect();
-        if fields.len() != 3 || fields[0].is_empty() { continue; }
+        if fields.len() != 3 || fields[0].is_empty() { return None; }
         let (status, health) = docker_status(fields[2]);
         let meta = ContainerMeta {
             image: fields[1].chars().take(160).collect(),
@@ -375,7 +373,7 @@ fn docker_ps() -> BTreeMap<String, ContainerMeta> {
         map.insert(fields[0].to_owned(), meta.clone());
         if fields[0].len() > 12 { map.entry(fields[0][..12].to_owned()).or_insert(meta); }
     }
-    map
+    Some(map)
 }
 
 #[derive(Default)]
@@ -402,15 +400,29 @@ fn docker_bytes(value: &str) -> Option<f64> {
     decimal(number).map(|value| value * multiplier)
 }
 
+fn docker_stats_valid(text: &str) -> bool {
+    text.lines().take(96).all(|line| {
+        let fields: Vec<_> = line.split('\t').collect();
+        fields.len() == 5 && !fields[0].is_empty() && !fields[1].is_empty()
+    })
+}
+
 impl Docker {
-    pub fn sample(&mut self) -> Option<Vec<Container>> {
-        let text = command("docker", &["stats", "--no-stream", "--no-trunc", "--format",
+    pub fn sample(&mut self) -> Option<(Vec<Container>, bool)> {
+        self.sample_with(command)
+    }
+
+    fn sample_with(&mut self, run: impl Fn(&str, &[&str]) -> Option<String>) -> Option<(Vec<Container>, bool)> {
+        let text = run("docker", &["stats", "--no-stream", "--no-trunc", "--format",
             "{{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}"])?;
+        if !docker_stats_valid(&text) { return None; }
         let now = Instant::now();
         let mut counters = BTreeMap::new();
         let mut containers = Vec::new();
         let cores = docker_cpu_count();
-        let meta = docker_ps();
+        let meta = docker_ps(run("docker", &["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Image}}\t{{.Status}}"]));
+        let metadata_ok = meta.is_some();
+        let meta = meta.unwrap_or_default();
         for line in text.lines().take(96) {
             let fields: Vec<_> = line.split('\t').collect();
             if fields.len() != 5 || fields[0].is_empty() || fields[1].is_empty() { continue; }
@@ -436,7 +448,7 @@ impl Docker {
         }
         self.previous = Some((now, counters));
         containers.sort_by(|a, b| a.n.cmp(&b.n));
-        Some(containers)
+        Some((containers, metadata_ok))
     }
 }
 
@@ -449,6 +461,42 @@ fn docker_cpu_count() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_metadata_failure_preserves_stats_and_reports_partial_sample() {
+        let mut docker = Docker::default();
+        let sample = docker.sample_with(|_, args| if args[0] == "stats" {
+            Some("abc\tworker\t12%\t1MiB / 2MiB\t1B / 2B\n".to_owned())
+        } else { None }).unwrap();
+        assert_eq!(sample.0.len(), 1);
+        assert_eq!(sample.0[0].n, "worker");
+        assert!(!sample.1);
+        let json = serde_json::to_value(&sample.0[0]).unwrap();
+        assert!(json.get("i").is_none());
+    }
+
+    #[test]
+    fn docker_metadata_success_empty_and_malformed_are_distinguished() {
+        assert!(docker_ps(Some(String::new())).is_some());
+        assert!(docker_ps(None).is_none());
+        assert!(docker_ps(Some("bad output\n".into())).is_none());
+        let mut docker = Docker::default();
+        let sample = docker.sample_with(|_, args| if args[0] == "stats" {
+            Some("abc\tworker\t12%\t1MiB / 2MiB\t1B / 2B\n".to_owned())
+        } else { Some("abc\timage:v1\tUp 1 hour (healthy)\n".to_owned()) }).unwrap();
+        assert!(sample.1);
+        assert_eq!(sample.0[0].i.as_deref(), Some("image:v1"));
+        assert_eq!(sample.0[0].h.as_deref(), Some("healthy"));
+        assert!(docker.sample_with(|_, _| None).is_none());
+    }
+
+    #[test]
+    fn docker_stats_rejects_malformed_nonempty_output() {
+        assert!(docker_stats_valid(""));
+        assert!(docker_stats_valid("id\tname\t1%\t1MiB / 2MiB\t1B / 2B\n"));
+        assert!(!docker_stats_valid("unexpected output\n"));
+        assert!(!docker_stats_valid("id\tname\t1%\t1MiB / 2MiB\t1B / 2B\nbroken\n"));
+    }
 
     #[test]
     fn nvidia_thermal_joins_pci_and_preserves_existing_fields() {

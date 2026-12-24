@@ -75,6 +75,8 @@ enum Page: String, CaseIterable, Identifiable {
     @Published var machineSort = MachineSort.name
     private(set) var api: Vast?
     private var feed: Task<Void,Never>?
+    private var historyRetry: Task<Void,Never>?
+    private var initialRetry: Task<Void,Never>?
     private var generation = UUID()
     private var historyRequest: UUID?
     private var demoTask: Task<Void, Never>?
@@ -163,8 +165,12 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
-    func restoreVitals(interactive: Bool = false) async {
+    func restoreVitals(interactive: Bool = false, fromRetry: Bool = false) async {
         guard !connecting, vitalsSource == nil, (interactive || !vitalsNeedsApproval) else { return }
+        if !fromRetry {
+            initialRetry?.cancel()
+            initialRetry = nil
+        }
         connecting = true
         defer {
             checkedVitals = true
@@ -192,7 +198,34 @@ enum Page: String, CaseIterable, Identifiable {
         } catch {
             vitalsNeedsApproval = error is KeychainAccess
             restoreWarning = error.localizedDescription
+            if hostProfiles.active != nil && Self.isTransientInitialFailure(error) {
+                scheduleInitialRetry(session: generation)
+            }
         }
+    }
+
+    private static func isTransientInitialFailure(_ error: Error) -> Bool {
+        if error is AgentNotReady { return true }
+        guard let error = error as? URLError else { return false }
+        return [.timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+                .notConnectedToInternet, .dnsLookupFailed, .dataNotAllowed].contains(error.code)
+    }
+
+    private func scheduleInitialRetry(session: UUID) {
+        initialRetry?.cancel()
+        initialRetry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 15_000_000_000) // initial retry
+            } catch { return }
+            guard let self, !Task.isCancelled, self.generation == session else { return }
+            await self.restoreVitals(fromRetry: true)
+        }
+    }
+
+    private func cancelInitialRetry() async {
+        let retry = initialRetry
+        initialRetry = nil
+        retry?.cancel()
+        await retry?.value
     }
 
     func signIn(_ key: String, remember: Bool = true) async throws {
@@ -321,6 +354,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func disconnectVitals() async {
+        await cancelInitialRetry()
         guard !connecting else { return }
         connecting = true
         do {
@@ -360,6 +394,8 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func selectHost(_ id: String) async {
+        guard hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
+        await cancelInitialRetry()
         guard !connecting, hostProfiles.selected != id, hostProfiles.hosts.contains(where: { $0.id == id }) else { return }
         connecting = true
         var profiles = hostProfiles
@@ -434,8 +470,12 @@ enum Page: String, CaseIterable, Identifiable {
 
     private func stopVitals() {
         generation = UUID()
+        initialRetry?.cancel()
+        initialRetry = nil
         feed?.cancel()
         feed = nil
+        historyRetry?.cancel()
+        historyRetry = nil
         historyRequest = nil
         vitalsSource = nil
         WidgetPublishing.clear(.vitals)
@@ -458,6 +498,7 @@ enum Page: String, CaseIterable, Identifiable {
         controlsBusyKey = ""
     }
     func signInAgent(identity: AgentIdentity, password: String) async throws {
+        await cancelInitialRetry()
         guard !connecting else { throw Problem("A host connection is already in progress.") }
         connecting = true
         defer { connecting = false }
@@ -473,18 +514,27 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     private func connectAgent(_ target: DirectAgent, profile: SavedHost?) async throws {
-        async let latest = target.latest()
-        async let initial = target.history()
-        let (sample, points) = try await (latest, initial)
+        let sample = try await target.latest()
         try Task.checkCancellation()
         if var profile {
             profile.name = sample.name
             try await saveHost(profile)
         }
-        startVitals(.direct(target, name: sample.name), history: points, latest: sample.reading)
-        containerHistory = points.compactMap(\.containers)
-        await saveHistory(points + [sample.reading], containers: containerHistory + [sample.reading.containers].compactMap { $0 },
-                          session: generation)
+        try Task.checkCancellation()
+        // A retry has completed its network request; do not cancel the current task
+        // when startVitals replaces the previous session.
+        initialRetry = nil
+        startVitals(.direct(target, name: sample.name), history: [], latest: sample.reading)
+        let session = generation
+        historyRetry = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.generation == session else { return }
+                if await self.fetchHistory(allowConnecting: true) { return }
+                guard !Task.isCancelled, self.generation == session else { return }
+                try? await Task.sleep(nanoseconds: 15_000_000_000) // history retry
+            }
+        }
+        await saveHistory([sample.reading], containers: [sample.reading.containers].compactMap { $0 }, session: session)
     }
 
     private func startVitals(_ target: VitalsSource, history initial: [Reading], latest: Reading? = nil) {
@@ -531,8 +581,12 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func updateHistory() async {
-        guard !DemoData.enabled else { return }
-        guard let target = vitalsSource, !connecting, historyRequest == nil else { return }
+        _ = await fetchHistory(allowConnecting: false)
+    }
+
+    private func fetchHistory(allowConnecting: Bool) async -> Bool {
+        guard !DemoData.enabled, !Task.isCancelled else { return false }
+        guard let target = vitalsSource, (allowConnecting || !connecting), historyRequest == nil else { return false }
         let session = generation
         historyRequest = session
         defer { if historyRequest == session { historyRequest = nil } }
@@ -540,19 +594,23 @@ enum Page: String, CaseIterable, Identifiable {
         case let .direct(agent, _):
             do {
                 let points = try await agent.history()
-                if generation == session {
+                if generation == session && !Task.isCancelled {
                     history = points
                     if let reading { WidgetPublishing.vitals(reading, host: vitalsSource?.name) }
                     containerHistory = points.compactMap(\.containers)
                     vitalsWarning = ""
                     await saveHistory(points, containers: containerHistory, session: session)
+                    return true
                 }
+            } catch is CancellationError {
+                return false
             } catch {
-                if generation == session { vitalsWarning = "Agent history · " + error.localizedDescription }
+                if generation == session && !Task.isCancelled { vitalsWarning = "Agent history · " + error.localizedDescription }
             }
         case .demo:
-            return
+            return false
         }
+        return false
     }
 
     func export() {

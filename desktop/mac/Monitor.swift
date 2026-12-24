@@ -243,7 +243,6 @@ enum Login: String, Identifiable {
                 await store.pruneVitalsHistory()
                 if phase == .active && login == nil && manage == nil {
                     if store.vitalsSource != nil { await store.updateHistory() }
-                    else if store.savedVitals { await store.restoreVitals() }
                     if !store.connected && store.savedVast { await store.restoreVast() }
                 }
                 if store.connected && login == nil && manage == nil { await store.refresh() }

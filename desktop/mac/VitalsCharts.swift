@@ -156,6 +156,7 @@ struct VitalsSeries: Identifiable {
     var capacity: Double? = nil
     var reference: Date? = nil
     var empty = "No readings in this range."
+    var showPrimaryReadout = false
     @State private var selected: Date?
     @State private var hovered: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -191,7 +192,7 @@ struct VitalsSeries: Identifiable {
                 Text(title).font(.headline)
                 Spacer(minLength: 0)
             }
-            if series.count == 1, let curve = series.first {
+            if (series.count == 1 || showPrimaryReadout), let curve = series.first {
                 HStack(spacing: 5) {
                     Text(unit.format(reading(curve)))
                         .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
