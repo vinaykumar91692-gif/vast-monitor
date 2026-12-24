@@ -10,6 +10,19 @@ private let gpuColors = [gpuColor, cpuColor, memoryColor, dockerColor, .pink, .t
 
 private let vitalsColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
+private enum ContainerTableMetrics {
+    static let horizontalSpacing: CGFloat = 16
+    static let verticalSpacing: CGFloat = 8
+    static let name: CGFloat = 140
+    static let cpu: CGFloat = 60
+    static let memory: CGFloat = 88
+    static let net: CGFloat = 96
+    static let health: CGFloat = 72
+    static let image: CGFloat = 150
+    static let status: CGFloat = 140
+    static let updated: CGFloat = 84
+}
+
 private enum GPUTableMetrics {
     static let horizontalSpacing: CGFloat = 20
     static let verticalSpacing: CGFloat = 10
@@ -37,6 +50,7 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
     let connect: () -> Void
 
     @State private var container: String?
+    @State private var containerQuery = ""
     @State private var gpu: String?
     @State private var temperature: String?
     @State private var fan: String?
@@ -114,6 +128,7 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                         hostSeries("Total CPU", cpuColor, value: \.cpu)
                     ])
                     memoryChart
+                    if let cacheChart { cacheChart }
                 }
                 gpuSection
                 storageSection
@@ -123,6 +138,7 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
         }
         .onChange(of: store.vitalsSource.map { $0.label + $0.address }) { _, _ in
             container = nil
+            containerQuery = ""
             gpu = nil
             temperature = nil
             fan = nil
@@ -214,6 +230,13 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
         return chart("RAM usage", "memorychip", canShowCapacity ? .capacity : .percent, [
             hostSeries("Used memory", memoryColor) { canShowCapacity ? $0.ramUsed : $0.ramPercent }
         ], capacity: canShowCapacity ? capacity : nil)
+    }
+
+    private var cacheChart: VitalsChart? {
+        guard points.contains(where: { $0.cacheUsed != nil }) else { return nil }
+        return chart("Cache / Buffers", "memorychip", .capacity, [
+            hostSeries("Cache / Buffers", fanColor) { $0.cacheUsed }
+        ])
     }
 
     private var gpuSection: some View {
@@ -340,46 +363,106 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                         dockerSeries("Received", cpuColor, \.received, container: selected),
                         dockerSeries("Sent", dockerColor, \.sent, container: selected)
                     ])
-                    containersCard
                 }
+                containersTable
             }
         }
     }
 
-    private var containersCard: some View {
+    private func containerHeader(_ title: String, minWidth: CGFloat, leading: Bool = false) -> some View {
+        Text(title).lineLimit(1)
+            .frame(minWidth: minWidth, maxWidth: .infinity, alignment: leading ? .leading : .trailing)
+    }
+
+    private func containerValue(_ value: String, minWidth: CGFloat) -> some View {
+        Text(value).lineLimit(1).frame(minWidth: minWidth, maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func healthText(_ value: String?) -> String {
+        switch value?.lowercased() {
+        case "healthy": return "Healthy"
+        case "unhealthy": return "Unhealthy"
+        case "starting": return "Starting"
+        default: return "None"
+        }
+    }
+
+    private func netText(_ item: ContainerCounter) -> String {
+        let values = [item.received, item.sent].compactMap { $0 }
+        return values.isEmpty ? "—" : VitalsUnit.rate.format(values.reduce(0, +))
+    }
+
+    private var containersTable: some View {
         let recent = dockerPoints.last?.items ?? []
         let items = recent.sorted { ($0.cpu ?? -1, $0.name) > ($1.cpu ?? -1, $1.name) }
-        return VStack(alignment: .leading, spacing: 10) {
-            Label("Containers reporting", systemImage: "shippingbox").font(.headline)
-            Text(String(items.count)).font(.system(size: 23, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+        let query = containerQuery.trimmingCharacters(in: .whitespaces)
+        let shown = query.isEmpty ? items : items.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.image ?? "").localizedCaseInsensitiveContains(query)
+        }
+        let updated = dockerPoints.last?.date ?? Date()
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("All Containers", systemImage: "shippingbox").font(.headline)
+                    Text("Click on a container to view more information.").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                TextField("Filter…", text: $containerQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 190)
+                    .accessibilityLabel("Filter containers")
+            }
             if items.isEmpty {
                 Text("No containers in the latest sample.").font(.callout).foregroundStyle(.secondary)
+            } else if shown.isEmpty {
+                Text("No containers match this filter.").font(.callout).foregroundStyle(.secondary)
             } else {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow {
-                        Text("Container").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("CPU")
-                        Text("RAM")
-                    }.font(.caption).foregroundStyle(.secondary)
-                    ForEach(Array(items.prefix(4).enumerated()), id: \.offset) { _, item in
-                        GridRow {
-                            Button(item.name) { container = item.name }
-                                .buttonStyle(.plain).lineLimit(1)
-                                .help("Show charts for " + item.name)
-                            Text(VitalsUnit.percent.format(item.cpu)).monospacedDigit()
-                            Text(VitalsUnit.capacity.format(item.memory)).monospacedDigit()
-                        }.font(.callout)
-                        Divider().gridCellUnsizedAxes(.horizontal)
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: ContainerTableMetrics.verticalSpacing) {
+                        HStack(alignment: .center, spacing: ContainerTableMetrics.horizontalSpacing) {
+                            Text("Name").lineLimit(1)
+                                .frame(minWidth: ContainerTableMetrics.name, maxWidth: .infinity, alignment: .leading)
+                            containerHeader("CPU", minWidth: ContainerTableMetrics.cpu)
+                            containerHeader("Memory", minWidth: ContainerTableMetrics.memory)
+                            containerHeader("Net", minWidth: ContainerTableMetrics.net)
+                            containerHeader("Health", minWidth: ContainerTableMetrics.health, leading: true)
+                            containerHeader("Image", minWidth: ContainerTableMetrics.image, leading: true)
+                            containerHeader("Status", minWidth: ContainerTableMetrics.status, leading: true)
+                            containerHeader("Updated", minWidth: ContainerTableMetrics.updated)
+                        }.font(.caption).foregroundStyle(.secondary)
+                        Divider()
+                        ForEach(shown, id: \.name) { item in
+                            Button { container = item.name } label: {
+                                HStack(alignment: .center, spacing: ContainerTableMetrics.horizontalSpacing) {
+                                    Text(item.name).lineLimit(1).help(item.name)
+                                        .frame(minWidth: ContainerTableMetrics.name, maxWidth: .infinity, alignment: .leading)
+                                    containerValue(VitalsUnit.percent.format(item.cpu), minWidth: ContainerTableMetrics.cpu)
+                                    containerValue(VitalsUnit.capacity.format(item.memory), minWidth: ContainerTableMetrics.memory)
+                                    containerValue(netText(item), minWidth: ContainerTableMetrics.net)
+                                    Text(healthText(item.health)).lineLimit(1)
+                                        .frame(minWidth: ContainerTableMetrics.health, maxWidth: .infinity, alignment: .leading)
+                                    Text(item.image ?? "—").lineLimit(1).help(item.image ?? "—")
+                                        .frame(minWidth: ContainerTableMetrics.image, maxWidth: .infinity, alignment: .leading)
+                                    Text(item.status ?? "—").lineLimit(1).help(item.status ?? "—")
+                                        .frame(minWidth: ContainerTableMetrics.status, maxWidth: .infinity, alignment: .leading)
+                                    Text(updated, format: .dateTime.hour().minute().second()).lineLimit(1).monospacedDigit()
+                                        .frame(minWidth: ContainerTableMetrics.updated, maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .font(.callout)
+                                .padding(.vertical, 4).padding(.horizontal, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .background(container == item.name ? Color.secondary.opacity(0.12) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            if item.name != shown.last?.name { Divider() }
+                        }
                     }
-                }
-                if items.count > 4 {
-                    Text("Choose a container above to see its charts.").font(.caption).foregroundStyle(.secondary)
+                    .containerRelativeFrame(.horizontal) { width, _ in max(width, 850) }
                 }
             }
-            Spacer(minLength: 0)
         }
-        .frame(height: 217, alignment: .topLeading)
         .panel()
     }
 

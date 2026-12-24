@@ -57,7 +57,10 @@ fn cpu_rate(current: [u64; 2], last: [u64; 2]) -> Option<f64> {
 }
 
 fn memory(metrics: &mut Map<String, Value>) {
-    let Some(text) = read("/proc/meminfo") else { return };
+    if let Some(text) = read("/proc/meminfo") { memory_from_text(&text, metrics); }
+}
+
+fn memory_from_text(text: &str, metrics: &mut Map<String, Value>) {
     let values: BTreeMap<_, _> = text.lines().filter_map(|line| {
         let (key, rest) = line.split_once(':')?;
         Some((key, decimal(rest.split_whitespace().next()?)? * 1024.0))
@@ -69,6 +72,10 @@ fn memory(metrics: &mut Map<String, Value>) {
             metrics.insert("mp".into(), json!(100.0 * used / total));
         }
     }
+    // Same breakdown as `free`: buffers + page cache + reclaimable slab.
+    let cached: f64 = ["Buffers", "Cached", "SReclaimable"].iter()
+        .filter_map(|key| values.get(*key)).sum();
+    if cached > 0.0 { metrics.insert("mc".into(), json!(cached)); }
     if let (Some(&total), Some(&free)) = (values.get("SwapTotal"), values.get("SwapFree")) {
         if total > 0.0 {
             metrics.insert("swap".into(), json!([total, (total - free).clamp(0.0, total)]));
@@ -317,6 +324,58 @@ pub struct Container {
     c: Option<f64>,
     m: Option<f64>,
     b: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    i: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    s: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    h: Option<String>,
+}
+
+#[derive(Clone)]
+struct ContainerMeta {
+    image: String,
+    status: String,
+    health: Option<String>,
+}
+
+fn docker_status(raw: &str) -> (String, Option<String>) {
+    let text = raw.trim();
+    if let Some(open) = text.rfind('(') {
+        if text.ends_with(')') {
+            let inside = text[open + 1..text.len() - 1].trim().to_ascii_lowercase();
+            let health = match inside.as_str() {
+                "healthy" => Some("healthy"),
+                "unhealthy" => Some("unhealthy"),
+                "health: starting" | "starting" => Some("starting"),
+                _ => None,
+            };
+            if let Some(health) = health {
+                return (text[..open].trim().to_owned(), Some(health.to_owned()));
+            }
+        }
+    }
+    (text.to_owned(), None)
+}
+
+fn docker_ps() -> BTreeMap<String, ContainerMeta> {
+    let mut map = BTreeMap::new();
+    let Some(text) = command("docker", &["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Image}}\t{{.Status}}"]) else {
+        return map;
+    };
+    for line in text.lines().take(96) {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() != 3 || fields[0].is_empty() { continue; }
+        let (status, health) = docker_status(fields[2]);
+        let meta = ContainerMeta {
+            image: fields[1].chars().take(160).collect(),
+            status: status.chars().take(120).collect(),
+            health,
+        };
+        map.insert(fields[0].to_owned(), meta.clone());
+        if fields[0].len() > 12 { map.entry(fields[0][..12].to_owned()).or_insert(meta); }
+    }
+    map
 }
 
 #[derive(Default)]
@@ -351,6 +410,7 @@ impl Docker {
         let mut counters = BTreeMap::new();
         let mut containers = Vec::new();
         let cores = docker_cpu_count();
+        let meta = docker_ps();
         for line in text.lines().take(96) {
             let fields: Vec<_> = line.split('\t').collect();
             if fields.len() != 5 || fields[0].is_empty() || fields[1].is_empty() { continue; }
@@ -365,7 +425,14 @@ impl Docker {
             });
             // Docker CLI reports a percentage per logical CPU. Match the host-wide scale.
             let cpu = decimal(fields[2].trim_end_matches('%')).map(|value| value / cores);
-            containers.push(Container { n: fields[1].chars().take(120).collect(), c: cpu, m: usage.map(|x| x / MIB), b: bandwidth });
+            let info = meta.get(fields[0])
+                .or_else(|| (fields[0].len() > 12).then(|| meta.get(&fields[0][..12])).flatten());
+            containers.push(Container {
+                n: fields[1].chars().take(120).collect(), c: cpu, m: usage.map(|x| x / MIB), b: bandwidth,
+                i: info.map(|x| x.image.clone()),
+                s: info.map(|x| x.status.clone()),
+                h: info.and_then(|x| x.health.clone()),
+            });
         }
         self.previous = Some((now, counters));
         containers.sort_by(|a, b| a.n.cmp(&b.n));
@@ -464,6 +531,28 @@ mod tests {
         assert_eq!(metrics["g"]["0"]["memory_temp"], json!(86.0));
         assert_eq!(metrics["g"]["1"]["hotspot_temp"], Value::Null);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn memory_reports_cache_buffers_and_swap() {
+        let text = "MemTotal:       59273784 kB\nMemFree:        12345678 kB\nMemAvailable:   30000000 kB\nBuffers:          500000 kB\nCached:         44000000 kB\nSReclaimable:    1000000 kB\nSwapTotal:       8388608 kB\nSwapFree:        8000000 kB\n";
+        let mut metrics = Map::new();
+        memory_from_text(text, &mut metrics);
+        let mem = metrics["mem"].as_array().unwrap();
+        assert_eq!(mem[0], json!(59273784.0 * 1024.0));
+        assert_eq!(mem[1], json!((59273784.0 - 30000000.0) * 1024.0));
+        assert_eq!(metrics["mp"], json!(100.0 * (59273784.0 - 30000000.0) / 59273784.0));
+        assert_eq!(metrics["mc"], json!((500000.0 + 44000000.0 + 1000000.0) * 1024.0));
+        assert_eq!(metrics["swap"], json!([8388608.0 * 1024.0, 388608.0 * 1024.0]));
+    }
+
+    #[test]
+    fn parses_container_status_and_health() {
+        assert_eq!(docker_status("Up 41 minutes"), ("Up 41 minutes".to_owned(), None));
+        assert_eq!(docker_status("Up 2 hours (healthy)"), ("Up 2 hours".to_owned(), Some("healthy".to_owned())));
+        assert_eq!(docker_status("Up 1 second (health: starting)"), ("Up 1 second".to_owned(), Some("starting".to_owned())));
+        assert_eq!(docker_status("Up 3 minutes (unhealthy)"), ("Up 3 minutes".to_owned(), Some("unhealthy".to_owned())));
+        assert_eq!(docker_status("Exited (0) 5 minutes ago"), ("Exited (0) 5 minutes ago".to_owned(), None));
     }
 
     #[test]

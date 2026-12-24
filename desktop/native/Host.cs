@@ -18,18 +18,21 @@ public sealed class GpuReading
 
 public sealed class ContainerInfo
 {
-    public string Name = "";
-    public double? Cpu, Memory;
+    public string Name = "", Image = "", Status = "", Health = "";
+    public double? Cpu, Memory, Sent, Received;
 }
 
 public sealed class Reading
 {
     public string Name = "";
     public DateTime Time;
-    public double? Cpu, RamPct, RamUsed, RamTotal, DiskPct, DiskUsed, DiskTotal, NetTx, NetRx, GpuTemp, GpuPeak, Power;
+    public double? Cpu, RamPct, RamUsed, RamTotal, CacheUsed, DiskPct, DiskUsed, DiskTotal, DiskRead, DiskWrite, NetTx, NetRx, GpuTemp, GpuPeak, Power;
+    public double? SwapUsed, SwapTotal;
     public double? Load1, Load5, Load15;
     public List<GpuReading> Gpus = new();
     public List<ContainerInfo> Containers = new();
+    public Dictionary<string, double> Temps = new();
+    public Dictionary<string, double> Fans = new();
 }
 
 public sealed class PowerGpu
@@ -310,7 +313,25 @@ public sealed class HostClient
         }
         r.DiskTotal = Json.Num(Json.Field(stats, "d"));
         r.DiskUsed = Json.Num(Json.Field(stats, "du"));
+        r.CacheUsed = Json.Num(Json.Field(stats, "mc")) is { } cache ? cache / 1073741824.0 : null;
+        if (Json.Field(stats, "dio") is JsonArray dio && dio.Count >= 2)
+        {
+            r.DiskRead = (Json.Num(dio[0]) ?? 0) / 1e6;
+            r.DiskWrite = (Json.Num(dio[1]) ?? 0) / 1e6;
+        }
+        if (Json.Field(stats, "swap") is JsonArray swap && swap.Count >= 2)
+        {
+            r.SwapTotal = (Json.Num(swap[0]) ?? 0) / 1073741824.0;
+            r.SwapUsed = (Json.Num(swap[1]) ?? 0) / 1073741824.0;
+        }
+        else { r.SwapTotal = Json.Num(Json.Field(stats, "s")); r.SwapUsed = Json.Num(Json.Field(stats, "su")); }
         var temps = Json.Field(stats, "t") as JsonObject;
+        if (temps != null)
+            foreach (var kv in temps)
+                if (Json.Num(kv.Value) is { } tv && !double.IsNaN(tv)) r.Temps[kv.Key] = tv;
+        if (Json.Field(stats, "f") is JsonObject fans)
+            foreach (var kv in fans)
+                if (Json.Num(kv.Value) is { } fv && !double.IsNaN(fv)) r.Fans[kv.Key] = fv;
         if (Json.Field(stats, "g") is JsonObject gpus)
         {
             var nameCounts = new Dictionary<string, int>();
@@ -345,7 +366,21 @@ public sealed class HostClient
         if (Json.Field(s, "container") is JsonArray cs)
         {
             foreach (var c in cs.OfType<JsonObject>())
-                r.Containers.Add(new ContainerInfo { Name = Json.Text(Json.Field(c, "n")), Cpu = Json.Num(Json.Field(c, "c")), Memory = Json.Num(Json.Field(c, "m")) });
+            {
+                var info = new ContainerInfo
+                {
+                    Name = Json.Text(Json.Field(c, "n")), Cpu = Json.Num(Json.Field(c, "c")),
+                    Memory = Json.Num(Json.Field(c, "m")) is { } mib ? mib * 1048576.0 : null,
+                    Image = Json.Text(Json.Field(c, "i")), Status = Json.Text(Json.Field(c, "s")),
+                    Health = Json.Text(Json.Field(c, "h"))
+                };
+                if (Json.Field(c, "b") is JsonArray cb && cb.Count >= 2)
+                {
+                    info.Sent = (Json.Num(cb[0]) ?? 0) / 1e6;
+                    info.Received = (Json.Num(cb[1]) ?? 0) / 1e6;
+                }
+                r.Containers.Add(info);
+            }
         }
         return r;
     }

@@ -2,7 +2,7 @@
 const login = $('#hubLogin'), loginForm = $('#hostForm'), hubSubmit = $('#hubSubmit');
 let hub = null, hubBusy = false, hubSwitching = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
 let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
-let gpuFilter = '', containerFilter = '', preview = false, identifiedHost = null;
+let gpuFilter = '', containerFilter = '', containerQuery = '', preview = false, identifiedHost = null;
 const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits) + unit : '—';
 const percent = v => fmt(v, '%');
 const watts = v => fmt(v, ' W', 0);
@@ -11,6 +11,8 @@ const vitalsCapacity = v => fmt(v, ' GiB');
 const bandwidth = v => !Number.isFinite(v) ? '—' : v >= 1 ? fmt(v, ' MB/s', 2) : fmt(v * 1000, ' KB/s', 1);
 const timeText = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : 'No readings yet';
 const clock = () => Date.now() / 1000;
+const empty = text => `<p class="empty">${esc(text)}</p>`;
+const sensorColor = '#8aadc9';
 const palette = ['#b198f0', '#669bea', '#5db994', '#ec986a', '#cc78a9', '#59bdc7', '#d6ae53', '#7791f3'];
 const hostLabel = () => 'Direct agent';
 const liveFresh = () => latestTick && clock() - latestTick.updated < 15;
@@ -34,7 +36,7 @@ function clearReadings() {
  latestTick = null;
  ticks = [];
  retryAt = 0;
- gpuFilter = containerFilter = '';
+ gpuFilter = containerFilter = containerQuery = '';
  ctrlReset();
 }
 function watchFeed() {
@@ -90,10 +92,15 @@ function example() {
    p: 220 + Math.sin(i / (3 + id)) * 64 - 17 * id, temp: 66 + Math.sin(i / (4 + id)) * 8 - id,
    hotspot_temp: 82 + Math.sin(i / (4 + id)) * 8 - id, memory_temp: 86 + Math.sin(i / (5 + id)) * 7 - id,
   }));
-  return {time: now - (60 - i) * 60, cpu: 40 + Math.sin(i / 5) * 22, mp: 54, m: 64, mu: 34.56,
-   d: 500, du: 175, dp: 35, nr: 2.6 + Math.sin(i / 3) * 2, ns: 0.4, read: 0.8, write: 0.3,
-   load: [1.8, 1.2, 1.4], s: 8, su: 0.4, gpus, temps: {'CPU package': 55, 'System': 44},
-   fans: {'CPU fan': 1100, 'Case fan': 880}, containers: [{name: 'inference', cpu: 42, memory: 2400}]};
+  return {time: now - (60 - i) * 60, cpu: 40 + Math.sin(i / 5) * 22, mp: 54, m: 64, mu: 34.56, mc: 17.2,
+   d: 500, du: 175, dp: 35, nr: 2.6 + Math.sin(i / 3) * 2, ns: 0.4, read: 0.8 + Math.abs(Math.sin(i / 4)) * 0.4, write: 0.3,
+   load: [1.8, 1.2, 1.4], s: 8, su: 0.4, gpus,
+   temps: {'CPU package': 55 + Math.sin(i / 6) * 3, 'CPU': 44, 'Motherboard': 36, 'NVMe': 42},
+   fans: {'CPU fan': 1150 + Math.sin(i / 6) * 80, 'Chassis fan 1': 900, 'Chassis fan 2': 880},
+   containers: [{name: 'inference', cpu: 42, memory: 1600, received: 900000, sent: 40000,
+                 image: 'vllm/vllm-openai:latest', status: 'Up 3 hours', health: 'healthy'},
+                {name: 'nginx', cpu: 0.6, memory: 64, received: 250000, sent: 12000,
+                 image: 'nginx:alpine', status: 'Up 41 minutes'}]};
  });
  const last = points.at(-1);
  return {...last, stats: last, updated: now, name: 'Sample host', history: points, status: 'up', warning: ''};
@@ -144,6 +151,11 @@ function chart(title, points, lines, span, end, {minimum = 1, include = 0, marke
   <div class="vital-legend">${legend}</div></article>`;
 }
 
+function sensorTable(source, format) {
+ return Object.entries(source || {}).map(([name, value]) =>
+  `<div class="fact"><span>${esc(name)}</span><b>${format(value)}</b></div>`).join('');
+}
+
 function gpuTable(reading) {
  const devices = (reading.gpus || []).toSorted(gpuOrder);
  if (!devices.length) return empty('No GPU metrics reported.');
@@ -155,11 +167,6 @@ function gpuTable(reading) {
   <tbody>${devices.map(g => `<tr><th scope="row">${esc(gpuName(g))}</th><td>${percent(g.u)}</td>
    <td>${g.mt && Number.isFinite(g.mu) ? fmt(g.mu / 1024) + ' / ' + vitalsCapacity(g.mt / 1024) : '—'}</td>
    <td>${degrees(g.temp)}</td><td>${degrees(g.hotspot_temp)}</td><td>${degrees(g.memory_temp)}</td><td>${degrees(Number.isFinite(g.hotspot_temp) && Number.isFinite(g.temp) ? g.hotspot_temp - g.temp : null)}</td><td>${watts(g.p)}</td></tr>`).join('')}</tbody></table></div></div>`;
-}
-
-function sensorTable(source, format) {
- return Object.entries(source || {}).map(([name, value]) =>
-  `<div class="fact"><span>${esc(name)}</span><b>${format(value)}</b></div>`).join('');
 }
 
 function ctrlReset() {
@@ -414,6 +421,8 @@ function vitalBody(reading) {
  const ramCapacity = s.m || 0;
  const ram = plot('RAM usage', [line('Used', ramCapacity ? 'mu' : 'mp', ramFormat, palette[2])],
   {minimum: ramCapacity || 100, marker: ramCapacity || null});
+ const cache = points.some(p => Number.isFinite(p.mc))
+  ? plot('Cache / Buffers', [line('Cache / Buffers', 'mc', vitalsCapacity, sensorColor)]) : '';
  const diskFormat = Number.isFinite(s.d) ? vitalsCapacity : percent;
  const disk = plot('Root disk usage', [line('Used', s.d ? 'du' : 'dp', diskFormat)],
   {minimum: s.d || 100, marker: s.d || null});
@@ -428,7 +437,7 @@ function vitalBody(reading) {
    return values?.length ? values.reduce((a, b) => a + b, 0) / scale : null;
   }, palette[3]),
  ], span, end);
- const system = plot('CPU usage', [line('Total CPU', 'cpu', percent, palette[1])], {minimum: 100}) + ram;
+ const system = plot('CPU usage', [line('Total CPU', 'cpu', percent, palette[1])], {minimum: 100}) + ram + cache;
  const graphics = plot('GPU utilization', gpuLines(percent, g => g.u), {minimum: 100}) +
   plot('VRAM usage', gpuLines(percent, g => g.mt && Number.isFinite(g.mu) ? g.mu / g.mt * 100 : null), {minimum: 100}) +
   plot('GPU power', gpuLines(watts, g => g.p), {minimum: 50}) +
@@ -441,10 +450,25 @@ function vitalBody(reading) {
   plot('Load average', [1, 5, 15].map((minutes, i) => series(minutes + ' min', x => fmt(x, '', 2), p => p.load?.[i], palette[i]))) +
   (s.s > 0 ? plot('Swap usage', [line('Used', 'su', vitalsCapacity, palette[2])], {minimum: s.s, marker: s.s}) : '');
  const sensorBlock = sensorTable(reading.temps, degrees) + sensorTable(reading.fans, x => fmt(x, ' RPM', 0));
- const docker = containerChart('Docker CPU', 'CPU', 'cpu', percent) +
+ const dockerCharts = containerChart('Docker CPU', 'CPU', 'cpu', percent) +
   containerChart('Docker memory', 'Used', 'memory', vitalsCapacity, 1024) +
   containerChart('Docker receive', 'Receive', 'received', bandwidth, 1e6) +
   containerChart('Docker send', 'Send', 'sent', bandwidth, 1e6);
+ const allContainers = (containerPoints.at(-1)?.containers || []).slice().sort((a, b) =>
+  ((b.cpu ?? -1) - (a.cpu ?? -1)) || String(a.name).localeCompare(String(b.name)));
+ const cQuery = containerQuery.trim().toLowerCase();
+ const containerHealth = h => h === 'healthy' ? 'Healthy' : h === 'unhealthy' ? 'Unhealthy' : h === 'starting' ? 'Starting' : 'None';
+ const containerNet = c => { const v = [c.received, c.sent].filter(Number.isFinite); return v.length ? bandwidth(v.reduce((a, b) => a + b, 0) / 1e6) : '—'; };
+ const rowMatches = c => !cQuery || (String(c.name) + ' ' + String(c.image || '')).toLowerCase().includes(cQuery);
+ const containersTable = allContainers.length ? `<article class="vital-chart vital-containers" id="vitalContainers">
+  <div class="ct-head"><div class="ct-title"><h3>${icon('docker', 14)}All Containers</h3><p class="sub">Click on a container to view more information.</p></div>
+  <input id="containerQuery" type="text" placeholder="Filter…" aria-label="Filter containers" value="${esc(containerQuery)}"></div>
+  <div class="cscroll"><table><thead><tr><th scope="col">Name</th><th scope="col" class="num">CPU</th><th scope="col" class="num">Memory</th><th scope="col" class="num">Net</th><th scope="col">Health</th><th scope="col">Image</th><th scope="col">Status</th><th scope="col" class="num">Updated</th></tr></thead>
+  <tbody>${allContainers.map(c => `<tr data-container-row="${esc(c.name)}" data-search="${esc((String(c.name) + ' ' + String(c.image || '')).toLowerCase())}" aria-selected="${selected === c.name}"${rowMatches(c) ? '' : ' hidden'}>
+   <th scope="row">${esc(c.name)}</th><td class="num">${percent(c.cpu)}</td><td class="num">${Number.isFinite(c.memory) ? vitalsCapacity(c.memory / 1024) : '—'}</td><td class="num">${containerNet(c)}</td>
+   <td>${containerHealth(c.health)}</td><td class="cimg" title="${esc(c.image || '')}">${esc(c.image || '—')}</td><td class="cstatus" title="${esc(c.status || '')}">${esc(c.status || '—')}</td><td class="num">${timeText(containerPoints.at(-1)?.time ?? reading.updated)}</td></tr>`).join('')}
+   <tr class="c-empty"${allContainers.some(rowMatches) ? ' hidden' : ''}><td colspan="8">No containers match this filter.</td></tr></tbody></table></div></article>` : '';
+ const docker = dockerCharts + containersTable;
  const section = (title, content, action = '', fallback = 'No readings in this range.') => `<section class="vital-section">
   <div class="row"><h2>${title}</h2>${action}</div>${content || empty(fallback)}</section>`;
  const grid = content => content ? `<div class="vital-charts">${content}</div>` : '';
@@ -454,7 +478,7 @@ function vitalBody(reading) {
   section('System', grid(system)) + section('Graphics', gpuTable(reading) + grid(graphics), gpuSelect) +
   section('Storage and network', grid(storage)) +
   section('Sensors', sensorBlock ? `<div class="probes vital-sensors">${sensorBlock}</div>` : '', '', 'No sensors reporting.') +
-  section('Docker', grid(docker), containerSelect, 'No container metrics in this range.');
+  section('Docker', docker, containerSelect, 'No container metrics in this range.');
 }
 
 function updateReadings(root,html){
@@ -667,6 +691,8 @@ $('#page').addEventListener('click', event => {
   }
   return;
  }
+ const containerRow = event.target.closest('[data-container-row]');
+ if (containerRow) { containerFilter = containerRow.dataset.containerRow; drawVitals(); return; }
  const action = event.target.closest('[data-hub]')?.dataset.hub;
  if (!action || hubBusy) return;
  if (action === 'connect') {
@@ -700,6 +726,20 @@ $('#page').addEventListener('change', event => {
  }
 });
 $('#page').addEventListener('input', event => {
+ const queryBox = event.target.closest?.('#containerQuery');
+ if (queryBox) {
+  containerQuery = queryBox.value;
+  const q = containerQuery.trim().toLowerCase();
+  let visible = 0;
+  document.querySelectorAll('#vitalContainers tbody tr[data-container-row]').forEach(row => {
+   const match = !q || row.dataset.search.includes(q);
+   row.hidden = !match;
+   if (match) visible++;
+  });
+  const blank = document.querySelector('#vitalContainers .c-empty');
+  if (blank) blank.hidden = visible > 0;
+  return;
+ }
  const powerRange = event.target.closest?.('[data-power-range]');
  if (powerRange) {
   const index = Number(powerRange.dataset.powerRange);

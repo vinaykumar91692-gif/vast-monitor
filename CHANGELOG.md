@@ -4,6 +4,16 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.33] - 2026-12-24
+
+### Added
+- Vitals now includes the missing Beszel-style metrics without changing the charts that were already there: a separate **Cache / Buffers** chart next to RAM usage on macOS, Windows and Linux; **Root disk I/O**, **Swap usage**, **Temperature** and **Fan speeds** charts and **Docker network I/O** on Windows native (matching macOS); and an **All Containers** table on every app with Name, CPU, Memory, Net, Health, Image, Status and Updated columns, a filter box, and a click that shows that container in the Docker charts.
+- The Vast Monitor agent reports memory cache/buffers and container image, status and health. Update the agent on the host (`install-agent.sh --update`) to see the Cache / Buffers chart and the new container columns; older agents keep working.
+
+### Fixed
+- Windows native container memory sizes now match macOS and Linux, and the Vitals page no longer stops at Docker network I/O.
+- The Linux client no longer fails to render a Vitals section that has no readings (missing empty-state helper).
+
 ## [0.2.32] - 2026-12-23
 
 ### Changed
