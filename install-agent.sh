@@ -48,25 +48,9 @@ asset="Vast-Monitor-Agent-linux-$arch.tar.gz"
 manifest=Vast-Monitor-release-manifest.json
 signature=Vast-Monitor-release-manifest.sig
 
-# Resolve latest once, then fetch every artifact from that exact tag. An older
-# valid signed release can still be replayed; this is not rollback protection.
-download "https://api.github.com/repos/$repo/releases/latest" latest.json
-tag=$(python3 - latest.json <<'PY'
-import json, re, sys
-
-try:
-    with open(sys.argv[1], 'rb') as source:
-        data = json.load(source)
-except (OSError, ValueError, TypeError):
-    raise SystemExit(1)
-tag = data.get('tag_name') if isinstance(data, dict) else None
-if not isinstance(tag, str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
-    raise SystemExit(1)
-print(tag)
-PY
-) || {
-    echo "Invalid release tag." >&2; exit 1
-}
+# Pin the agent separately from the desktop app's GitHub "latest" release.
+# The signed agent-channel manifest must also match this exact version.
+tag=agent-v0.1.1
 release="https://github.com/$repo/releases/download/$tag"
 download "$release/$manifest" "$manifest"
 download "$release/$signature" "$signature"
@@ -80,7 +64,7 @@ if ! openssl dgst -sha256 -verify release-public.pem -signature "$signature" "$m
     echo "Release manifest signature verification failed." >&2; exit 1
 fi
 download "$release/$asset" "$asset"
-if ! python3 - "$manifest" "$asset" "${tag#v}" <<'PY'
+if ! python3 - "$manifest" "$asset" "${tag#agent-v}" <<'PY'
 import hashlib, json, os, re, sys
 
 def unique(pairs):
@@ -97,8 +81,8 @@ try:
     asset, version = sys.argv[2:]
     entry = manifest['assets'][asset]
     size, digest = entry['size'], entry['sha256']
-    if manifest['version'] != version or type(size) is not int or size < 0:
-        raise ValueError('wrong version or size')
+    if manifest.get('channel') != 'agent' or manifest['version'] != version or type(size) is not int or size < 0:
+        raise ValueError('wrong release channel, version or size')
     if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
         raise ValueError('invalid digest')
     if os.path.getsize(asset) != size:
