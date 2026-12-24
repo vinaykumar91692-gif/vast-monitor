@@ -2,7 +2,13 @@
 
 All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
 
-## [Unreleased]
+## [0.2.34] - 2026-12-24
+
+### Fixed
+- RAM usage and Cache / Buffers are shown together in the RAM chart again, and the used/total readout stays visible while cache is present; Graphics and everything after it are back in their original positions.
+- Reopening the app no longer depends on the agent already being reachable while the app is in the background; the app retries the saved host by itself, and a history request problem no longer blocks the live feed.
+- The Docker section now explains why it is empty (collection disabled, failed, still starting, no running containers) and warns when container image/status/health metadata could not be collected. The agent reports this with a new status key.
+- Older agents keep working; their Docker section shows the previous generic message.
 
 ## [0.2.33] - 2026-12-24
 

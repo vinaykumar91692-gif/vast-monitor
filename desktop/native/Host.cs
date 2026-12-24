@@ -31,6 +31,8 @@ public sealed class Reading
     public double? Load1, Load5, Load15;
     public List<GpuReading> Gpus = new();
     public List<ContainerInfo> Containers = new();
+    public string DockerStatus = "";
+    public string DockerMetadataStatus = "";
     public Dictionary<string, double> Temps = new();
     public Dictionary<string, double> Fans = new();
 }
@@ -292,6 +294,8 @@ public sealed class HostClient
         if (statsNode["stats"] is JsonObject inner) { statsNode = inner; }
         if (statsNode is not JsonObject stats) return null;
         var r = new Reading { Name = name, Time = created is > 0 ? DateTimeOffset.FromUnixTimeSeconds((long)created.Value).UtcDateTime : DateTime.UtcNow };
+        r.DockerStatus = Json.Text(Json.Field(stats, "docker_status"));
+        r.DockerMetadataStatus = Json.Text(Json.Field(stats, "docker_metadata_status"));
         r.Cpu = Json.Num(Json.Field(stats, "cpu"));
         r.RamPct = Json.Num(Json.Field(stats, "mp"));
         r.DiskPct = Json.Num(Json.Field(stats, "dp"));

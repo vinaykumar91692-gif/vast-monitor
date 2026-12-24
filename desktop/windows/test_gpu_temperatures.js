@@ -75,7 +75,7 @@ test('drawVitals forwards current GPU identities and readings to alerts', () => 
  assert.match(c.messages[1], /GPU amd-0000:03:00.0.*memory/);
 });
 
-test('vitals adds cache chart and All Containers table without changing existing charts', () => {
+test('vitals combines cache with RAM and retains the All Containers table', () => {
  const c = fixture();
  const points = [0, 1, 2].map(i => ({time: 900 + i, cpu: 30, mp: 40, m: 64, mu: 25, mc: 17,
   d: 500, du: 205, dp: 41, nr: 2.4, ns: 0.18, read: 0.8, write: 0.3, load: [0.6, 0.5, 0.4],
@@ -95,9 +95,8 @@ test('vitals adds cache chart and All Containers table without changing existing
  assert.ok(!html.includes('Containers reporting'));
  const ramStart = html.indexOf('<h3>RAM usage</h3>');
  const ramCard = html.slice(ramStart, html.indexOf('</article>', ramStart));
- assert.ok(ramCard.includes('<span>Used</span>') && !ramCard.includes('Cache / Buffers'));
- const cacheStart = html.indexOf('<h3>Cache / Buffers</h3>');
- assert.ok(cacheStart > 0, 'cache is its own chart');
+ assert.ok(ramCard.includes('<span>Used</span>') && ramCard.includes('Cache / Buffers'), 'RAM chart includes both series');
+ assert.equal(html.includes('<h3>Cache / Buffers</h3>'), false, 'no extra card pushes Graphics down');
  assert.ok(html.includes('vital-sensors') && html.includes('CPU package') && html.includes('CPU fan'));
 });
 

@@ -419,10 +419,10 @@ function vitalBody(reading) {
  const s = reading.stats || {};
  const ramFormat = Number.isFinite(s.m) ? vitalsCapacity : percent;
  const ramCapacity = s.m || 0;
- const ram = plot('RAM usage', [line('Used', ramCapacity ? 'mu' : 'mp', ramFormat, palette[2])],
-  {minimum: ramCapacity || 100, marker: ramCapacity || null});
- const cache = points.some(p => Number.isFinite(p.mc))
-  ? plot('Cache / Buffers', [line('Cache / Buffers', 'mc', vitalsCapacity, sensorColor)]) : '';
+ const ramLines = [line('Used', ramCapacity ? 'mu' : 'mp', ramFormat, palette[2])];
+ if (ramCapacity && points.some(p => Number.isFinite(p.mc)))
+  ramLines.push(line('Cache / Buffers', 'mc', vitalsCapacity, sensorColor));
+ const ram = plot('RAM usage', ramLines, {minimum: ramCapacity || 100, marker: ramCapacity || null});
  const diskFormat = Number.isFinite(s.d) ? vitalsCapacity : percent;
  const disk = plot('Root disk usage', [line('Used', s.d ? 'du' : 'dp', diskFormat)],
   {minimum: s.d || 100, marker: s.d || null});
@@ -437,7 +437,7 @@ function vitalBody(reading) {
    return values?.length ? values.reduce((a, b) => a + b, 0) / scale : null;
   }, palette[3]),
  ], span, end);
- const system = plot('CPU usage', [line('Total CPU', 'cpu', percent, palette[1])], {minimum: 100}) + ram + cache;
+ const system = plot('CPU usage', [line('Total CPU', 'cpu', percent, palette[1])], {minimum: 100}) + ram;
  const graphics = plot('GPU utilization', gpuLines(percent, g => g.u), {minimum: 100}) +
   plot('VRAM usage', gpuLines(percent, g => g.mt && Number.isFinite(g.mu) ? g.mu / g.mt * 100 : null), {minimum: 100}) +
   plot('GPU power', gpuLines(watts, g => g.p), {minimum: 50}) +
@@ -468,7 +468,15 @@ function vitalBody(reading) {
    <th scope="row">${esc(c.name)}</th><td class="num">${percent(c.cpu)}</td><td class="num">${Number.isFinite(c.memory) ? vitalsCapacity(c.memory / 1024) : '—'}</td><td class="num">${containerNet(c)}</td>
    <td>${containerHealth(c.health)}</td><td class="cimg" title="${esc(c.image || '')}">${esc(c.image || '—')}</td><td class="cstatus" title="${esc(c.status || '')}">${esc(c.status || '—')}</td><td class="num">${timeText(containerPoints.at(-1)?.time ?? reading.updated)}</td></tr>`).join('')}
    <tr class="c-empty"${allContainers.some(rowMatches) ? ' hidden' : ''}><td colspan="8">No containers match this filter.</td></tr></tbody></table></div></article>` : '';
- const docker = dockerCharts + containersTable;
+ const dockerMessages = {disabled: 'Docker collection is disabled in the agent. Review the agent configuration.',
+  failed: "Docker collection failed. Check Docker and the agent user's access.",
+  starting: 'Waiting for the first Docker reading.'};
+ const dockerNotice = (Object.hasOwn(dockerMessages, reading.dockerStatus) ? dockerMessages[reading.dockerStatus] : '') ||
+  (reading.dockerStatus === 'ok' && Array.isArray(reading.containers) && !reading.containers.length
+   ? 'No running containers reported in the latest sample.' : '');
+ const metadataNotice = reading.dockerMetadataStatus === 'failed'
+  ? 'Docker container metadata could not be collected. Check Docker and the agent user\'s access.' : '';
+ const docker = (dockerNotice ? empty(dockerNotice) : '') + (metadataNotice ? empty(metadataNotice) : '') + dockerCharts + containersTable;
  const section = (title, content, action = '', fallback = 'No readings in this range.') => `<section class="vital-section">
   <div class="row"><h2>${title}</h2>${action}</div>${content || empty(fallback)}</section>`;
  const grid = content => content ? `<div class="vital-charts">${content}</div>` : '';

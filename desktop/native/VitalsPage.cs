@@ -456,17 +456,16 @@ public sealed partial class MainWindow
         var ramCurrent = r.RamUsed ?? (r.RamPct is { } rp && ramTotal is { } rt0 ? rp / 100 * rt0 : null);
         if (ramTotal is { } rt)
         {
+            var ramSeries = new List<VSeries> { new("Used memory", Ui.MemoryColor, pts.Select(p => p.RamUsed).ToArray()) };
+            if (pts.Any(p => p.CacheUsed is not null))
+                ramSeries.Add(new VSeries("Cache / Buffers", Ui.FanColor, pts.Select(p => p.CacheUsed).ToArray()));
             var systemCards = new List<Control>
             {
                 ChartCard("CPU usage", Ico.Cpu, Ui.CpuColor, Ui.Pct(r.Cpu), null, pts,
                     new[] { new VSeries("Total CPU", Ui.CpuColor, pts.Select(p => p.Cpu).ToArray()) }, pct, 0, 100, true),
                 ChartCard("RAM usage", Ico.Memory, Ui.MemoryColor, ramCurrent is { } rc ? gib1(rc) : "—", "/ " + gib1(rt), pts,
-                    new[] { new VSeries("Used memory", Ui.MemoryColor, pts.Select(p => p.RamUsed).ToArray()) }, gib1, 0, null)
+                    ramSeries.ToArray(), gib1, 0, null)
             };
-            var cacheNow = pts.LastOrDefault(p => p.CacheUsed is not null)?.CacheUsed;
-            if (pts.Any(p => p.CacheUsed is not null))
-                systemCards.Add(ChartCard("Cache / Buffers", Ico.Memory, Ui.FanColor, cacheNow is { } cv ? gib1(cv) : "—", null, pts,
-                    new[] { new VSeries("Cache / Buffers", Ui.FanColor, pts.Select(p => p.CacheUsed).ToArray()) }, gib1, 0, null));
             pageHost.Children.Add(ChartGrid(systemCards));
         }
         else
@@ -633,9 +632,20 @@ public sealed partial class MainWindow
             dockerHead.Children.Add(box);
         }
         pageHost.Children.Add(dockerHead);
+        var dockerNotice = r.DockerStatus switch
+        {
+            "disabled" => "Docker collection is disabled in the agent. Review the agent configuration.",
+            "failed" => "Docker collection failed. Check Docker and the agent user's access.",
+            "starting" => "Waiting for the first Docker reading.",
+            "ok" when r.Containers.Count == 0 => "No running containers reported in the latest sample.",
+            _ => ""
+        };
+        if (dockerNotice != "") pageHost.Children.Add(Ui.Box(Ui.T(dockerNotice, 12.5, fg: Ui.MutedBrush)));
+        if (r.DockerMetadataStatus == "failed")
+            pageHost.Children.Add(Ui.Box(Ui.T("Docker container metadata could not be collected. Check Docker and the agent user's access.", 12.5, fg: Ui.MutedBrush)));
         if (names.Count == 0 && r.Containers.Count == 0)
         {
-            pageHost.Children.Add(Ui.Box(Ui.T("No container metrics reported in this range.", 12.5, fg: Ui.MutedBrush)));
+            if (dockerNotice == "") pageHost.Children.Add(Ui.Box(Ui.T("No container metrics reported in this range.", 12.5, fg: Ui.MutedBrush)));
         }
         else
         {

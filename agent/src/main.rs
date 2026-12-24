@@ -169,14 +169,20 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
+fn docker_observation(enabled: bool, result: Option<(Vec<Container>, bool)>) -> (Option<Vec<Container>>, &'static str, Option<&'static str>) {
+    let status = if !enabled { "disabled" } else if result.is_some() { "ok" } else { "failed" };
+    let metadata = result.as_ref().map(|(_, ok)| if *ok { "ok" } else { "failed" });
+    (result.map(|(containers, _)| containers), status, metadata)
+}
+
 fn sample_forever(samples: SharedSamples, docker: bool) {
-    let containers = Arc::new(RwLock::new(None));
+    let containers = Arc::new(RwLock::new((None, if docker { "starting" } else { "disabled" }, None)));
     if docker {
         let containers = Arc::clone(&containers);
         thread::spawn(move || {
             let mut docker = metrics::Docker::default();
             loop {
-                *containers.write().unwrap() = docker.sample();
+                *containers.write().unwrap() = docker_observation(true, docker.sample());
                 thread::sleep(Duration::from_secs(5));
             }
         });
@@ -185,9 +191,11 @@ fn sample_forever(samples: SharedSamples, docker: bool) {
     let mut sampler = Sampler::default();
     loop {
         let start = Instant::now();
-        let stats = sampler.sample();
-        let containers = containers.read().unwrap().clone();
+        let mut stats = sampler.sample();
+        let (containers, docker_status, metadata_status) = containers.read().unwrap().clone();
         if !stats.is_empty() {
+            stats.insert("docker_status".into(), json!(docker_status));
+            if let Some(status) = metadata_status { stats.insert("docker_metadata_status".into(), json!(status)); }
             samples.write().unwrap().record(Sample { created: now(), stats: Value::Object(stats), containers });
         }
         thread::sleep(Duration::from_secs(2).saturating_sub(start.elapsed()));
@@ -354,6 +362,18 @@ async fn run_server() -> Result<(), Box<dyn Error + Send + Sync>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn docker_diagnostics_distinguish_empty_disabled_and_failed() {
+        assert_eq!(docker_observation(false, None).1, "disabled");
+        assert_eq!(docker_observation(true, None).1, "failed");
+        let empty = docker_observation(true, Some((vec![], true)));
+        assert_eq!(empty.1, "ok");
+        assert_eq!(empty.2, Some("ok"));
+        assert!(empty.0.unwrap().is_empty());
+        let partial = docker_observation(true, Some((vec![], false)));
+        assert_eq!(partial.1, "ok");
+        assert_eq!(partial.2, Some("failed"));
+    }
     use super::*;
     static PAIR_TEST_LOCK: Mutex<()> = Mutex::new(());
 

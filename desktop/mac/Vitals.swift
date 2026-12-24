@@ -128,7 +128,6 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                         hostSeries("Total CPU", cpuColor, value: \.cpu)
                     ])
                     memoryChart
-                    if let cacheChart { cacheChart }
                 }
                 gpuSection
                 storageSection
@@ -227,16 +226,12 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
     private var memoryChart: some View {
         let capacity = points.reversed().compactMap(\.ramTotal).first(where: { $0 > 0 })
         let canShowCapacity = points.contains { $0.ramUsed != nil }
-        return chart("RAM usage", "memorychip", canShowCapacity ? .capacity : .percent, [
-            hostSeries("Used memory", memoryColor) { canShowCapacity ? $0.ramUsed : $0.ramPercent }
-        ], capacity: canShowCapacity ? capacity : nil)
-    }
-
-    private var cacheChart: VitalsChart? {
-        guard points.contains(where: { $0.cacheUsed != nil }) else { return nil }
-        return chart("Cache / Buffers", "memorychip", .capacity, [
-            hostSeries("Cache / Buffers", fanColor) { $0.cacheUsed }
-        ])
+        var series = [hostSeries("Used memory", memoryColor) { canShowCapacity ? $0.ramUsed : $0.ramPercent }]
+        if canShowCapacity && points.contains(where: { $0.cacheUsed != nil }) {
+            series.append(hostSeries("Cache / Buffers", fanColor) { $0.cacheUsed })
+        }
+        return chart("RAM usage", "memorychip", canShowCapacity ? .capacity : .percent, series,
+                     capacity: canShowCapacity ? capacity : nil, showPrimaryReadout: true)
     }
 
     private var gpuSection: some View {
@@ -336,6 +331,7 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
 
     private var dockerSection: some View {
         let selected = containerNames.contains(container ?? "") ? container : nil
+        let notice = (latest?.values["docker_status"] as? String).flatMap { dockerNotice($0, containers: latest?.containers) }
         return VStack(alignment: .leading, spacing: 11) {
             HStack {
                 SectionLabel(title: "Docker", icon: "shippingbox")
@@ -344,13 +340,24 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                     filter("Docker container", all: "All containers", choices: containerNames, selection: $container) { $0 }
                 }
             }
+            if let notice {
+                Text(notice).font(.callout).foregroundStyle(.secondary).panel()
+            }
+            if latest?.values["docker_metadata_status"] as? String == "failed" {
+                Text("Docker container metadata could not be collected. Check Docker and the agent user's access.")
+                    .font(.callout).foregroundStyle(.secondary).panel()
+            }
             if dockerPoints.isEmpty {
-                Text(store.containerWarning.isEmpty ? "No container metrics reported in this range."
-                     : store.containerWarning)
-                    .font(.callout).foregroundStyle(.secondary).panel()
+                if notice == nil {
+                    Text(store.containerWarning.isEmpty ? "No container metrics reported in this range."
+                         : store.containerWarning)
+                        .font(.callout).foregroundStyle(.secondary).panel()
+                }
             } else if containerNames.isEmpty {
-                Text("No containers reported in this range.")
-                    .font(.callout).foregroundStyle(.secondary).panel()
+                if notice == nil {
+                    Text("No containers reported in this range.")
+                        .font(.callout).foregroundStyle(.secondary).panel()
+                }
             } else {
                 LazyVGrid(columns: vitalsColumns, spacing: 14) {
                     chart("Docker CPU usage", "cpu", .percent, [
@@ -366,6 +373,16 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                 }
                 containersTable
             }
+        }
+    }
+
+    private func dockerNotice(_ status: String, containers: ContainerReading?) -> String? {
+        switch status {
+        case "disabled": return "Docker collection is disabled in the agent. Review the agent configuration."
+        case "failed": return "Docker collection failed. Check Docker and the agent user's access."
+        case "starting": return "Waiting for the first Docker reading."
+        case "ok" where containers?.items.isEmpty == true: return "No running containers reported in the latest sample."
+        default: return nil
         }
     }
 
@@ -570,11 +587,11 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
     }
 
     private func chart(_ title: String, _ icon: String, _ unit: VitalsUnit, _ series: [VitalsSeries],
-                       capacity: Double? = nil) -> VitalsChart {
+                       capacity: Double? = nil, showPrimaryReadout: Bool = false) -> VitalsChart {
         VitalsChart(title: title, icon: icon, unit: unit, series: series, window: window, capacity: capacity,
                     reference: series.flatMap(\.samples).map(\.date).max().map { date in
                         title.hasPrefix("Docker") ? dockerPoints.last?.date ?? date : sample?.date ?? date
-                    })
+                    }, showPrimaryReadout: showPrimaryReadout)
     }
 }
 
