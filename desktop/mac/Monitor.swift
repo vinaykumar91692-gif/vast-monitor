@@ -164,7 +164,8 @@ enum Login: String, Identifiable {
         let rules = AlertRules.current()
         return store.reading?.gpuThermalAlerts(hotspotThreshold: rules.gpuHotspot, memoryThreshold: rules.gpuMemoryTemperature) ?? []
     }
-    private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } + thermalAlerts.count }
+    private var fleetAlerts: [HostAlert] { store.fleetAlerts(rules: AlertRules.current()) }
+    private var alertCount: Int { s.machines.reduce(0) { $0 + $1.warnings.count } + thermalAlerts.count + fleetAlerts.count }
     var body: some View {
         GeometryReader { window in
             let width = window.size.width
@@ -485,7 +486,7 @@ enum Login: String, Identifiable {
                     Button("Connect Vast.ai") { login = .vast }.controlSize(.large)
                 }.panel()
             }
-            if store.page == .overview { vitalsSummary }
+            if store.page == .overview { vitalsSummary; hostsPanel }
         } else {
             switch store.page {
             case .overview:
@@ -499,6 +500,7 @@ enum Login: String, Identifiable {
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
                 vitalsSummary
+                hostsPanel
             case .vitals: vitals
             case .controls: ControlsPage(store: store) { login = .vitals }
             case .earnings:
@@ -631,6 +633,14 @@ enum Login: String, Identifiable {
                     Spacer()
                 }
             }
+            ForEach(fleetAlerts, id: \.key) { alert in
+                HStack {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(alert.host).bold()
+                    Text(alert.message)
+                    Spacer()
+                }
+            }
             ForEach(s.machines) { m in
                 ForEach(m.warnings,id:\.self) { message in
                     HStack {
@@ -741,6 +751,11 @@ enum Login: String, Identifiable {
     }
     private var vitals: some View {
         VitalPanel(store:store,range:$vitalsRange) { login = .vitals }
+    }
+    @ViewBuilder private var hostsPanel: some View {
+        if store.hostRows.count > 1 {
+            HostsPanel(store: store) { row in Task { await store.openHost(row) } }
+        }
     }
     private var vitalsSummary: some View {
         VitalsSummary(store: store, connect: { login = .vitals }, openVitals: { store.page = .vitals })

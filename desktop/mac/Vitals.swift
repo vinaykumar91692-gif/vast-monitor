@@ -615,7 +615,7 @@ private struct SectionLabel: View {
     return (store.history.isEmpty ? "Waiting for readings" : "Stale", .orange)
 }
 
-private struct VitalsStatus: View {
+struct VitalsStatus: View {
     let label: String
     let color: Color
     var body: some View {

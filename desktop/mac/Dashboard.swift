@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import Combine
 
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Overview", machines = "Machines", vitals = "Vitals", controls = "Controls", earnings = "Earnings", alerts = "Alerts", settings = "Settings"
@@ -82,8 +83,42 @@ enum Page: String, CaseIterable, Identifiable {
     private var demoTask: Task<Void, Never>?
     private var demoPhase = 0.0
     private let archive = VitalsArchive()
+    let fleet = HostFleet()
+    private var fleetObserver: AnyCancellable?
     private var lastArchivedLiveMinute: Int?
     var connected: Bool { api != nil }
+    init() {
+        fleetObserver = fleet.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+    /// Every saved host with its latest reading: the selected host from its live feed, the others from `fleet`.
+    var hostRows: [HostRow] {
+        if DemoData.enabled { return DemoData.hostRows(selected: reading) }
+        return hostProfiles.hosts.map { host in
+            let fallback = host.name.isEmpty ? host.address : host.name
+            if host.id == hostProfiles.selected {
+                return HostRow(id: host.id, name: vitalsSource?.name ?? fallback, address: host.address, selected: true,
+                               reading: reading, error: streamPaused ? streamError : restoreWarning)
+            }
+            let entry = fleet.entries[host.id]
+            return HostRow(id: host.id, name: entry?.name ?? fallback, address: host.address, selected: false,
+                           reading: entry?.reading, error: entry?.error ?? "")
+        }
+    }
+    private func restartFleet() {
+        guard !DemoData.enabled else { return }
+        fleet.start(hosts: hostProfiles.hosts, excluding: hostProfiles.selected)
+    }
+    func openHost(_ row: HostRow) async {
+        if !row.selected && !DemoData.enabled { await selectHost(row.id) }
+        page = .vitals
+    }
+    func fleetAlerts(rules: AlertRules) -> [HostAlert] {
+        hostRows.filter { !$0.selected && $0.state == .live }.flatMap { row in
+            (row.reading?.hostAlerts(rules: rules, prefix: "fleet.\(row.id).") ?? []).map {
+                HostAlert(key: $0.key, host: row.name, message: $0.message)
+            }
+        }
+    }
     var reading: Reading? {
         guard let live = ticks.last else { return history.last }
         if let recorded = history.last, recorded.date > live.date { return recorded }
@@ -181,6 +216,7 @@ enum Page: String, CaseIterable, Identifiable {
             try Task.checkCancellation()
             vitalsNeedsApproval = false
             hostProfiles = stored ?? SavedHosts()
+            restartFleet()
             if hostProfiles.needsMigration {
                 try await SavedConnections.write(hostProfiles, to: "vitals")
             }
@@ -366,6 +402,7 @@ enum Page: String, CaseIterable, Identifiable {
             if profiles.hosts.isEmpty {
                 try await SavedConnections.remove("vitals")
                 hostProfiles = profiles
+                restartFleet()
                 publishWidgetSource()
             } else {
                 try await saveHosts(profiles)
@@ -414,6 +451,7 @@ enum Page: String, CaseIterable, Identifiable {
     private func saveHosts(_ profiles: SavedHosts) async throws {
         try await SavedConnections.write(profiles, to: "vitals")
         hostProfiles = profiles
+        restartFleet()
         publishWidgetSource()
     }
 

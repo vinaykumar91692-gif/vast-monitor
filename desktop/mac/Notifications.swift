@@ -7,14 +7,18 @@ import AppKit
 
     private var lastSent = [String: Date]()
     private var primed = false
+    private var primedFleet = false
+
+    private let center: UNUserNotificationCenter?
 
     override init() {
+        center = Bundle.main.bundleIdentifier != nil ? UNUserNotificationCenter.current() : nil
         super.init()
-        UNUserNotificationCenter.current().delegate = self
+        center?.delegate = self
     }
 
     func request() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     /// Track anomaly alerts from machine data and host vitals. New conditions are
@@ -69,7 +73,35 @@ import AppKit
             lastSent[alert.key] = now
             deliver(alert.message)
         }
-        for key in lastSent.keys where !active.contains(key) {
+        for key in lastSent.keys where !active.contains(key) && !key.hasPrefix("fleet.") {
+            lastSent[key] = nil
+        }
+    }
+
+    /// Alerts for the saved hosts that are not the selected one (the selected host goes through `evaluate`).
+    func evaluateFleet(_ hosts: [(id: String, name: String, reading: Reading)]) {
+        let rules = AlertRules.current()
+        guard rules.enabled else { return }
+        var alerts = [(key: String, message: String)]()
+        for host in hosts {
+            for alert in host.reading.hostAlerts(rules: rules, prefix: "fleet.\(host.id).") {
+                alerts.append((alert.key, "\(host.name): \(alert.message)"))
+            }
+        }
+        let active = Set(alerts.map { $0.key })
+        let now = Date()
+        for alert in alerts {
+            if let sent = lastSent[alert.key] {
+                if now.timeIntervalSince(sent) < rules.cooldown { continue }
+            } else if !primedFleet {
+                lastSent[alert.key] = now
+                continue
+            }
+            lastSent[alert.key] = now
+            deliver(alert.message)
+        }
+        primedFleet = true
+        for key in lastSent.keys where key.hasPrefix("fleet.") && !active.contains(key) {
             lastSent[key] = nil
         }
     }
@@ -79,9 +111,10 @@ import AppKit
         content.title = "Vast Monitor"
         content.body = message
         content.sound = .default
+        guard let center else { return }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content,
                                             trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
-        UNUserNotificationCenter.current().add(request)
+        center.add(request)
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

@@ -154,6 +154,7 @@ jobs:
           python3 -B agent/test_bootstrap_security.py -v
           python3 -B -m unittest scripts.test_release_manifest -v
           python3 -B agent/test-install.py --security-tests
+          python3 -B agent/test_linger.py
       - run: |
           cargo test --manifest-path agent/Cargo.toml
           cargo build --release --manifest-path agent/Cargo.toml

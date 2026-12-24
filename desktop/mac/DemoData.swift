@@ -103,6 +103,27 @@ enum DemoData {
         return Reading(date: date, values: values, containers: ContainerReading(date: date, payload: payload))
     }
 
+    /// Sample multi-host rows for previews: the selected sample host plus two generic peers.
+    static func hostRows(selected: Reading?, now: Date = Date()) -> [HostRow] {
+        func peer(cpu: Double, ram: Double, gpus: [(Double, Double, Double)], disk: Double) -> Reading {
+            var cards = Row()
+            for (index, card) in gpus.enumerated() {
+                cards[String(index)] = ["n": "RTX 3090", "u": card.0, "mu": 9216.0, "mt": 24576.0, "p": card.2,
+                                        "temp": card.1, "hotspot_temp": card.1 + 10, "memory_temp": card.1 + 6]
+            }
+            let values: Row = ["cpu": cpu, "mp": ram, "dp": disk, "d": 1000.0, "du": disk * 10, "g": cards]
+            return Reading(date: now.addingTimeInterval(-4), values: values)
+        }
+        return [
+            HostRow(id: "demo-1", name: hostName, address: "192.168.1.10:9455", selected: true, reading: selected, error: ""),
+            HostRow(id: "demo-2", name: "sample-rig-2", address: "192.168.1.11:9455", selected: false,
+                    reading: peer(cpu: 71, ram: 64.2, gpus: [(97, 88, 342), (91, 84, 318), (88, 80, 301), (62, 71, 205)], disk: 58),
+                    error: ""),
+            HostRow(id: "demo-3", name: "sample-edge", address: "192.168.1.12:9455", selected: false,
+                    reading: nil, error: "The agent did not respond."),
+        ]
+    }
+
     static var powerState: PowerState {
         PowerState(control: true, reason: "", gpus: [
             PowerGPU(index: 0, name: "RTX 4090", limit: 310, defaultLimit: 450, min: 150, max: 450, draw: 310),

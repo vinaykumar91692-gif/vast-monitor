@@ -27,6 +27,8 @@ public sealed partial class MainWindow : Window
     Reading? reading;
     string? hostError;
     readonly AlertNotifier notifier = new();
+    readonly AlertNotifier fleetNotifier = new();
+    readonly HostFleet fleet = new();
     readonly UpdateChecker updates = new();
     readonly List<Reading> vitalsHistory = new();
     Button notifyBtn = null!, themeBtn = null!;
@@ -67,10 +69,11 @@ public sealed partial class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Money.Currency = store.Currency == "USD" ? "USD" : "INR";
         Ui.ApplyTheme(store.Theme == "light", ThemeCatalog.Named(store.ColorTheme), store.GlassTransparency);
+        fleet.Updated += OnFleetUpdated;
         BuildChrome();
         Closed += (_, _) =>
         {
-            pollTimer?.Stop(); refreshTimer?.Stop(); Tray.Shutdown();
+            pollTimer?.Stop(); refreshTimer?.Stop(); fleet.Stop(); fleet.Updated -= OnFleetUpdated; Tray.Shutdown();
             Store.SaveFailed -= OnStoreSaveFailed;
             Store.SaveSucceeded -= OnStoreSaveSucceeded;
         };
@@ -350,6 +353,69 @@ public sealed partial class MainWindow : Window
             if (rules.Enabled) Tray.Show(item.Title, item.Detail);
     }
 
+    void EvaluateFleetAlerts()
+    {
+        var rules = store.Rules;
+        var fresh = fleetNotifier.Evaluate(AlertEngine.EvaluateFleet(HostRows(), rules), rules.Cooldown);
+        foreach (var item in fresh)
+            if (rules.Enabled) Tray.Show("Vast Monitor", $"{item.Title}: {item.Detail}");
+    }
+
+    void OnFleetUpdated()
+    {
+        EvaluateFleetAlerts();
+        if (page == "overview" || page == "alerts") Render();
+    }
+
+    void RestartFleet()
+    {
+        if (demo) return;
+        fleet.Start(store.Hosts, store.SelectedHost);
+    }
+
+    List<HostRow> HostRows()
+    {
+        if (demo) return Demo.HostRows(reading);
+        return store.Hosts.Select(h =>
+        {
+            var id = HostKey(h);
+            var fallback = string.IsNullOrEmpty(h.Name) ? $"{h.Ip}:{h.Port}" : h.Name;
+            if (id == store.SelectedHost)
+            {
+                var name = !string.IsNullOrEmpty(host?.Info.Name) ? host!.Info.Name : !string.IsNullOrEmpty(reading?.Name) ? reading!.Name : fallback;
+                return new HostRow { Id = id, Name = name, Address = $"{h.Ip}:{h.Port}", Selected = true, Reading = reading, Error = hostError ?? "" };
+            }
+            var entry = fleet.GetEntry(id);
+            return new HostRow { Id = id, Name = entry?.Name ?? fallback, Address = $"{h.Ip}:{h.Port}", Selected = false, Reading = entry?.Reading, Error = entry?.Error ?? "" };
+        }).ToList();
+    }
+
+    async Task OpenHostAsync(HostRow row)
+    {
+        if (!row.Selected && !demo)
+        {
+            var target = store.Hosts.FirstOrDefault(h => HostKey(h) == row.Id);
+            if (target != null) await SelectHostAsync(target);
+        }
+        Navigate("vitals");
+    }
+
+    async Task SelectHostAsync(HostInfo target)
+    {
+        var key = HostKey(target);
+        if (key == store.SelectedHost) return;
+        pollTimer?.Stop();
+        host = null; hostInfo = null; reading = null; hostError = null;
+        vitalsHistory.Clear();
+        ResetControls();
+        ResetVitalsFilters();
+        store.SelectedHost = key;
+        Store.Save(store);
+        RestartFleet();
+        Render();
+        await ConnectHostAsync(target, null);
+    }
+
     // ------------------------------------------------------------------ startup
 
     async Task InitAsync()
@@ -365,6 +431,7 @@ public sealed partial class MainWindow : Window
             powerInfo = Demo.Power();
             fansInfo = Demo.Fans();
             notifier.Evaluate(AlertEngine.Evaluate(snap, reading, store.Rules));
+            fleetNotifier.Evaluate(AlertEngine.EvaluateFleet(HostRows(), store.Rules));
             Render();
             return;
         }
@@ -374,6 +441,7 @@ public sealed partial class MainWindow : Window
             api = new VastApi(store.VastKey!);
             await RefreshAsync();
         }
+        RestartFleet();
         if (!string.IsNullOrEmpty(store.SelectedHost))
         {
             hostInfo = store.Hosts.FirstOrDefault(h => HostKey(h) == store.SelectedHost);
@@ -527,7 +595,13 @@ public sealed partial class MainWindow : Window
 
     void BuildOverview()
     {
-        if (snap == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); pageHost.Children.Add(VitalsPanel()); return; }
+        if (snap == null)
+        {
+            pageHost.Children.Add(Ui.Box(WelcomePanel()));
+            pageHost.Children.Add(VitalsPanel());
+            if (HostRows().Count > 1) pageHost.Children.Add(HostsPanel());
+            return;
+        }
         pageHost.Children.Add(SummaryPanel());
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,380") };
         var chart = ChartPanel(250);
@@ -538,6 +612,102 @@ public sealed partial class MainWindow : Window
         grid.Children.Add(side);
         pageHost.Children.Add(grid);
         pageHost.Children.Add(VitalsPanel());
+        if (HostRows().Count > 1) pageHost.Children.Add(HostsPanel());
+    }
+
+    Control HostsPanel()
+    {
+        var rows = HostRows();
+        var sp = new StackPanel { Spacing = 12 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(Ui.Icon(Ico.Server, 15));
+        head.Children.Add(Ui.T("Hosts", 15, FontWeight.SemiBold));
+        head.Children.Add(Ui.T($"{rows.Count} saved", 13, fg: Ui.MutedBrush));
+        sp.Children.Add(head);
+
+        var table = new StackPanel { Spacing = 0, MinWidth = 820 };
+        var cols = "*,104,78,78,78,78,78,78,86";
+
+        Grid MakeRow(Control[] cells)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions(cols) };
+            for (var i = 0; i < cells.Length; i++)
+            {
+                cells[i].Margin = new Thickness(0, 0, i == cells.Length - 1 ? 0 : 12, 0);
+                Grid.SetColumn(cells[i], i);
+                g.Children.Add(cells[i]);
+            }
+            return g;
+        }
+
+        Control Hdr(string text, bool right = true)
+        {
+            var tb = Ui.T(text, 12, fg: Ui.MutedBrush);
+            if (right) tb.TextAlignment = TextAlignment.Right;
+            return tb;
+        }
+        Control Val(string text)
+        {
+            var tb = Ui.T(text, 13);
+            tb.TextAlignment = TextAlignment.Right;
+            return tb;
+        }
+
+        var hdr = MakeRow(new[]
+        {
+            Hdr("Host", false), Hdr("Status", false),
+            Hdr("CPU"), Hdr("RAM"), Hdr("GPU"), Hdr("GPU temp"), Hdr("Power"), Hdr("Root disk"), Hdr("Updated")
+        });
+        hdr.Margin = new Thickness(0, 0, 0, 6);
+        table.Children.Add(hdr);
+
+        foreach (var row in rows)
+        {
+            table.Children.Add(new Border { Height = 1, Background = Ui.LineBrush });
+            var r = row.Reading;
+            var hostStack = new StackPanel { Spacing = 2 };
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            nameRow.Children.Add(Ui.T(row.Name, 13, FontWeight.SemiBold));
+            if (row.Selected)
+                nameRow.Children.Add(Ui.Icon("M22 11.08V12a10 10 0 1 1-5.93-9.14 M22 4L12 14.01l-3-3", 12, Ui.GoodBrush, 2.2));
+            hostStack.Children.Add(nameRow);
+            hostStack.Children.Add(Ui.T(row.Address, 11.5, fg: Ui.MutedBrush));
+
+            var chip = StatusChip(row.StatusLabel, row.StatusColor);
+            chip.HorizontalAlignment = HorizontalAlignment.Left;
+            if (!string.IsNullOrEmpty(row.Error)) ToolTip.SetTip(chip, row.Error);
+
+            var updatedText = r != null ? r.Time.ToLocalTime().ToString("h:mm tt", CultureInfo.InvariantCulture) : "—";
+            var updated = Ui.T(updatedText, 11.5, fg: Ui.MutedBrush);
+            updated.TextAlignment = TextAlignment.Right;
+
+            var grid = MakeRow(new Control[]
+            {
+                hostStack, chip,
+                Val(Ui.Pct(r?.Cpu)), Val(Ui.Pct(r?.RamPct)), Val(Ui.Pct(r?.GpuPeak)),
+                Val(Ui.Temp1(r?.GpuTemp)), Val(Ui.Watts(r?.Power)), Val(Ui.Pct(r?.DiskPct)),
+                updated
+            });
+            var btn = new Button
+            {
+                Content = grid, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                Padding = new Thickness(0, 8), CornerRadius = new CornerRadius(6), Focusable = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)
+            };
+            var captured = row;
+            btn.Click += (_, _) => _ = OpenHostAsync(captured);
+            table.Children.Add(btn);
+        }
+
+        var scroll = new ScrollViewer
+        {
+            Content = table, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        scroll.PropertyChanged += (_, e) => { if (e.Property == ScrollViewer.ViewportProperty) table.MinWidth = Math.Max(820, scroll.Viewport.Width); };
+        sp.Children.Add(scroll);
+        return Ui.Box(sp);
     }
 
     Control WelcomePanel()
@@ -1042,8 +1212,10 @@ public sealed partial class MainWindow : Window
 
     void BuildAlerts()
     {
-        if (snap == null && reading == null) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
-        var items = AlertEngine.Evaluate(snap, reading, store.Rules);
+        if (snap == null && reading == null && HostRows().All(r => r.Reading == null)) { pageHost.Children.Add(Ui.Box(WelcomePanel())); return; }
+        var items = AlertEngine.Evaluate(null, reading, store.Rules);
+        items.AddRange(AlertEngine.EvaluateFleet(HostRows(), store.Rules));
+        items.AddRange(AlertEngine.Evaluate(snap, null, store.Rules));
         var sp = new StackPanel { Spacing = 10 };
         sp.Children.Add(Ui.T("Active anomalies", 15, FontWeight.SemiBold));
         if (items.Count == 0) sp.Children.Add(Ui.T("No alerts in the available readings.", 12.5, fg: Ui.MutedBrush));
@@ -1499,6 +1671,7 @@ public sealed partial class MainWindow : Window
         else store.Hosts.Add(info);
         store.SelectedHost = HostKey(info);
         Store.Save(store);
+        RestartFleet();
         vitalsHistory.Clear();
         ResetControls();
         ResetVitalsFilters();

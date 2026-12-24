@@ -237,7 +237,7 @@ function rentalSidebar() {
 }
 
 function overview() {
- return summary() + `<div class="overviewGrid">${chartPanel()}${rentalSidebar()}</div><section id="miniVitals" class="panel vitalsSummary"></section>`;
+ return summary() + `<div class="overviewGrid">${chartPanel()}${rentalSidebar()}</div><section id="miniVitals" class="panel vitalsSummary"></section><section id="hostsPanel" class="panel hostsPanel" hidden></section>`;
 }
 
 function figures() {
@@ -284,9 +284,36 @@ function thermalAlerts() {
  }
  return alerts;
 }
+function fleetAlerts() {
+ if (typeof hostRows !== 'function' || typeof hostRowState !== 'function') return [];
+ const found = [];
+ for (const row of hostRows()) {
+  if (row.selected || hostRowState(row) !== 'live' || !row.reading) continue;
+  const r = row.reading, s = r.stats || {}, gpus = r.gpus || [];
+  const temps = gpus.map(g => g.temp).filter(Number.isFinite);
+  if (settings.gpuTemp > 0 && temps.length && Math.max(...temps) >= settings.gpuTemp)
+   found.push({key: `fleet.${row.id}.gpu.temperature`, host: row.name, message: `GPU at ${Math.round(Math.max(...temps))}°C`});
+  for (const gpu of gpus) {
+   if (gpu.id == null) continue;
+   for (const [field, threshold, sensor] of [['hotspot_temp', settings.gpuHotspot, 'hotspot'], ['memory_temp', settings.gpuMemoryTemp, 'memory']]) {
+    const val = gpu[field];
+    if (threshold > 0 && Number.isFinite(val) && val >= threshold)
+     found.push({key: `fleet.${row.id}.gpu.${gpu.id}.${sensor}`, host: row.name, message: `GPU ${gpu.id} ${sensor} at ${val.toFixed(1)}°C`});
+   }
+  }
+  if (Number.isFinite(s.cpu) && s.cpu >= settings.cpu)
+   found.push({key: `fleet.${row.id}.cpu`, host: row.name, message: `CPU at ${Math.round(s.cpu)}%`});
+  if (Number.isFinite(s.mp) && s.mp >= settings.ram)
+   found.push({key: `fleet.${row.id}.ram`, host: row.name, message: `RAM at ${Math.round(s.mp)}%`});
+  if (Number.isFinite(s.dp) && s.dp >= settings.disk)
+   found.push({key: `fleet.${row.id}.disk`, host: row.name, message: `root disk at ${Math.round(s.dp)}%`});
+ }
+ return found;
+}
 function alertsPage() {
  const thermal = thermalAlerts().map(a => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(a.host)}</b> · GPU ${esc(a.id)} ${esc(a.sensor)} at ${a.value.toFixed(1)} °C</div></div>`).join('');
- const list = thermal + issues.map(([m, title, msg]) => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(m.name)}</b> · ${esc(title)} <span class="hint">${esc(msg)}</span></div><span class="sp"></span><button class="manageBtn" data-manage="${esc(m.id)}">Inspect</button></div>`).join('');
+ const fleet = fleetAlerts().map(a => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(a.host)}</b> ${esc(a.message)}</div></div>`).join('');
+ const list = thermal + fleet + issues.map(([m, title, msg]) => `<div class="alertRow">${icon('warn', 16)}<div><b>${esc(m.name)}</b> · ${esc(title)} <span class="hint">${esc(msg)}</span></div><span class="sp"></span><button class="manageBtn" data-manage="${esc(m.id)}">Inspect</button></div>`).join('');
  return `<section class="panel">${list || `<div class="empty">${rows.length ? 'No alerts in the available readings.' : 'Machine data unavailable.'}</div>`}</section>`;
 }
 
@@ -673,6 +700,30 @@ async function askNotify() {
 function clearHostAlertState() {
  for (const key of Object.keys(notified))
   if (key.startsWith('host.') || key.startsWith('["host",')) delete notified[key];
+}
+let fleetNotifyPrimed = false;
+const fleetNotified = {};
+function evaluateFleetAlerts() {
+ if (typeof updateAlertBadge === 'function') updateAlertBadge();
+ if (page === 'alerts' && $('#page')) $('#page').innerHTML = alertsPage();
+ if (!settings.enabled) return;
+ const items = fleetAlerts();
+ const active = new Set(items.map(a => a.key));
+ const now = Date.now();
+ for (const item of items) {
+  if (fleetNotified[item.key]) {
+   if (now - fleetNotified[item.key] < Math.max(0.01, settings.cooldownHours) * 3600000) continue;
+  } else if (!fleetNotifyPrimed) {
+   fleetNotified[item.key] = now;
+   continue;
+  }
+  fleetNotified[item.key] = now;
+  if ('Notification' in window && Notification.permission === 'granted') {
+   try { new Notification('Vast Monitor', {body: item.host + ': ' + item.message, icon: '/icon.svg'}); } catch {}
+  }
+ }
+ fleetNotifyPrimed = true;
+ for (const key of Object.keys(fleetNotified)) if (!active.has(key)) delete fleetNotified[key];
 }
 function evaluateAlerts() {
  if (typeof updateAlertBadge === 'function') updateAlertBadge();

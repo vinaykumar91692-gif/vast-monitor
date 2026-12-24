@@ -2,6 +2,7 @@
 import host_data
 import direct_agent
 from credentials import CredentialError
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import host_actions
 import datetime as dt
@@ -29,13 +30,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://console.vast.ai/api/v0/"
-VERSION = "0.2.34"
+VERSION = "0.2.35"
 PENDING = {}
 RATE = {}
 RATE_LOCK = threading.Lock()
 DAY = 86400
 SESSIONS = {}
 HUB_SESSIONS = {}
+FLEET_CACHE = {}
+FLEET_LAST = {}
 LOCK = threading.Lock()
 
 
@@ -814,6 +817,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             save()
             with LOCK:
                 HUB_SESSIONS.pop(sid, None)
+                FLEET_CACHE.clear()
             session = None
 
         record = None
@@ -866,6 +870,57 @@ class Handler(http.server.BaseHTTPRequestHandler):
             HUB_SESSIONS[sid] = (session, time.monotonic())
         self.reply(dict(connected=True, ip=session.target[0], port=session.target[1],
                         source=session.source, **result, **status()), cookie=new)
+
+    def hub_fleet(self):
+        origin = self.headers.get("Origin")
+        if (origin and origin != "http://" + self.headers["Host"]) or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            return self.reply({}, 403)
+        vault = getattr(self.server, "vault", None)
+        empty = dict(hosts={}, selected=None)
+        try:
+            profiles = (vault.read("vitals") or empty) if vault else empty
+        except CredentialError as error:
+            return self.reply(dict(hosts=[], error=str(error)))
+        selected = profiles.get("selected")
+        targets = [(key, info) for key, info in (profiles.get("hosts") or {}).items()
+                   if isinstance(info, dict) and info.get("source") == "agent" and key != selected]
+        if not targets:
+            return self.reply(dict(hosts=[]))
+        cache_key = (selected, tuple(sorted((k, info.get("fingerprint", "")) for k, info in targets)))
+        now = time.monotonic()
+        with LOCK:
+            cached = FLEET_CACHE.get(cache_key)
+            if cached and now - cached[0] < 10:
+                return self.reply(cached[1])
+            previous = dict(FLEET_LAST)
+
+        def poll_one(item):
+            key, info = item
+            ip = info.get("ip", "")
+            port = info.get("port", 9455)
+            fallback_name = info.get("name") or f"{ip}:{port}"
+            try:
+                target = host_data.endpoint({"ip": ip, "port": port})
+                sample = direct_agent.latest(target, info.get("fingerprint", ""), info.get("token", ""))
+                return key, dict(id=key, name=sample.get("name") or fallback_name, ip=target[0], port=target[1],
+                                 reading=sample, error="")
+            except (host_data.HubError, host_data.AccessDenied, KeyError, TypeError, ValueError) as error:
+                prev = previous.get((key, info.get("fingerprint", "")))
+                return key, dict(id=key, name=(prev or {}).get("name") or fallback_name, ip=ip, port=port,
+                                 reading=(prev or {}).get("reading"), error=str(error))
+
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+            results = list(pool.map(poll_one, targets))
+
+        rows = [row for _, row in results]
+        payload = dict(hosts=rows)
+        with LOCK:
+            for (key, info), (_, row) in zip(targets, results):
+                if row.get("reading") is not None:
+                    FLEET_LAST[(key, info.get("fingerprint", ""))] = dict(name=row["name"], reading=row["reading"])
+            FLEET_CACHE.clear()
+            FLEET_CACHE[cache_key] = (time.monotonic(), payload)
+        return self.reply(payload)
 
     def hub_control(self, action, body):
         sid = self.session_cookie("vmHub")
@@ -950,6 +1005,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                  "/style.css": ("style.css","text/css"), "/icon.svg": ("icon.svg","image/svg+xml")}
         if self.valid_host() and self.path == "/api/hub/live":
             return self.stream_vitals()
+        if self.valid_host() and self.path == "/api/hub/fleet":
+            return self.hub_fleet()
         if self.valid_host() and self.path == "/api/rate":
             return self.reply(exchange_rate())
         if self.valid_host() and self.path == "/api/updates":

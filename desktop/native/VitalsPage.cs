@@ -65,9 +65,12 @@ public sealed partial class MainWindow
         ResetVitalsFilters();
         pollTimer?.Stop();
         vitalsHistory.Clear();
-        store.SelectedHost = "";
+        var next = store.Hosts.FirstOrDefault();
+        store.SelectedHost = next != null ? HostKey(next) : "";
         Store.Save(store);
+        RestartFleet();
         Render();
+        if (next != null) _ = ConnectHostAsync(next, null);
     }
 
     Control StatusChip(string label, Color color)
@@ -172,7 +175,7 @@ public sealed partial class MainWindow
 
     Control VitalsHostHeader(bool showRange = true)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto,Auto") };
         g.Children.Add(new Border
         {
             Width = 42, Height = 42, CornerRadius = new CornerRadius(12), Background = Ui.ControlBrush,
@@ -201,6 +204,26 @@ public sealed partial class MainWindow
         var col = 2;
         if (host != null || demo || reading != null)
         {
+            if (!demo && store.Hosts.Count > 1)
+            {
+                var labels = store.Hosts.Select(h => string.IsNullOrEmpty(h.Name) ? $"{h.Ip}:{h.Port}" : $"{h.Name} · {h.Ip}:{h.Port}").ToList();
+                var idx = store.Hosts.FindIndex(h => HostKey(h) == store.SelectedHost);
+                var switcher = new ComboBox
+                {
+                    ItemsSource = labels, SelectedIndex = Math.Max(0, idx),
+                    FontSize = 12, MinWidth = 150, VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(6, 0, 6, 0)
+                };
+                ToolTip.SetTip(switcher, "Switch host");
+                switcher.SelectionChanged += (_, _) =>
+                {
+                    if (building || switcher.SelectedIndex < 0) return;
+                    var picked = store.Hosts[switcher.SelectedIndex];
+                    if (HostKey(picked) != store.SelectedHost) _ = SelectHostAsync(picked);
+                };
+                Grid.SetColumn(switcher, col++);
+                g.Children.Add(switcher);
+            }
             if (showRange && reading != null)
             {
                 var rangeBox = new ComboBox

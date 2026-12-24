@@ -107,4 +107,30 @@ public static class Demo
 
     public static List<Reading> History(DateTime now, int count = 30)
         => Enumerable.Range(0, count).Select(i => Reading(now.AddSeconds((i - count + 1) * 60), i * 0.35)).ToList();
+
+    public static List<HostRow> HostRows(Reading? selected, DateTime? now = null)
+    {
+        var at = (now ?? DateTime.UtcNow).AddSeconds(-4);
+        var peer = new Reading
+        {
+            Name = "sample-rig-2", Time = at, Cpu = 71, RamPct = 64.2, DiskPct = 58, DiskTotal = 1000, DiskUsed = 580,
+            GpuPeak = 97, GpuTemp = 88, Power = 1166
+        };
+        var specs = new[] { (97.0, 88.0, 342.0), (91.0, 84.0, 318.0), (88.0, 80.0, 301.0), (62.0, 71.0, 205.0) };
+        for (var i = 0; i < specs.Length; i++)
+        {
+            var (u, temp, pwr) = specs[i];
+            peer.Gpus.Add(new GpuReading
+            {
+                Id = i.ToString(), Name = "RTX 3090", U = u, Mu = 9216, Mt = 24576, P = pwr,
+                Temp = temp, HotspotTemp = temp + 10, MemoryTemp = temp + 6
+            });
+        }
+        return new List<HostRow>
+        {
+            new() { Id = "demo-1", Name = HostName, Address = "192.168.1.10:9455", Selected = true, Reading = selected, Error = "" },
+            new() { Id = "demo-2", Name = "sample-rig-2", Address = "192.168.1.11:9455", Selected = false, Reading = peer, Error = "" },
+            new() { Id = "demo-3", Name = "sample-edge", Address = "192.168.1.12:9455", Selected = false, Reading = null, Error = "The agent did not respond." },
+        };
+    }
 }

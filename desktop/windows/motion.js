@@ -43,7 +43,7 @@ function updateAlertBadge(){
  const alerts=$('nav a[href="#alerts"]');
  if(!alerts)return;
  alerts.querySelector('b')?.remove();
- const count=issues.length+thermalAlerts().length;
+ const count=issues.length+thermalAlerts().length+(typeof fleetAlerts==="function"?fleetAlerts().length:0);
  if(count)alerts.insertAdjacentHTML('beforeend','<b class="alarm">'+count+'</b>');
 }
 function revealPlot(){

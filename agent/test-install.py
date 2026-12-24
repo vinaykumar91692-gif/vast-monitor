@@ -58,7 +58,7 @@ def security_contract():
             sentinel.write_text("untouched")
             (unit_dir / "vast-monitor-agent.service.tmp").symlink_to(sentinel)
             log = Path(root) / "systemctl.log"
-            for name, body in (("uname", "echo Linux"), ("systemctl", 'printf "%s\\n" "$*" >> "$LOG"')):
+            for name, body in (("uname", "echo Linux"), ("systemctl", 'printf "%s\\n" "$*" >> "$LOG"'), ("loginctl", 'case "$1" in show-user) echo yes;; esac')):
                 path = fakebin / name
                 path.write_text("#!/bin/sh\n" + body + "\n")
                 path.chmod(0o755)
@@ -125,6 +125,7 @@ else
     python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 4095,"o"))' "$3"
 fi''',
                 "sudo": 'if [ "$1" = -n ]; then shift; fi; "$@"',
+                "loginctl": 'case "$1" in show-user) echo yes;; esac',
             }
             for name, body in fake.items():
                 path = fakebin / name
@@ -370,7 +371,7 @@ def main():
     fakebin = os.path.join(temp, "fakebin")
     os.makedirs(fakebin)
     # The smoke test must never stop a real user service or invoke sudo.
-    for program in ("sudo", "systemctl"):
+    for program in ("sudo", "systemctl", "loginctl"):
         path = os.path.join(fakebin, program)
         with open(path, "w") as fh:
             fh.write("#!/bin/sh\nexit 1\n")

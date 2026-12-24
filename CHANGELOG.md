@@ -2,6 +2,13 @@
 
 All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
 
+## [0.2.35] - 2026-12-24
+
+### Added
+- **Multi-host monitoring** across macOS, Windows and Linux: when more than one host is saved, the app polls every host in the background and adds a **Hosts** panel at the bottom of Overview showing each host's status (Live, Stale, Unreachable, Connecting), CPU, RAM, busiest GPU, hottest GPU temperature, combined GPU power, root disk and last reading time. Clicking a row opens that host's Vitals page.
+- Alerts, the header alert badge and desktop notifications now cover all live saved hosts using the same threshold settings, not only the currently selected host.
+- Windows native adds the **Switch host** selector in the Vitals and Controls headers (matching macOS and Linux) and automatically moves to the next saved host when forgetting one.
+
 ## [0.2.34] - 2026-12-24
 
 ### Fixed
