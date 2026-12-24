@@ -31,7 +31,10 @@
 //! are undocumented and may be denied by the driver; never change security policy
 //! to make them work.
 
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Temperatures {
     pub hotspot: Option<f64>,
     pub memory: Option<f64>,
@@ -278,26 +281,134 @@ mod linux {
     }
 }
 
-/// Read a GPU using its full PCI domain:bus:device.function identity.
-/// The identity must uniquely match the system inventory and an NVAPI bus.
-/// All values are Celsius; unavailable values are None. No privilege escalation.
 #[cfg(target_os = "linux")]
-pub fn architecture(pci: &str) -> Architecture {
-    let Some((pci, _)) = pci_address(pci) else { return Architecture::OtherOrUnknown };
-    linux::architecture(&pci)
-}
-
-#[cfg(target_os = "linux")]
-pub fn read(pci: &str, architecture: Architecture, memory_type: MemoryType) -> Temperatures {
+fn read(pci: &str, architecture: Architecture, memory_type: MemoryType) -> Temperatures {
     let Some(bus) = unique_pci_bus(std::path::Path::new("/sys/bus/pci/devices"), pci) else {
         return Temperatures::default();
     };
     linux::read(bus, architecture, memory_type)
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn memory_type_for_registers(detected: Option<crate::nvidia_memory_type::MemoryType>) -> MemoryType {
+    use crate::nvidia_memory_type::MemoryType as Detected;
+    match detected {
+        Some(Detected::Gddr6x) => MemoryType::Gddr6x,
+        Some(Detected::Gddr7) => MemoryType::Gddr7,
+        None => MemoryType::OtherOrUnknown,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub const WORKER_FLAG: &str = "--nvidia-thermal-worker";
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub struct Probe {
+    retiring: Option<std::process::Child>,
+}
+
+#[cfg(target_os = "linux")]
+impl Probe {
+    pub fn reap(&mut self) {
+        if self.retiring.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(Some(_)))) {
+            self.retiring = None;
+        }
+    }
+
+    pub fn read(&mut self, addresses: &[&str]) -> BTreeMap<String, Temperatures> {
+        if self.retiring.is_some() { return BTreeMap::new(); }
+        self.run(addresses).unwrap_or_default()
+    }
+
+    fn run(&mut self, addresses: &[&str]) -> std::io::Result<BTreeMap<String, Temperatures>> {
+        use std::{os::{fd::OwnedFd, unix::net::UnixStream}, process::{Command, Stdio},
+                  thread, time::{Duration, Instant}};
+        // Terminating one short-lived process releases the driver resources, even
+        // when the NVIDIA libraries retain eventfds after their own shutdown.
+        let (mut response, output) = UnixStream::pair()?;
+        response.set_nonblocking(true)?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .arg(WORKER_FLAG)
+            .args(addresses)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::from(OwnedFd::from(output)))
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return read_response(&mut response),
+                Ok(Some(_)) => return Ok(BTreeMap::new()),
+                Ok(None) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() { break; }
+                    thread::sleep(remaining.min(Duration::from_millis(10)));
+                }
+                Err(_) => break,
+            }
+        }
+        // Keep ownership until try_wait reaps the worker. A stuck driver ioctl
+        // might defer SIGKILL; skip new probes, but never wait on it to sample the host.
+        let _ = child.kill();
+        self.retiring = Some(child);
+        Ok(BTreeMap::new())
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_response(response: &mut std::os::unix::net::UnixStream) -> std::io::Result<BTreeMap<String, Temperatures>> {
+    use std::io::{ErrorKind, Read};
+    const MAX_BYTES: u64 = 8192;
+    let mut json = Vec::new();
+    // Even after the worker exits, do not wait for EOF on a descriptor the
+    // driver might have passed to another process.
+    match response.take(MAX_BYTES + 1).read_to_end(&mut json) {
+        Ok(_) => (),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => (),
+        Err(error) => return Err(error),
+    }
+    if json.len() as u64 > MAX_BYTES { return Ok(BTreeMap::new()); }
+    Ok(serde_json::from_slice(&json).unwrap_or_default())
+}
+
+#[cfg(target_os = "linux")]
+pub fn run_worker(addresses: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid NVIDIA thermal probe addresses.");
+    if !(1..=32).contains(&addresses.len()) { return Err(invalid().into()); }
+    let identities = addresses.iter().map(|address| pci_address(address).map(|(identity, _)| identity))
+        .collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
+    let readings: BTreeMap<_, _> = identities.into_iter().map(|identity| {
+        let arch = linux::architecture(&identity);
+        let memory_type = memory_type_for_registers(crate::nvidia_memory_type::read(&identity));
+        let reading = read(&identity, arch, memory_type);
+        (identity, reading)
+    }).collect();
+    serde_json::to_writer(std::io::stdout().lock(), &readings)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thermal_reply_does_not_wait_for_an_inherited_writer_to_close() {
+        use std::{io::Write, os::unix::net::UnixStream};
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        writer.write_all(br#"{"0000:01:00.0":{"hotspot":82.5,"memory":94.0}}"#).unwrap();
+        let readings = read_response(&mut reader).unwrap();
+        assert_eq!(readings.get("0000:01:00.0"), Some(&Temperatures { hotspot: Some(82.5), memory: Some(94.0) }));
+        drop(writer);
+    }
+
+    #[test]
+    fn nvidia_memory_types_enable_only_matching_register_fallbacks() {
+        use crate::nvidia_memory_type::MemoryType as Detected;
+        assert_eq!(memory_type_for_registers(Some(Detected::Gddr6x)), MemoryType::Gddr6x);
+        assert_eq!(memory_type_for_registers(Some(Detected::Gddr7)), MemoryType::Gddr7);
+        assert_eq!(memory_type_for_registers(None), MemoryType::OtherOrUnknown);
+    }
     #[test]
     fn nvml_architecture_only_identifies_blackwell_from_official_value() {
         assert_eq!(architecture_from_nvml(Some(10)), Architecture::Blackwell);

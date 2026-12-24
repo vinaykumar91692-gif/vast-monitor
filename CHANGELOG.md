@@ -4,6 +4,11 @@ All notable changes to Vast Monitor are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.33] - 2026-12-24
+
+### Fixed
+- The Vast Monitor agent isolates optional NVIDIA hotspot and memory-temperature reads so a leaking or stuck driver probe cannot make live GPU, disk, and other host readings disappear.
+
 ## [0.2.32] - 2026-12-23
 
 ### Changed

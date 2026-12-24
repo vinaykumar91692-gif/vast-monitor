@@ -17,18 +17,22 @@ import urllib.request
 
 LEAKY_NVML = r"""
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 int nvmlInit_v2(void) {
+    const char *stall_file = getenv("VM_FIXTURE_STALL");
+    int stall = stall_file && access(stall_file, F_OK) == 0;
     int marker = open(getenv("VM_FIXTURE_CALLS"), O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (marker >= 0) {
-        (void)write(marker, "1", 1);
+        dprintf(marker, "%c %ld\n", stall ? 'S' : '1', (long)getpid());
         close(marker);
     }
     for (int i = 0; i < 12; ++i) {
         if (eventfd(0, EFD_CLOEXEC) < 0) return 1;
     }
+    if (stall) sleep(30);
     return 0;
 }
 int nvmlShutdown(void) { return 0; }
@@ -68,8 +72,9 @@ def exercise(binary, root):
         port = reserved.getsockname()[1]
     endpoint = f"127.0.0.1:{port}"
     calls = root / "calls"
+    stall = root / "stall"
     env = dict(os.environ, PATH=str(root) + os.pathsep + os.defpath, LD_LIBRARY_PATH=str(root),
-               VM_FIXTURE_CALLS=str(calls), VAST_AGENT_BIND=endpoint,
+               VM_FIXTURE_CALLS=str(calls), VM_FIXTURE_STALL=str(stall), VAST_AGENT_BIND=endpoint,
                VAST_AGENT_CONFIG=str(root), VAST_AGENT_DOCKER="0", VAST_AGENT_CONTROLS="0",
                TOKIO_WORKER_THREADS="2")
     with (root / "agent.log").open("w+") as log:
@@ -84,7 +89,7 @@ def exercise(binary, root):
                                          headers={"Authorization": f"Bearer {token}"})
             deadline = time.monotonic() + 30
             stamps = set()
-            while time.monotonic() < deadline and len(stamps) < 7:
+            while time.monotonic() < deadline and len(stamps) < 10:
                 time.sleep(0.2)
                 assert agent.poll() is None, f"early agent exit: {agent.returncode}"
                 fds = collections.Counter()
@@ -104,10 +109,18 @@ def exercise(binary, root):
                 stats = sample["stats"]
                 assert stats["g"]["0"]["temp"] == 42, "base GPU reading disappeared"
                 assert stats["d"] > 0, "root disk reading disappeared"
-            assert len(stamps) == 7, f"only collected {len(stamps)} live samples"
-            count = calls.stat().st_size if calls.exists() else 0
-            assert count >= len(stamps), f"driver did not run on every sample: {count} calls"
-            print(f"Telemetry FD regression passed: {len(stamps)} live samples, {count} driver calls, GPU/disk intact.")
+                if len(stamps) == 7 and not stall.exists():
+                    stall.touch()
+            assert len(stamps) == 10, f"only collected {len(stamps)} live samples"
+            events = [line.split() for line in calls.read_text().splitlines() if line] if calls.exists() else []
+            finished = [pid for phase, pid in events if phase == "1"]
+            stalled = [pid for phase, pid in events if phase == "S"]
+            assert len(finished) >= 7 and len(stalled) >= 2, events
+            assert str(agent.pid) not in finished + stalled, "driver ran inside agent"
+            # The newest worker may still be executing; every older timed-out child
+            # must have been reaped before the next worker could start.
+            assert not any(Path(f"/proc/{pid}").exists() for pid in stalled[:-1]), "stalled worker not reaped"
+            print(f"Telemetry FD regression passed: {len(stamps)} live samples, {len(events)} driver calls, stalled workers reaped, GPU/disk intact.")
         except Exception:
             log.seek(0)
             print(log.read(), file=sys.stderr)
