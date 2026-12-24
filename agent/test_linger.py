@@ -25,9 +25,9 @@ class EnsureLinger(unittest.TestCase):
                      'case "$1" in show-user) echo "$LINGER";; enable-linger) [ "$PLAIN_OK" = 1 ];; esac')
             if sudo_present:
                 tool("sudo", 'echo "sudo $*" >> "$LOG"\n[ "$1" = -n ] && shift\n[ "$SUDO_OK" = 1 ] && exit 0 || exit 1')
-            env = {"PATH": str(bin_dir) + os.pathsep + "/usr/bin:/bin", "LOG": str(log), "LINGER": linger,
+            env = {"PATH": str(bin_dir), "LOG": str(log), "LINGER": linger,
                    "PLAIN_OK": "1" if plain_ok else "0", "SUDO_OK": "1" if sudo_ok else "0"}
-            result = subprocess.run(["sh", "-c", FUNCTION + "\nensure_linger"], env=env, stdin=subprocess.DEVNULL,
+            result = subprocess.run(["/bin/sh", "-c", FUNCTION + "\nensure_linger"], env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True)
             calls = log.read_text().splitlines() if log.exists() else []
             return result, calls
