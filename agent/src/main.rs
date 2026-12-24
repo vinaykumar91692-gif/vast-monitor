@@ -286,6 +286,10 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let (uid, euid) = unsafe { (getuid(), geteuid()) };
     validate_dispatch(uid, euid, &arguments[1..])?;
     validate_dispatch(unsafe { getgid() }, unsafe { getegid() }, &arguments[1..])?;
+    if arguments.get(1).map(String::as_str) == Some("--version") {
+        println!("vast-monitor-agent {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if arguments.get(1).map(String::as_str) == Some("--control") {
         if uid != euid && !controls::current_helper_safe() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Insecure control helper permissions.").into());
@@ -296,6 +300,11 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         env::set_var("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
         env::set_var("LC_ALL", "C");
         return controls::helper_main(&arguments[2..]);
+    }
+    #[cfg(target_os = "linux")]
+    if arguments.get(1).map(String::as_str) == Some(nvidia_thermal::WORKER_FLAG) {
+        nvidia_thermal::run_worker(&arguments[2..])?;
+        return Ok(());
     }
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run_server())
 }
@@ -444,6 +453,7 @@ mod tests {
     fn elevated_dispatch_only_allows_control() {
         assert!(validate_dispatch(1000, 0, &[]).is_err());
         assert!(validate_dispatch(1000, 0, &["--other".into()]).is_err());
+        assert!(validate_dispatch(1000, 0, &["--nvidia-thermal-worker".into()]).is_err());
         assert!(validate_dispatch(1000, 0, &["--control".into()]).is_ok());
         assert!(validate_dispatch(1000, 1000, &[]).is_ok());
         assert!(validate_dispatch(0, 0, &[]).is_ok());

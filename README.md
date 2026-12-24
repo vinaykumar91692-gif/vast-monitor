@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/ma
 curl -fsSL https://raw.githubusercontent.com/vinaykumar91692-gif/vast-monitor/main/install-agent.sh | sh -s -- --uninstall
 ```
 
-Every release also attaches `Vast-Monitor-Agent-linux-x86_64.tar.gz` and `Vast-Monitor-Agent-linux-aarch64.tar.gz`, `Vast-Monitor-release-manifest.json` (exact size and SHA-256 of every release asset) and its ECDSA signature `Vast-Monitor-release-manifest.sig`, alongside `.sha256` and `SHA256-*.txt` checksum files. The one-line installer authenticates the signed manifest and uses it instead of the adjacent checksum files. Full guide, options and diagnostics: [Linux-Agent-Setup.md](Linux-Agent-Setup.md).
+Agent releases use `agent-vX.Y.Z` tags and do not change the desktop app's latest release. Check the installed agent version with `~/.local/bin/vast-monitor-agent --version`. Full guide, options and diagnostics: [Linux-Agent-Setup.md](Linux-Agent-Setup.md).
 
 The macOS app is ad-hoc signed and the Windows installer is unsigned — on first launch choose **Open** (macOS) or **More info → Run anyway** (Windows).
 
@@ -203,7 +203,9 @@ git tag v0.x.y
 git push origin v0.x.y
 ```
 
-Pushing a `vX.Y.Z` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums, generates and signs `Vast-Monitor-release-manifest.json` and publishes a GitHub release with the version's `CHANGELOG.md` section as its notes. Tag pushes matching `vX.Y.Z` only.
+Pushing a `vX.Y.Z` tag runs the [build workflow](.github/workflows/build.yml): it tests everything, builds the macOS DMG/ZIP, the Windows installer, the Linux desktop tarball and the Linux agent packages, writes checksums, generates and signs `Vast-Monitor-release-manifest.json` and publishes the desktop release as GitHub's latest release, with the version's `CHANGELOG.md` section as its notes.
+
+For an agent-only change, bump `agent/Cargo.toml` and add a section to [the agent changelog](agent/CHANGELOG.md). After the PR passes CI and merges, push the matching `agent-vX.Y.Z` tag. The workflow publishes only signed Linux agent assets and leaves the latest desktop release unchanged. Verify the signed assets before activating the new tag in `install-agent.sh` in a separate PR so the public installer never points to an unpublished tag.
 
 Docs, installer-script and CI-only changes are not app updates: keep them under `## [Unreleased]` in the changelog and merge without bumping the version or tagging a release.
 
