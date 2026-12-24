@@ -373,7 +373,7 @@ fn read_response(response: &mut std::os::unix::net::UnixStream) -> std::io::Resu
 }
 
 #[cfg(target_os = "linux")]
-pub fn run_worker(addresses: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_worker(addresses: &[String]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid NVIDIA thermal probe addresses.");
     if !(1..=32).contains(&addresses.len()) { return Err(invalid().into()); }
     let identities = addresses.iter().map(|address| pci_address(address).map(|(identity, _)| identity))
