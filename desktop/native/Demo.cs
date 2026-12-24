@@ -59,15 +59,28 @@ public static class Demo
         var r = new Reading
         {
             Name = HostName, Time = time, Cpu = cpu, RamPct = 38.4, RamUsed = 24.6, RamTotal = 64.0,
-            DiskPct = 41, DiskUsed = 205, DiskTotal = 500, NetTx = 0.18, NetRx = 2.4, Load1 = 0.62, Load5 = 0.55, Load15 = 0.48
+            CacheUsed = 17.2 + 0.6 * Math.Sin(phase * 0.8),
+            DiskPct = 41, DiskUsed = 205, DiskTotal = 500,
+            DiskRead = 0.82 + 0.3 * Math.Abs(Math.Sin(phase * 1.7)), DiskWrite = 0.31 + 0.12 * Math.Cos(phase),
+            NetTx = 0.18, NetRx = 2.4, SwapTotal = 8.0, SwapUsed = 0.4,
+            Load1 = 0.62, Load5 = 0.55, Load15 = 0.48
         };
         r.Gpus.Add(new GpuReading { Id = "0", Name = "RTX 4090", U = g0, Temp = t0, HotspotTemp = t0 + 12, MemoryTemp = t0 + 8, P = 310, Mu = 14336, Mt = 24576 });
         r.Gpus.Add(new GpuReading { Id = "1", Name = "RTX 4090", U = g1, Temp = t1, HotspotTemp = t1 + 11, MemoryTemp = t1 + 9, P = 295, Mu = 10240, Mt = 24576 });
         r.GpuTemp = Math.Max(t0, t1);
         r.GpuPeak = Math.Max(g0, g1);
         r.Power = 605;
-        r.Containers.Add(new ContainerInfo { Name = "jupyter", Cpu = 12.4, Memory = 1_638_400 * 1024 });
-        r.Containers.Add(new ContainerInfo { Name = "nginx", Cpu = 0.6, Memory = 65_536 * 1024 });
+        r.Temps["CPU package"] = 55.0 + 3.0 * Math.Sin(phase);
+        r.Temps["CPU"] = 44.0;
+        r.Temps["Motherboard"] = 36.0;
+        r.Temps["NVMe"] = 42.0;
+        r.Fans["CPU fan"] = 1150.0 + 80.0 * Math.Sin(phase);
+        r.Fans["Chassis fan 1"] = 900.0;
+        r.Fans["Chassis fan 2"] = 880.0;
+        r.Containers.Add(new ContainerInfo { Name = "jupyter", Cpu = 12.4, Memory = 1_638_400 * 1024, Received = 0.9, Sent = 0.04,
+            Image = "jupyter/tensorflow-notebook:latest", Status = "Up 3 hours", Health = "healthy" });
+        r.Containers.Add(new ContainerInfo { Name = "nginx", Cpu = 0.6, Memory = 65_536 * 1024, Received = 0.25, Sent = 0.012,
+            Image = "nginx:alpine", Status = "Up 41 minutes" });
         return r;
     }
 

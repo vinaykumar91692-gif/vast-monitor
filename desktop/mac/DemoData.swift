@@ -84,15 +84,21 @@ enum DemoData {
         let values: Row = [
             "cpu": cpu, "mp": 38.4, "dp": 41.0, "d": 500.0, "du": 205.0,
             "mem": [68_719_476_736.0, 26_429_480_550.0],
+            "mc": 18_253_611_008.0,
+            "swap": [8_589_934_592.0, 429_496_730.0],
             "b": [180_000.0, 2_400_000.0],
+            "dio": [820_000.0 + 300_000.0 * sin(phase * 1.7), 310_000.0 + 120_000.0 * cos(phase)],
             "la": [0.62, 0.55, 0.48],
             "g": ["0": ["n": "RTX 4090", "u": g0, "mu": 14336.0, "mt": 24576.0, "p": 310.0, "temp": t0, "hotspot_temp": t0 + 12, "memory_temp": t0 + 8],
                   "1": ["n": "RTX 4090", "u": g1, "mu": 10240.0, "mt": 24576.0, "p": 295.0, "temp": t1, "hotspot_temp": t1 + 11, "memory_temp": t1 + 9]],
-            "t": ["CPU": 44.0],
+            "t": ["CPU package": 55.0 + 3.0 * sin(phase), "CPU": 44.0, "Motherboard": 36.0, "NVMe": 42.0],
+            "f": ["CPU fan": 1_150.0 + 80.0 * sin(phase), "Chassis fan 1": 900.0, "Chassis fan 2": 880.0],
         ]
         let payload: [Row] = [
-            ["n": "jupyter", "c": 12.4, "m": 1_638_400.0, "b": [40_000.0, 900_000.0]],
-            ["n": "nginx", "c": 0.6, "m": 65_536.0, "b": [12_000.0, 250_000.0]],
+            ["n": "jupyter", "c": 12.4, "m": 1_600.0, "b": [40_000.0, 900_000.0],
+             "i": "jupyter/tensorflow-notebook:latest", "s": "Up 3 hours", "h": "healthy"],
+            ["n": "nginx", "c": 0.6, "m": 64.0, "b": [12_000.0, 250_000.0],
+             "i": "nginx:alpine", "s": "Up 41 minutes"],
         ]
         return Reading(date: date, values: values, containers: ContainerReading(date: date, payload: payload))
     }

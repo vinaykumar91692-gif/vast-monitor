@@ -16,6 +16,7 @@ private func bytesPerSecond(_ row: Row, index: Int, key: String = "b", legacy: S
 struct ContainerCounter: Codable, Sendable {
     let name: String
     let cpu, memory, sent, received: Double?
+    let image, status, health: String?
 
     init?(_ row: Row) {
         name = text(row["n"])
@@ -25,6 +26,9 @@ struct ContainerCounter: Codable, Sendable {
         // The direct agent uses an explicit null while counters have no prior sample.
         sent = row["b"] is NSNull ? nil : bytesPerSecond(row, index: 0, legacy: "ns") ?? 0
         received = row["b"] is NSNull ? nil : bytesPerSecond(row, index: 1, legacy: "nr") ?? 0
+        image = text(row["i"]).isEmpty ? nil : text(row["i"])
+        status = text(row["s"]).isEmpty ? nil : text(row["s"])
+        health = text(row["h"]).isEmpty ? nil : text(row["h"])
     }
 }
 
@@ -64,6 +68,7 @@ struct Reading {
     var ramPercent: Double? { number(values["mp"]) }
     var ramUsed: Double? { capacity("mem", 1, legacy: "mu") }
     var ramTotal: Double? { capacity("mem", 0, legacy: "m") }
+    var cacheUsed: Double? { number(values["mc"]).map { $0 / gibibyte } }
     var swapUsed: Double? { capacity("swap", 1, legacy: "su") }
     var swapTotal: Double? { capacity("swap", 0, legacy: "s") }
     var diskUsed: Double? { number(values["du"]) }

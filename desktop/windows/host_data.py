@@ -43,7 +43,10 @@ def container_values(payload):
     if not isinstance(payload, list):
         return None
     return [dict(name=str(row['n'])[:100], cpu=val(row.get('c')), memory=val(row.get('m')),
-                 sent=element(row, 'b', 0), received=element(row, 'b', 1))
+                 sent=element(row, 'b', 0), received=element(row, 'b', 1),
+                 image=str(row.get('i') or '')[:160] or None,
+                 status=str(row.get('s') or '')[:120] or None,
+                 health=str(row.get('h') or '')[:20] or None)
             for row in payload if isinstance(row, dict) and row.get('n')]
 
 
@@ -70,6 +73,9 @@ def fill_stats(result, latest, containers=None):
         value = element(latest, 'swap', index)
         if value is not None:
             metrics[key] = value / 2**30
+    cached = val(latest.get('mc'))
+    if cached is not None:
+        metrics['mc'] = cached / 2**30
     for index, key in enumerate(('read', 'write')):
         value = element(latest, 'dio', index)
         legacy = val(latest.get('dr' if index == 0 else 'dw'))

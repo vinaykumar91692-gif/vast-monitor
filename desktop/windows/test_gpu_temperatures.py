@@ -31,5 +31,27 @@ class GpuTemperatureTests(unittest.TestCase):
         self.assertIsNone(devices['1']['memory_temp'])
 
 
+    def test_memory_cache_disk_io_swap_and_container_rates_survive_normalization(self):
+        import host_data
+        stats = {'mem': [64 * 2**30, 24 * 2**30], 'mc': 17 * 2**30, 'dio': [820000, 310000],
+                 'swap': [8 * 2**30, 0.4 * 2**30], 'd': 500, 'du': 205, 'dp': 41,
+                 'la': [0.62, 0.55, 0.48], 't': {'CPU package': 55}, 'f': {'CPU fan': 1150}}
+        containers = [{'n': 'jupyter', 'c': 12.4, 'm': 1600, 'b': [40000, 900000],
+                       'i': 'jupyter/tensorflow-notebook:latest', 's': 'Up 3 hours', 'h': 'healthy'}]
+        point = host_data.chart_point(stats, 123, containers)
+        self.assertEqual(point['mc'], 17.0)
+        self.assertAlmostEqual(point['read'], 0.82)
+        self.assertAlmostEqual(point['write'], 0.31)
+        self.assertEqual(point['s'], 8.0)
+        self.assertEqual(point['su'], 0.4)
+        self.assertEqual(point['temps'], {'CPU package': 55.0})
+        self.assertEqual(point['fans'], {'CPU fan': 1150.0})
+        self.assertEqual(point['containers'][0]['received'], 900000.0)
+        self.assertEqual(point['containers'][0]['sent'], 40000.0)
+        self.assertEqual(point['containers'][0]['image'], 'jupyter/tensorflow-notebook:latest')
+        self.assertEqual(point['containers'][0]['status'], 'Up 3 hours')
+        self.assertEqual(point['containers'][0]['health'], 'healthy')
+
+
 if __name__ == '__main__':
     unittest.main()

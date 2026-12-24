@@ -1501,6 +1501,7 @@ public sealed partial class MainWindow : Window
         Store.Save(store);
         vitalsHistory.Clear();
         ResetControls();
+        ResetVitalsFilters();
         try { foreach (var point in (await client.HistoryAsync()).OrderBy(h => h.Time)) RecordReading(point); } catch { /* history is optional */ }
         await PollAsync();
         _ = LoadControlsAsync(true);

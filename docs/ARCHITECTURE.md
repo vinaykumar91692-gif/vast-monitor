@@ -79,7 +79,7 @@ All endpoints are bound to `127.0.0.1` and require the per-launch cookie set by 
 
 ### Vitals data
 
-A reading contains CPU %, memory %, per-GPU entries (`u` utilization, `mu`/`mt` VRAM used/total, `temp`, `p` power), disk %, network bytes per second, load averages, sensors and optional Docker container stats. Readings arrive over `< 2 s` polling or the Agent's event stream; history keeps roughly one hour (240 samples at 15 s) in the app and in agent memory.
+A reading contains CPU %, memory % plus `mem` used/total and `mc` cache/buffers bytes, per-GPU entries (`u` utilization, `mu`/`mt` VRAM used/total, `temp`, `p` power), disk % and `dio` I/O, swap, network bytes per second, load averages, sensor dictionaries (`t` temperatures, `f` fan RPM) and optional Docker container stats (CPU, memory, network, image, status, health). Readings arrive over `< 2 s` polling or the Agent's event stream; history keeps roughly one hour (240 samples at 15 s) in the app and in agent memory.
 
 ## Linux agent
 

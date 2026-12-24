@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -13,6 +14,7 @@ public sealed partial class MainWindow
     string vitalsRange = "Live";
     string gpuFilter = "";
     string containerFilter = "";
+    string temperatureFilter = "", fanFilter = "", containerQuery = "";
     static readonly string[] VitalsRanges = { "Live", "15 minutes", "1 hour", "6 hours", "12 hours", "24 hours" };
     PowerInfo? powerInfo;
     FansInfo? fansInfo;
@@ -49,6 +51,8 @@ public sealed partial class MainWindow
         return list.Count > 0 ? list : vitalsHistory.ToList();
     }
 
+    void ResetVitalsFilters() => gpuFilter = containerFilter = temperatureFilter = fanFilter = containerQuery = "";
+
     void ForgetHost()
     {
         if (hostInfo != null)
@@ -58,6 +62,7 @@ public sealed partial class MainWindow
         }
         host = null; hostInfo = null; reading = null; hostError = null;
         ResetControls();
+        ResetVitalsFilters();
         pollTimer?.Stop();
         vitalsHistory.Clear();
         store.SelectedHost = "";
@@ -292,52 +297,136 @@ public sealed partial class MainWindow
         return Ui.Box(sp);
     }
 
-    Control ContainersCard(Reading r)
+    static string ContainerHealth(string? health) => health?.ToLowerInvariant() switch
     {
-        var items = r.Containers.OrderByDescending(c => c.Cpu ?? -1).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        var sp = new StackPanel { Spacing = 6 };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        head.Children.Add(Ui.Icon(Ico.Box, 14));
-        head.Children.Add(Ui.T("Containers reporting", 14.5, FontWeight.SemiBold));
-        sp.Children.Add(head);
-        sp.Children.Add(Ui.T(items.Count.ToString(Inv), 22, FontWeight.SemiBold));
-        if (items.Count == 0)
+        "healthy" => "Healthy", "unhealthy" => "Unhealthy", "starting" => "Starting", _ => "None"
+    };
+
+    static string ContainerNet(ContainerInfo c)
+    {
+        var values = new[] { c.Received, c.Sent }.Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        return values.Count == 0 ? "—" : Ui.Rate(values.Sum());
+    }
+
+    Control ContainerRow(string[] cells, bool header, bool selected, Action? click)
+    {
+        var widths = new[] { 140.0, 60, 88, 96, 72, 150, 140, 84 };
+        var right = new[] { false, true, true, true, false, false, false, true };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto") };
+        for (var i = 0; i < cells.Length; i++)
         {
-            sp.Children.Add(Ui.T("No containers in the latest sample.", 12.5, fg: Ui.MutedBrush));
-            return Ui.Box(sp);
-        }
-        var shown = items.Take(6).ToList();
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), RowDefinitions = new RowDefinitions("Auto," + string.Join(",", shown.Select(_ => "Auto"))) };
-        var cols = new[] { "Container", "CPU", "RAM" };
-        for (var i = 0; i < 3; i++)
-        {
-            var tb = Ui.T(cols[i], 12, fg: Ui.MutedBrush);
-            if (i > 0) tb.TextAlignment = TextAlignment.Right;
+            var tb = header ? Ui.T(cells[i], 12, fg: Ui.MutedBrush) : Ui.T(cells[i], 12.5, i == 0 ? FontWeight.Medium : null);
+            tb.MinWidth = widths[i];
+            tb.MinHeight = header ? 18 : 20;
+            tb.TextAlignment = right[i] ? TextAlignment.Right : TextAlignment.Left;
+            tb.Margin = new Thickness(0, 0, i == cells.Length - 1 ? 0 : 16, 0);
+            ToolTip.SetTip(tb, cells[i]);
             Grid.SetColumn(tb, i);
             g.Children.Add(tb);
         }
-        var row = 1;
-        foreach (var c in shown)
+        if (header) return g;
+        var border = new Border
         {
-            var vals = new[]
+            Child = g, Padding = new Thickness(6, 7), CornerRadius = new CornerRadius(6),
+            Background = selected ? Ui.ControlBrush : Brushes.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        border.PointerPressed += (_, _) => click?.Invoke();
+        return border;
+    }
+
+    Control ContainersTable(Reading r, List<Reading> pts)
+    {
+        var latest = pts.LastOrDefault(p => p.Containers.Count > 0);
+        var items = (latest?.Containers ?? r.Containers)
+            .OrderByDescending(c => c.Cpu ?? -1).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var updated = (latest?.Time ?? r.Time).ToLocalTime().ToString("h:mm:ss tt", Inv);
+        var sp = new StackPanel { Spacing = 10 };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var titles = new StackPanel { Spacing = 3 };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleRow.Children.Add(Ui.Icon(Ico.Box, 14));
+        titleRow.Children.Add(Ui.T("All Containers", 14.5, FontWeight.SemiBold));
+        titles.Children.Add(titleRow);
+        titles.Children.Add(Ui.T("Click on a container to view more information.", 12, fg: Ui.MutedBrush));
+        head.Children.Add(titles);
+        var filter = new TextBox
+        {
+            Watermark = "Filter…", Text = containerQuery, Width = 190, FontSize = 12.5,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top
+        };
+        ToolTip.SetTip(filter, "Filter containers");
+        Grid.SetColumn(filter, 1);
+        head.Children.Add(filter);
+        sp.Children.Add(head);
+        var tableHost = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            Content = tableHost, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        void UpdateWidth() => tableHost.MinWidth = Math.Max(850, scroll.Viewport.Width);
+        scroll.PropertyChanged += (_, e) => { if (e.Property == ScrollViewer.ViewportProperty) UpdateWidth(); };
+        void Fill()
+        {
+            tableHost.Children.Clear();
+            var q = containerQuery.Trim().ToLowerInvariant();
+            if (items.Count == 0)
             {
-                c.Name,
-                c.Cpu is { } cpu ? cpu.ToString("0.0", Inv) + "%" : "—",
-                c.Memory is { } mem ? mem / 1073741824.0 is var gib && gib >= 1 ? gib.ToString("0.00", Inv) + " GiB" : (mem / 1048576.0).ToString("0", Inv) + " MB" : "—"
-            };
-            for (var i = 0; i < 3; i++)
-            {
-                var tb = Ui.T(vals[i], 12, i == 0 ? FontWeight.Medium : null);
-                if (i > 0) tb.TextAlignment = TextAlignment.Right;
-                tb.Margin = new Thickness(0, row == 1 ? 4 : 2, 0, 0);
-                Grid.SetColumn(tb, i);
-                Grid.SetRow(tb, row);
-                g.Children.Add(tb);
+                tableHost.Children.Add(Ui.T("No containers in the latest sample.", 12.5, fg: Ui.MutedBrush));
+                return;
             }
-            row++;
+            tableHost.Children.Add(ContainerRow(new[] { "Name", "CPU", "Memory", "Net", "Health", "Image", "Status", "Updated" }, true, false, null));
+            var shown = 0;
+            foreach (var c in items)
+            {
+                if (q != "" && !c.Name.ToLowerInvariant().Contains(q) && !c.Image.ToLowerInvariant().Contains(q)) continue;
+                shown++;
+                tableHost.Children.Add(new Border { Height = 1, Background = Ui.LineBrush });
+                tableHost.Children.Add(ContainerRow(new[]
+                {
+                    c.Name, Ui.Pct(c.Cpu),
+                    c.Memory is { } mem ? (mem / 1073741824.0).ToString("0.0", Inv) + " GiB" : "—",
+                    ContainerNet(c), ContainerHealth(c.Health),
+                    string.IsNullOrEmpty(c.Image) ? "—" : c.Image,
+                    string.IsNullOrEmpty(c.Status) ? "—" : c.Status, updated
+                }, false, containerFilter == c.Name, () => { containerFilter = c.Name; Render(); }));
+            }
+            if (shown == 0) tableHost.Children.Add(Ui.T("No containers match this filter.", 12.5, fg: Ui.MutedBrush));
         }
-        sp.Children.Add(g);
+        filter.TextChanged += (_, _) => { containerQuery = filter.Text ?? ""; Fill(); };
+        sp.Children.Add(scroll);
+        Fill();
         return Ui.Box(sp);
+    }
+
+    Control SensorCard(List<Reading> pts, string title, string icon, Color color, string extreme, List<string> names, string current,
+        Func<double, string> fmt, double fixedMin, double? fixedMax, Func<Reading, string?, double?> pick, Action<string> select)
+    {
+        var chosen = names.Contains(current) ? current : null;
+        var values = pts.Select(p => pick(p, chosen)).ToArray();
+        var last = values.LastOrDefault(v => v.HasValue && !double.IsNaN(v.Value));
+        var card = ChartCard(title, icon, color, last.HasValue ? fmt(last.Value) : "—", null, pts,
+            new[] { new VSeries(chosen ?? extreme, color, values) }, fmt, fixedMin, fixedMax, false, v => v.ToString("0.#", Inv));
+        if (names.Count == 0) return card;
+        var labels = new List<string> { extreme };
+        labels.AddRange(names);
+        var box = new ComboBox
+        {
+            ItemsSource = labels, SelectedIndex = chosen != null ? names.IndexOf(chosen) + 1 : 0, FontSize = 12, MinWidth = 150,
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 7)
+        };
+        ToolTip.SetTip(box, title);
+        box.SelectionChanged += (_, _) =>
+        {
+            if (building || box.SelectedIndex < 0) return;
+            var next = box.SelectedIndex == 0 ? "" : names[box.SelectedIndex - 1];
+            if (next != (chosen ?? "")) select(next);
+        };
+        var wrap = new StackPanel();
+        wrap.Children.Add(box);
+        wrap.Children.Add(card);
+        return wrap;
     }
 
     void BuildVitals()
@@ -367,13 +456,18 @@ public sealed partial class MainWindow
         var ramCurrent = r.RamUsed ?? (r.RamPct is { } rp && ramTotal is { } rt0 ? rp / 100 * rt0 : null);
         if (ramTotal is { } rt)
         {
-            pageHost.Children.Add(ChartGrid(new List<Control>
+            var systemCards = new List<Control>
             {
                 ChartCard("CPU usage", Ico.Cpu, Ui.CpuColor, Ui.Pct(r.Cpu), null, pts,
                     new[] { new VSeries("Total CPU", Ui.CpuColor, pts.Select(p => p.Cpu).ToArray()) }, pct, 0, 100, true),
                 ChartCard("RAM usage", Ico.Memory, Ui.MemoryColor, ramCurrent is { } rc ? gib1(rc) : "—", "/ " + gib1(rt), pts,
                     new[] { new VSeries("Used memory", Ui.MemoryColor, pts.Select(p => p.RamUsed).ToArray()) }, gib1, 0, null)
-            }));
+            };
+            var cacheNow = pts.LastOrDefault(p => p.CacheUsed is not null)?.CacheUsed;
+            if (pts.Any(p => p.CacheUsed is not null))
+                systemCards.Add(ChartCard("Cache / Buffers", Ico.Memory, Ui.FanColor, cacheNow is { } cv ? gib1(cv) : "—", null, pts,
+                    new[] { new VSeries("Cache / Buffers", Ui.FanColor, pts.Select(p => p.CacheUsed).ToArray()) }, gib1, 0, null));
+            pageHost.Children.Add(ChartGrid(systemCards));
         }
         else
         {
@@ -457,13 +551,19 @@ public sealed partial class MainWindow
         var diskTotal = pts.AsEnumerable().Reverse().Select(p => p.DiskTotal).FirstOrDefault(v => v is > 0);
         var diskUsed = r.DiskUsed;
         var diskByCapacity = diskTotal is > 0;
-        pageHost.Children.Add(ChartGrid(new List<Control>
+        var storageCards = new List<Control>
         {
             diskByCapacity
                 ? ChartCard("Root disk usage", Ico.Disk, Ui.DiskColor, diskUsed is { } du ? $"{du:0} GiB" : Ui.Pct(r.DiskPct), $"/ {diskTotal:0} GiB", pts,
                     new[] { new VSeries("Used", Ui.DiskColor, pts.Select(p => p.DiskUsed).ToArray()) }, v => v.ToString("0", Inv) + " GiB", 0, null)
                 : ChartCard("Root disk usage", Ico.Disk, Ui.DiskColor, Ui.Pct(r.DiskPct), null, pts,
                     new[] { new VSeries("Used", Ui.DiskColor, pts.Select(p => p.DiskPct).ToArray()) }, pct, 0, 100, true),
+            ChartCard("Root disk I/O", Ico.Swap, Ui.CpuColor, Ui.Rate((r.DiskRead ?? 0) + (r.DiskWrite ?? 0)), null, pts,
+                new[]
+                {
+                    new VSeries("Read", Ui.CpuColor, pts.Select(p => p.DiskRead).ToArray()),
+                    new VSeries("Write", Ui.MemoryColor, pts.Select(p => p.DiskWrite).ToArray())
+                }, v => Ui.Rate(v), 0, null),
             ChartCard("Host network", Ico.Network, Ui.CpuColor, Ui.Rate((r.NetRx ?? 0) + (r.NetTx ?? 0)), null, pts,
                 new[]
                 {
@@ -477,6 +577,32 @@ public sealed partial class MainWindow
                     new VSeries("5 min", Ui.GpuColor, pts.Select(p => p.Load5).ToArray()),
                     new VSeries("15 min", Ui.MemoryColor, pts.Select(p => p.Load15).ToArray())
                 }, v => v.ToString("0.00", Inv), 0, null)
+        };
+        var swapTotal = pts.AsEnumerable().Reverse().Select(p => p.SwapTotal).FirstOrDefault(v => v is > 0);
+        if (swapTotal is { } swapCap)
+            storageCards.Add(ChartCard("Swap usage", Ico.Swap, Ui.MemoryColor, r.SwapUsed is { } swapUsed ? gib1(swapUsed) : "—", "/ " + gib1(swapCap), pts,
+                new[] { new VSeries("Used swap", Ui.MemoryColor, pts.Select(p => p.SwapTotal is > 0 ? p.SwapUsed : null).ToArray()) }, gib1, 0, null));
+        pageHost.Children.Add(ChartGrid(storageCards));
+
+        // ---------------- Sensors ----------------
+        var tempNames = pts.SelectMany(p => p.Temps.Keys).Concat(r.Temps.Keys).Distinct()
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        var fanNames = pts.SelectMany(p => p.Fans.Keys).Concat(r.Fans.Keys).Distinct()
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        var fanTop = pts.SelectMany(p => p.Fans.Values).DefaultIfEmpty(0).Max() <= 1000 ? 1000.0 : (double?)null;
+        pageHost.Children.Add(SectionLabel("Sensors", Ico.Thermo));
+        pageHost.Children.Add(ChartGrid(new List<Control>
+        {
+            SensorCard(pts, "Temperature", Ico.Thermo, Ui.DockerColor, "Hottest sensor", tempNames, temperatureFilter,
+                v => Ui.Temp1(v), 0, 100,
+                (p, name) => name != null ? (p.Temps.TryGetValue(name, out var tv) ? tv : (double?)null)
+                    : (p.Temps.Count > 0 ? p.Temps.Values.Max() : (double?)null),
+                name => { temperatureFilter = name; Render(); }),
+            SensorCard(pts, "Fan speeds", Ico.Fan, Ui.FanColor, "Fastest fan", fanNames, fanFilter,
+                v => v.ToString("0", Inv) + " RPM", 0, fanTop,
+                (p, name) => name != null ? (p.Fans.TryGetValue(name, out var fv) ? fv : (double?)null)
+                    : (p.Fans.Count > 0 ? p.Fans.Values.Max() : (double?)null),
+                name => { fanFilter = name; Render(); })
         }));
 
         // ---------------- Docker ----------------
@@ -523,16 +649,28 @@ public sealed partial class MainWindow
                 var cs = p.Containers.Where(c => containerFilter == "" || c.Name == containerFilter).ToList();
                 return cs.Count == 0 ? (double?)null : cs.Sum(c => c.Memory ?? 0) / 1073741824.0;
             }).ToArray();
+            double?[] DockerRate(Func<ContainerInfo, double?> pick) => pts.Select(p =>
+            {
+                var values = p.Containers.Where(c => containerFilter == "" || c.Name == containerFilter)
+                    .Select(pick).Where(v => v.HasValue).Select(v => v!.Value).ToList();
+                return values.Count == 0 ? (double?)null : values.Sum();
+            }).ToArray();
             var cpuNow = DockerCpu().LastOrDefault(v => v.HasValue);
             var memNow = DockerMem().LastOrDefault(v => v.HasValue);
+            var rx = DockerRate(c => c.Received);
+            var tx = DockerRate(c => c.Sent);
+            var netNow = rx.LastOrDefault(v => v.HasValue);
+            var sentNow = tx.LastOrDefault(v => v.HasValue);
             pageHost.Children.Add(ChartGrid(new List<Control>
             {
                 ChartCard("Docker CPU usage", Ico.Cpu, Ui.DockerColor, Ui.Pct(cpuNow), null, pts,
                     new[] { new VSeries("CPU", Ui.DockerColor, DockerCpu()) }, pct, 0, 100, true),
                 ChartCard("Docker RAM usage", Ico.Memory, Ui.MemoryColor, memNow is { } mn ? gib1(mn) : "—", null, pts,
                     new[] { new VSeries("Used memory", Ui.MemoryColor, DockerMem()) }, gib1, 0, null),
-                ContainersCard(r)
+                ChartCard("Docker network I/O", Ico.Network, Ui.CpuColor, Ui.Rate((netNow ?? 0) + (sentNow ?? 0)), null, pts,
+                    new[] { new VSeries("Received", Ui.CpuColor, rx), new VSeries("Sent", Ui.DockerColor, tx) }, v => Ui.Rate(v), 0, null)
             }));
+            pageHost.Children.Add(ContainersTable(r, pts));
         }
     }
 }

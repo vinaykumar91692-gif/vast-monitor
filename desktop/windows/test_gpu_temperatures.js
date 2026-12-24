@@ -8,8 +8,8 @@ const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 
 function fixture() {
  const ctx = vm.createContext({console, Date, Math, Number, Map, Set, document: {hidden:false},
-  $: () => null, esc: x => String(x ?? ''), empty: x => x, preview: true, ticks: [], chartRange: 3600,
-  gpuFilter: '', containerFilter: '', palette: ['red'], clock: () => 1000,
+  $: () => null, esc: x => String(x ?? ''), empty: x => x, icon: () => '', preview: true, ticks: [], chartRange: 3600,
+  gpuFilter: '', containerFilter: '', containerQuery: '', palette: ['red'], clock: () => 1000,
   settings: {enabled:true, gpuTemp:85, gpuHotspot:100, gpuMemoryTemp:100, cpu:95, ram:95, disk:95, cooldownHours:6},
   rows: [], page:'settings', lastVitals: null, notified: {}, notifyPrimed: true, window: {Notification: true},
   Notification: class { static permission = 'granted'; constructor(title, opts) { ctx.messages.push(opts.body); } }, messages: []});
@@ -73,6 +73,32 @@ test('drawVitals forwards current GPU identities and readings to alerts', () => 
  assert.equal(c.messages.length, 2);
  assert.match(c.messages[0], /GPU 0.*hotspot/);
  assert.match(c.messages[1], /GPU amd-0000:03:00.0.*memory/);
+});
+
+test('vitals adds cache chart and All Containers table without changing existing charts', () => {
+ const c = fixture();
+ const points = [0, 1, 2].map(i => ({time: 900 + i, cpu: 30, mp: 40, m: 64, mu: 25, mc: 17,
+  d: 500, du: 205, dp: 41, nr: 2.4, ns: 0.18, read: 0.8, write: 0.3, load: [0.6, 0.5, 0.4],
+  s: 8, su: 0.4, gpus: [{id: '0', name: 'RTX 4090', u: 80, temp: 66, hotspot_temp: 78, memory_temp: 74, mu: 12000, mt: 24576, p: 300}],
+  temps: {'CPU package': 55, 'Motherboard': 36}, fans: {'CPU fan': 1150},
+  containers: [{name: 'jupyter', cpu: 12.4, memory: 1600, received: 900000, sent: 40000,
+   image: 'jupyter/tensorflow-notebook:latest', status: 'Up 3 hours', health: 'healthy'}]}));
+ const reading = {updated: 902, stats: points[2], gpus: points[2].gpus, temps: points[2].temps,
+  fans: points[2].fans, containers: points[2].containers, history: points};
+ c.reading = reading;
+ const html = vm.runInContext('vitalBody(reading)', c);
+ for (const text of ['Cache / Buffers', 'Docker CPU', 'Docker memory', 'Docker receive', 'Docker send',
+  'All Containers', 'Click on a container to view more information.', 'Filter…', 'Name', 'CPU', 'Memory', 'Net',
+  'Health', 'Image', 'Status', 'Updated', 'jupyter/tensorflow-notebook:latest', 'Up 3 hours', 'Healthy', '1.6 GiB', '940.0 KB/s'])
+  assert.ok(html.includes(text), text);
+ assert.ok(!html.includes('Docker network I/O'));
+ assert.ok(!html.includes('Containers reporting'));
+ const ramStart = html.indexOf('<h3>RAM usage</h3>');
+ const ramCard = html.slice(ramStart, html.indexOf('</article>', ramStart));
+ assert.ok(ramCard.includes('<span>Used</span>') && !ramCard.includes('Cache / Buffers'));
+ const cacheStart = html.indexOf('<h3>Cache / Buffers</h3>');
+ assert.ok(cacheStart > 0, 'cache is its own chart');
+ assert.ok(html.includes('vital-sensors') && html.includes('CPU package') && html.includes('CPU fan'));
 });
 
 test('settings expose only native-parity thermal thresholds', () => {
