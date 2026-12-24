@@ -286,6 +286,10 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let (uid, euid) = unsafe { (getuid(), geteuid()) };
     validate_dispatch(uid, euid, &arguments[1..])?;
     validate_dispatch(unsafe { getgid() }, unsafe { getegid() }, &arguments[1..])?;
+    if arguments.get(1).map(String::as_str) == Some("--version") {
+        println!("vast-monitor-agent {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if arguments.get(1).map(String::as_str) == Some("--control") {
         if uid != euid && !controls::current_helper_safe() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Insecure control helper permissions.").into());

@@ -23,6 +23,26 @@ class ManifestTests(unittest.TestCase):
                 for name, content in [('a.txt', b'hello'), ('z.txt', b'world')]
             }}, separators=(',', ':')).encode())
 
+    def test_agent_manifest_has_an_independent_signed_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            for arch in ('x86_64', 'aarch64'):
+                for suffix in ('', '.sha256'):
+                    (dist / f'Vast-Monitor-Agent-linux-{arch}.tar.gz{suffix}').write_bytes(b'x')
+            result = subprocess.run([sys.executable, str(SCRIPT), 'agent-v0.1.1', tmp], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((dist / 'Vast-Monitor-release-manifest.json').read_bytes())
+            self.assertEqual(manifest['channel'], 'agent')
+            self.assertEqual(manifest['version'], '0.1.1')
+            self.assertEqual(len(manifest['assets']), 4)
+
+    def test_agent_manifest_rejects_desktop_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'Vast-Monitor-macOS.zip').write_bytes(b'desktop')
+            result = subprocess.run([sys.executable, str(SCRIPT), 'agent-v0.1.1', tmp], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((Path(tmp) / 'Vast-Monitor-release-manifest.json').exists())
+
     def test_rejects_invalid_tags(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'asset').write_bytes(b'x')

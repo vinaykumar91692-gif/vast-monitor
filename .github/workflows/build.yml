@@ -4,13 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', 'agent-v*']
 
 permissions:
   contents: read
 
 jobs:
   macos:
+    if: ${{ !startsWith(github.ref, 'refs/tags/agent-v') }}
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -55,6 +56,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ !startsWith(github.ref, 'refs/tags/agent-v') }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -90,6 +92,7 @@ jobs:
           if-no-files-found: error
 
   linux-desktop:
+    if: ${{ !startsWith(github.ref, 'refs/tags/agent-v') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -149,10 +152,14 @@ jobs:
       - name: Test the bootstrap and installer security contracts
         run: |
           python3 -B agent/test_bootstrap_security.py -v
+          python3 -B -m unittest scripts.test_release_manifest -v
           python3 -B agent/test-install.py --security-tests
       - run: |
           cargo test --manifest-path agent/Cargo.toml
           cargo build --release --manifest-path agent/Cargo.toml
+          if [[ "$GITHUB_REF" == refs/tags/agent-v* ]]; then
+            test "$(agent/target/release/vast-monitor-agent --version)" = "vast-monitor-agent ${GITHUB_REF_NAME#agent-v}"
+          fi
       - name: Check that NVIDIA telemetry cannot exhaust agent descriptors
         run: python3 -B agent/test_telemetry_fds.py agent/target/release/vast-monitor-agent
       - name: Package the installer and binary
@@ -177,7 +184,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && needs.agent.result == 'success' &&
+          (startsWith(github.ref, 'refs/tags/agent-v') ||
+           (startsWith(github.ref, 'refs/tags/v') && needs.macos.result == 'success' &&
+            needs.windows.result == 'success' && needs.linux-desktop.result == 'success')) }}
     needs: [macos, windows, linux-desktop, agent]
     runs-on: ubuntu-24.04
     permissions:
@@ -188,6 +199,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             CHANGELOG.md
+            agent/CHANGELOG.md
             scripts/release_manifest.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
@@ -198,8 +210,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          changelog=CHANGELOG.md
           version="${RELEASE_TAG#v}"
-          awk -v heading="## [$version]" 'index($0, heading) == 1 { found = 1; next } found && /^## \[/ { exit } found { print }' CHANGELOG.md > release-notes.md
+          if [[ "$RELEASE_TAG" == agent-v* ]]; then
+            changelog=agent/CHANGELOG.md
+            version="${RELEASE_TAG#agent-v}"
+          fi
+          awk -v heading="## [$version]" 'index($0, heading) == 1 { found = 1; next } found && /^## \[/ { exit } found { print }' "$changelog" > release-notes.md
           if grep -q '[^[:space:]]' release-notes.md; then
             echo "notes=release-notes.md" >> "$GITHUB_ENV"
           else
@@ -229,18 +246,22 @@ jobs:
           unset VAST_RELEASE_SIGNING_KEY
           /usr/bin/openssl dgst -sha256 -verify "$public_key" \
             -signature dist/Vast-Monitor-release-manifest.sig dist/Vast-Monitor-release-manifest.json
-      - name: Publish the desktop apps and Linux agent
+      - name: Publish the selected release channel
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^(agent-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mapfile -t files < <(find dist -maxdepth 1 -type f | sort)
           printf '%s\n' "${files[@]}"
-          if [ -n "$notes" ]; then
-            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-              --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --notes-file "$notes"
-          else
-            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-              --verify-tag --latest --title "Vast Monitor $RELEASE_TAG" --generate-notes
+          latest=--latest
+          title="Vast Monitor $RELEASE_TAG"
+          if [[ "$RELEASE_TAG" == agent-v* ]]; then
+            latest=--latest=false
+            title="Vast Monitor Agent ${RELEASE_TAG#agent-}"
+            test -n "$notes"
           fi
+          args=(--generate-notes)
+          if [ -n "$notes" ]; then args=(--notes-file "$notes"); fi
+          gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag "$latest" --title "$title" "${args[@]}"
