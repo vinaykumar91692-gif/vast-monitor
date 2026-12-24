@@ -75,7 +75,23 @@ enum DemoData {
         return try! Machine(row)
     }
 
-    static func reading(at date: Date, phase: Double) -> Reading {
+    static func reading(at date: Date, phase: Double, hostID: String = "demo-1") -> Reading? {
+        if hostID == "demo-3" { return nil }
+        if hostID == "demo-2" {
+            let specs: [(Double, Double, Double)] = [(97, 88, 342), (91, 84, 318), (88, 80, 301), (62, 71, 205)]
+            var cards = Row()
+            for (index, card) in specs.enumerated() {
+                cards[String(index)] = ["n": "RTX 3090", "u": card.0, "mu": 9216.0, "mt": 24576.0, "p": card.2,
+                                        "temp": card.1, "hotspot_temp": card.1 + 10, "memory_temp": card.1 + 6]
+            }
+            let values: Row = [
+                "cpu": 71.0, "mp": 64.2, "dp": 58.0, "d": 1000.0, "du": 580.0,
+                "mem": [68_719_476_736.0, 44_118_000_000.0], "mc": 12_000_000_000.0,
+                "b": [420_000.0, 3_600_000.0], "dio": [1_100_000.0, 480_000.0], "la": [2.41, 2.15, 1.98],
+                "g": cards,
+            ]
+            return Reading(date: date, values: values)
+        }
         let cpu = 26.0 + 5.0 * sin(phase)
         let g0 = min(100, 92.0 + 6.0 * sin(phase * 1.3))
         let g1 = min(100, 84.0 + 9.0 * sin(phase * 0.9 + 1.0))
@@ -103,46 +119,74 @@ enum DemoData {
         return Reading(date: date, values: values, containers: ContainerReading(date: date, payload: payload))
     }
 
-    /// Sample multi-host rows for previews: the selected sample host plus two generic peers.
-    static func hostRows(selected: Reading?, now: Date = Date()) -> [HostRow] {
-        func peer(cpu: Double, ram: Double, gpus: [(Double, Double, Double)], disk: Double) -> Reading {
-            var cards = Row()
-            for (index, card) in gpus.enumerated() {
-                cards[String(index)] = ["n": "RTX 3090", "u": card.0, "mu": 9216.0, "mt": 24576.0, "p": card.2,
-                                        "temp": card.1, "hotspot_temp": card.1 + 10, "memory_temp": card.1 + 6]
-            }
-            let values: Row = ["cpu": cpu, "mp": ram, "dp": disk, "d": 1000.0, "du": disk * 10, "g": cards]
-            return Reading(date: now.addingTimeInterval(-4), values: values)
+    static func reading(at date: Date, phase: Double) -> Reading {
+        reading(at: date, phase: phase, hostID: "demo-1")!
+    }
+
+    static func demoHostName(_ hostID: String) -> String {
+        switch hostID {
+        case "demo-2": return "sample-rig-2"
+        case "demo-3": return "sample-edge"
+        default: return hostName
         }
+    }
+
+    static func demoHostAddress(_ hostID: String) -> String {
+        switch hostID {
+        case "demo-2": return "192.168.1.11:9455"
+        case "demo-3": return "192.168.1.12:9455"
+        default: return "192.168.1.10:9455"
+        }
+    }
+
+    /// Sample multi-host rows for previews: the selected sample host plus peers.
+    static func hostRows(selected: Reading?, selectedID: String = "demo-1", now: Date = Date()) -> [HostRow] {
+        let r1 = selectedID == "demo-1" ? selected : reading(at: now.addingTimeInterval(-2), phase: 0.5, hostID: "demo-1")
+        let r2 = selectedID == "demo-2" ? selected : reading(at: now.addingTimeInterval(-4), phase: 0.5, hostID: "demo-2")
         return [
-            HostRow(id: "demo-1", name: hostName, address: "192.168.1.10:9455", selected: true, reading: selected, error: ""),
-            HostRow(id: "demo-2", name: "sample-rig-2", address: "192.168.1.11:9455", selected: false,
-                    reading: peer(cpu: 71, ram: 64.2, gpus: [(97, 88, 342), (91, 84, 318), (88, 80, 301), (62, 71, 205)], disk: 58),
-                    error: ""),
-            HostRow(id: "demo-3", name: "sample-edge", address: "192.168.1.12:9455", selected: false,
-                    reading: nil, error: "The agent did not respond."),
+            HostRow(id: "demo-1", name: hostName, address: "192.168.1.10:9455", selected: selectedID == "demo-1", reading: r1, error: ""),
+            HostRow(id: "demo-2", name: "sample-rig-2", address: "192.168.1.11:9455", selected: selectedID == "demo-2", reading: r2, error: ""),
+            HostRow(id: "demo-3", name: "sample-edge", address: "192.168.1.12:9455", selected: selectedID == "demo-3", reading: nil, error: "The agent did not respond."),
         ]
     }
 
-    static var powerState: PowerState {
-        PowerState(control: true, reason: "", gpus: [
+    static func powerState(for hostID: String = "demo-1") -> PowerState {
+        if hostID == "demo-2" {
+            return PowerState(control: true, reason: "", gpus: [
+                PowerGPU(index: 0, name: "RTX 3090", limit: 342, defaultLimit: 350, min: 100, max: 350, draw: 342),
+                PowerGPU(index: 1, name: "RTX 3090", limit: 320, defaultLimit: 350, min: 100, max: 350, draw: 318),
+                PowerGPU(index: 2, name: "RTX 3090", limit: 300, defaultLimit: 350, min: 100, max: 350, draw: 301),
+                PowerGPU(index: 3, name: "RTX 3090", limit: 250, defaultLimit: 350, min: 100, max: 350, draw: 205),
+            ])
+        }
+        return PowerState(control: true, reason: "", gpus: [
             PowerGPU(index: 0, name: "RTX 4090", limit: 310, defaultLimit: 450, min: 150, max: 450, draw: 310),
             PowerGPU(index: 1, name: "RTX 4090", limit: 285, defaultLimit: 450, min: 150, max: 450, draw: 295),
         ])
     }
+    static var powerState: PowerState { powerState(for: "demo-1") }
 
-    static var fansState: FansState {
-        FansState(control: true, reason: "", fans: [
+    static func fansState(for hostID: String = "demo-1") -> FansState {
+        if hostID == "demo-2" {
+            return FansState(control: true, reason: "", fans: [
+                FanControl(id: "gpu0/fan0", title: "GPU 0 · Fan 1", detail: "RTX 3090", percent: 82, min: 30, max: 100, rpm: 2350, mode: "auto"),
+                FanControl(id: "gpu1/fan0", title: "GPU 1 · Fan 1", detail: "RTX 3090", percent: 76, min: 30, max: 100, rpm: 2120, mode: "auto"),
+                FanControl(id: "gpu2/fan0", title: "GPU 2 · Fan 1", detail: "RTX 3090", percent: 72, min: 30, max: 100, rpm: 1980, mode: "auto"),
+                FanControl(id: "gpu3/fan0", title: "GPU 3 · Fan 1", detail: "RTX 3090", percent: 55, min: 30, max: 100, rpm: 1480, mode: "auto"),
+            ])
+        }
+        return FansState(control: true, reason: "", fans: [
             FanControl(id: "gpu0/fan0", title: "GPU 0 · Fan 1", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1450, mode: "auto"),
             FanControl(id: "gpu0/fan1", title: "GPU 0 · Fan 2", detail: "RTX 4090", percent: 58, min: 30, max: 100, rpm: 1430, mode: "auto"),
             FanControl(id: "gpu1/fan0", title: "GPU 1 · Fan 1", detail: "RTX 4090", percent: 54, min: 30, max: 100, rpm: 1180, mode: "auto"),
         ])
     }
+    static var fansState: FansState { fansState(for: "demo-1") }
 
-    static func history(now: Date = Date(), count: Int = 30) -> [Reading] {
-        (0..<count).map { i in
+    static func history(now: Date = Date(), count: Int = 30, hostID: String = "demo-1") -> [Reading] {
+        (0..<count).compactMap { i in
             let date = now.addingTimeInterval(Double(i - count + 1) * 60)
-            return reading(at: date, phase: Double(i) * 0.35)
+            return reading(at: date, phase: Double(i) * 0.35, hostID: hostID)
         }
     }
 }

@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window
     string statusFilter = "Any status";
     bool building;
     readonly bool demo = Environment.GetCommandLineArgs().Contains("--demo");
+    string demoHostId = "demo-1";
 
     public MainWindow()
     {
@@ -375,7 +376,7 @@ public sealed partial class MainWindow : Window
 
     List<HostRow> HostRows()
     {
-        if (demo) return Demo.HostRows(reading);
+        if (demo) return Demo.HostRows(reading, demoHostId);
         return store.Hosts.Select(h =>
         {
             var id = HostKey(h);
@@ -390,12 +391,36 @@ public sealed partial class MainWindow : Window
         }).ToList();
     }
 
+    void ApplyDemoHost(string id, DateTime? now = null)
+    {
+        demoHostId = id;
+        var t = now ?? DateTime.Now;
+        vitalsHistory.Clear();
+        foreach (var r in Demo.HistoryFor(t, id)) vitalsHistory.Add(r);
+        reading = vitalsHistory.Count > 0 ? vitalsHistory[^1] : null;
+        hostError = id == "demo-3" ? "The agent did not respond." : null;
+        powerInfo = id == "demo-3" ? null : Demo.PowerFor(id);
+        fansInfo = id == "demo-3" ? null : Demo.FansFor(id);
+        controlsError = id == "demo-3" ? "The agent did not respond." : "";
+    }
+
+    void SelectDemoHost(string id)
+    {
+        if (id == demoHostId) return;
+        ApplyDemoHost(id);
+        Render();
+    }
+
     async Task OpenHostAsync(HostRow row)
     {
-        if (!row.Selected && !demo)
+        if (!row.Selected)
         {
-            var target = store.Hosts.FirstOrDefault(h => HostKey(h) == row.Id);
-            if (target != null) await SelectHostAsync(target);
+            if (demo) SelectDemoHost(row.Id);
+            else
+            {
+                var target = store.Hosts.FirstOrDefault(h => HostKey(h) == row.Id);
+                if (target != null) await SelectHostAsync(target);
+            }
         }
         Navigate("vitals");
     }
@@ -425,11 +450,7 @@ public sealed partial class MainWindow : Window
         {
             var now = DateTime.Now;
             snap = Demo.Snapshot(now);
-            vitalsHistory.Clear();
-            foreach (var r in Demo.History(now)) vitalsHistory.Add(r);
-            reading = vitalsHistory[^1];
-            powerInfo = Demo.Power();
-            fansInfo = Demo.Fans();
+            ApplyDemoHost(demoHostId, now);
             notifier.Evaluate(AlertEngine.Evaluate(snap, reading, store.Rules));
             fleetNotifier.Evaluate(AlertEngine.EvaluateFleet(HostRows(), store.Rules));
             Render();

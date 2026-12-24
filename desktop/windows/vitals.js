@@ -3,7 +3,7 @@ const login = $('#hubLogin'), loginForm = $('#hostForm'), hubSubmit = $('#hubSub
 let hub = null, hubBusy = false, hubSwitching = false, hubError = '', hosts = [], selectedHost = null, savedHost = false;
 let stream = null, latestTick = null, ticks = [], chartRange = 60, retryAt = 0, streamStarted = 0;
 let gpuFilter = '', containerFilter = '', containerQuery = '', preview = false, identifiedHost = null;
-let fleetRows = [], fleetTimer = null;
+let fleetRows = [], fleetTimer = null, demoHostId = 'demo-1', hostPickerOpen = false, hostSearchQuery = '';
 const fmt = (v, unit = '', digits = 1) => Number.isFinite(v) ? v.toFixed(digits) + unit : '—';
 const percent = v => fmt(v, '%');
 const watts = v => fmt(v, ' W', 0);
@@ -85,7 +85,23 @@ setInterval(() => {
 }, 1000);
 
 function example() {
+ if (typeof demoHostId !== 'undefined' && demoHostId === 'demo-3') return null;
  const now = Math.floor(clock());
+ if (typeof demoHostId !== 'undefined' && demoHostId === 'demo-2') {
+  const gpus = [
+   {id: '0', name: 'RTX 3090', u: 97, mu: 9216, mt: 24576, p: 342, temp: 88, hotspot_temp: 98, memory_temp: 94},
+   {id: '1', name: 'RTX 3090', u: 91, mu: 9216, mt: 24576, p: 318, temp: 84, hotspot_temp: 94, memory_temp: 90},
+   {id: '2', name: 'RTX 3090', u: 88, mu: 9216, mt: 24576, p: 301, temp: 80, hotspot_temp: 90, memory_temp: 86},
+   {id: '3', name: 'RTX 3090', u: 62, mu: 9216, mt: 24576, p: 205, temp: 71, hotspot_temp: 81, memory_temp: 77},
+  ];
+  const points = Array.from({length: 61}, (_, i) => ({
+   time: now - (60 - i) * 60, cpu: 71, mp: 64.2, m: 64, mu: 41.1, mc: 11.2,
+   d: 1000, du: 580, dp: 58, nr: 3.6, ns: 0.42, read: 1.1, write: 0.48,
+   load: [2.41, 2.15, 1.98], s: 0, su: 0, gpus, temps: {}, fans: {}, containers: []
+  }));
+  const last = points.at(-1);
+  return {...last, stats: last, updated: now - 4, name: 'sample-rig-2', history: points, status: 'up', warning: ''};
+ }
  const points = Array.from({length: 61}, (_, i) => {
   const gpus = [0, 1, 2].map(id => ({
    id: String(id), name: 'RTX 4090', u: 64 + Math.sin(i / (3 + id)) * 20 - 11 * id,
@@ -179,12 +195,28 @@ function ctrlReset() {
  for (const key of Object.keys(ctrlFanDraft)) delete ctrlFanDraft[key];
 }
 function ctrlSamplePower() {
+ if (typeof demoHostId !== 'undefined' && demoHostId === 'demo-2') {
+  return {version: 1, control: true, reason: '', gpus: [
+   {index: 0, name: 'RTX 3090', limit: 342, default: 350, min: 100, max: 350, draw: 342},
+   {index: 1, name: 'RTX 3090', limit: 320, default: 350, min: 100, max: 350, draw: 318},
+   {index: 2, name: 'RTX 3090', limit: 300, default: 350, min: 100, max: 350, draw: 301},
+   {index: 3, name: 'RTX 3090', limit: 250, default: 350, min: 100, max: 350, draw: 205},
+  ]};
+ }
  return {version: 1, control: true, reason: '', gpus: [
   {index: 0, name: 'RTX 4090', limit: 310, default: 450, min: 150, max: 450, draw: 310},
   {index: 1, name: 'RTX 4090', limit: 285, default: 450, min: 150, max: 450, draw: 295},
  ]};
 }
 function ctrlSampleFans() {
+ if (typeof demoHostId !== 'undefined' && demoHostId === 'demo-2') {
+  return {version: 1, control: true, reason: '', fans: [
+   {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 3090', percent: 82, min: 30, max: 100, rpm: 2350, mode: 'auto'},
+   {id: 'gpu1/fan0', kind: 'gpu', title: 'GPU 1 · Fan 1', detail: 'RTX 3090', percent: 76, min: 30, max: 100, rpm: 2120, mode: 'auto'},
+   {id: 'gpu2/fan0', kind: 'gpu', title: 'GPU 2 · Fan 1', detail: 'RTX 3090', percent: 72, min: 30, max: 100, rpm: 1980, mode: 'auto'},
+   {id: 'gpu3/fan0', kind: 'gpu', title: 'GPU 3 · Fan 1', detail: 'RTX 3090', percent: 55, min: 30, max: 100, rpm: 1480, mode: 'auto'},
+  ]};
+ }
  return {version: 1, control: true, reason: '', fans: [
   {id: 'gpu0/fan0', kind: 'gpu', title: 'GPU 0 · Fan 1', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1450, mode: 'auto'},
   {id: 'gpu0/fan1', kind: 'gpu', title: 'GPU 0 · Fan 2', detail: 'RTX 4090', percent: 58, min: 30, max: 100, rpm: 1430, mode: 'auto'},
@@ -371,8 +403,8 @@ function drawControls() {
  if (!box) return;
  if (ctrlDragging) return;
  if (preview) {
-  if (!ctrlPower) ctrlPower = ctrlSamplePower();
-  if (!ctrlFans) ctrlFans = ctrlSampleFans();
+  if (demoHostId === 'demo-3') { ctrlPower = null; ctrlFans = null; ctrlError = 'The agent did not respond.'; }
+  else { ctrlError = ''; if (!ctrlPower) ctrlPower = ctrlSamplePower(); if (!ctrlFans) ctrlFans = ctrlSampleFans(); }
  } else if (hub) ctrlLoad();
  const selected = hosts.find(host => host.id === selectedHost);
  const reading = preview ? example() : hub && latestTick ? {...hub, ...latestTick, warning: hub.warning} : hub;
@@ -380,9 +412,9 @@ function drawControls() {
   reading?.updated && clock() - reading.updated <= 180 && reading.status === 'up' ? 'History' :
   reading ? 'Stale' : savedHost ? 'Reconnecting' : 'Disconnected';
  const label = `<span class="tag ${status === 'Live' ? 'good' : status === 'Stale' ? 'bad' : ''}">${status}</span>`;
- const host = reading?.name ?? selected?.name ?? 'Host controls';
- const warning = hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
- const switcher = hosts.length > 1 ? `<select id="switchHost" aria-label="Switch host">${hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
+ const host = reading?.name ?? (preview ? (demoHostId === 'demo-3' ? 'sample-edge' : demoHostId === 'demo-2' ? 'sample-rig-2' : 'Sample host') : selected?.name) ?? 'Host controls';
+ const warning = (preview && demoHostId === 'demo-3' ? 'The agent did not respond.' : '') || hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
+ const switcherBar = typeof hostSwitcherBar === 'function' ? hostSwitcherBar() : '';
  const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
  const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
  const subtitle = preview ? `<small>Sample data · ${esc(host)}</small>` : hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port + (reading?.updated ? ' · ' + timeText(reading.updated) : ''))}</small>` : '';
@@ -391,12 +423,8 @@ function drawControls() {
  const body = !connected
   ? `<div class="ctrl-card"><div class="ctrl-head"><h3>Host controls</h3>${label}</div><p class="hint ctrl-note">Connect a host on the Vitals page to control GPU power limits and fan speeds.</p><p class="hint ctrl-note">Controls work with a Direct agent host that has the control helper enabled.</p></div>`
   : `<p class="warning"${warning ? '' : ' hidden'}>${esc(warning || '')}</p>` + refreshWarning + ctrlPowerCard() + ctrlFanCard();
- updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${subtitle}</div><div class="actions">${label}${switcher}${action}${forget}</div></div>` + body);
+ updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${subtitle}</div><div class="actions">${switcherBar}${label}${action}${forget}</div></div>` + body);
  ctrlSyncRanges(box);
- for (const [selector, value] of [['#switchHost', selectedHost]]) {
-  const control = $(selector);
-  if (control) { control.value = [...control.options].some(option => option.value === value) ? value : ''; control.disabled = hubBusy; }
- }
  box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
  if (hubSwitching || ctrlBusyKey) box.querySelectorAll('.ctrl-card button:not([data-fan-rpm-toggle]), .ctrl-card input').forEach(el => el.disabled = true);
 }
@@ -524,18 +552,21 @@ function hostStatusMeta(state) {
  return ['Unreachable', 'bad'];
 }
 function demoHostRows(selectedReading) {
+ const active = typeof demoHostId !== 'undefined' ? demoHostId : 'demo-1';
  const now = Math.floor(clock());
- const gpus = [
+ const gpus1 = [0, 1, 2].map(id => ({id: String(id), name: 'RTX 4090', u: 64 - 11 * id, mu: 12000, mt: 24576, p: 220 - 17 * id, temp: 66 - id}));
+ const gpus2 = [
   {id: '0', name: 'RTX 3090', u: 97, mu: 9216, mt: 24576, p: 342, temp: 88, hotspot_temp: 98, memory_temp: 94},
   {id: '1', name: 'RTX 3090', u: 91, mu: 9216, mt: 24576, p: 318, temp: 84, hotspot_temp: 94, memory_temp: 90},
   {id: '2', name: 'RTX 3090', u: 88, mu: 9216, mt: 24576, p: 301, temp: 80, hotspot_temp: 90, memory_temp: 86},
   {id: '3', name: 'RTX 3090', u: 62, mu: 9216, mt: 24576, p: 205, temp: 71, hotspot_temp: 81, memory_temp: 77},
  ];
+ const r1 = active === 'demo-1' ? selectedReading : {updated: now - 2, stats: {cpu: 28.2, mp: 54, dp: 35, d: 500, du: 175}, gpus: gpus1};
+ const r2 = active === 'demo-2' ? selectedReading : {updated: now - 4, stats: {cpu: 71, mp: 64.2, dp: 58, d: 1000, du: 580}, gpus: gpus2};
  return [
-  {id: 'demo-1', name: 'sample-host', address: '192.168.1.10:9455', selected: true, reading: selectedReading, error: ''},
-  {id: 'demo-2', name: 'sample-rig-2', address: '192.168.1.11:9455', selected: false,
-   reading: {updated: now - 4, stats: {cpu: 71, mp: 64.2, dp: 58, d: 1000, du: 580}, gpus}, error: ''},
-  {id: 'demo-3', name: 'sample-edge', address: '192.168.1.12:9455', selected: false, reading: null, error: 'The agent did not respond.'},
+  {id: 'demo-1', name: 'sample-host', address: '192.168.1.10:9455', selected: active === 'demo-1', reading: r1, error: ''},
+  {id: 'demo-2', name: 'sample-rig-2', address: '192.168.1.11:9455', selected: active === 'demo-2', reading: r2, error: ''},
+  {id: 'demo-3', name: 'sample-edge', address: '192.168.1.12:9455', selected: active === 'demo-3', reading: null, error: 'The agent did not respond.'},
  ];
 }
 function hostRows() {
@@ -554,6 +585,46 @@ function hostRows() {
   return {id: h.id, name: peer?.name || fallback, address: addr, selected: false,
    reading: peer?.reading || null, error: peer?.error || ''};
  });
+}
+function hostPillSummary(row) {
+ const r = row.reading, st = hostRowState(row);
+ if (!r) return hostStatusMeta(st)[0];
+ const gpus = r.gpus || (r.stats && r.stats.gpus) || [];
+ if (gpus.length) {
+  const temps = gpus.map(g => g.temp).filter(Number.isFinite);
+  const label = gpus.length + ' GPU' + (gpus.length === 1 ? '' : 's');
+  return temps.length ? label + ' · ' + Math.round(Math.max(...temps)) + '°C' : label;
+ }
+ const cpu = r.stats ? r.stats.cpu : null;
+ return Number.isFinite(cpu) ? 'CPU ' + Math.round(cpu) + '%' : '';
+}
+function hostSwitcherBar() {
+ const list = typeof hostRows === 'function' ? hostRows() : [];
+ if (list.length <= 1) return '';
+ const active = list.find(h => h.selected) || list[0];
+ const [aLabel, aClass] = hostStatusMeta(hostRowState(active));
+ const open = typeof hostPickerOpen !== 'undefined' && hostPickerOpen;
+ const q = (typeof hostSearchQuery !== 'undefined' ? hostSearchQuery : '').trim().toLowerCase();
+ const rows = list.map(h => {
+  const st = hostRowState(h), [stLabel, stClass] = hostStatusMeta(st);
+  const tip = h.error ? `${h.address} · ${h.error}` : `${h.address} · ${stLabel}`;
+  const detail = hostPillSummary(h);
+  const search = (h.name + ' ' + h.address).toLowerCase();
+  const match = !q || search.includes(q);
+  const check = h.selected ? '<svg class="hostOptCheck" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>' : '';
+  return `<button type="button" class="hostOption" data-switch-host="${esc(h.id)}" data-host-search="${esc(search)}" aria-selected="${h.selected}" title="${esc(tip)}"${match ? '' : ' hidden'}><i class="dot ${stClass}"></i><span class="hostOptMeta"><b>${esc(h.name)}</b><small>${esc(h.address)}</small></span>${detail ? `<span class="hostOptDet">${esc(detail)}</span>` : ''}${check}</button>`;
+ }).join('');
+ const anyMatch = list.some(h => !q || (h.name + ' ' + h.address).toLowerCase().includes(q));
+ return `<div class="hostPicker">
+  <button type="button" class="hostPickerBtn" id="hostPickerBtn" aria-haspopup="listbox" aria-expanded="${open}" title="${esc('Switch host (' + list.length + ' saved)')}">
+   <i class="dot ${aClass}"></i><span class="hostPickerName">${esc(active.name)}</span><span class="hostPickerCount">${list.length}</span>
+   <svg class="hostPickerChev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15l5 5 5-5M7 9l5-5 5 5"/></svg>
+  </button>
+  <div class="hostPopover" id="hostPopover" role="listbox" aria-label="Switch host"${open ? '' : ' hidden'}>
+   <div class="hostSearchWrap"><input id="hostSearch" type="search" placeholder="Search hosts…" aria-label="Search hosts" value="${esc(typeof hostSearchQuery !== 'undefined' ? hostSearchQuery : '')}"></div>
+   <div class="hostList">${rows}<div class="hostEmpty"${anyMatch ? ' hidden' : ''}>No hosts match this filter.</div></div>
+  </div>
+ </div>`;
 }
 function drawHostsPanel() {
  const panel = $('#hostsPanel');
@@ -638,10 +709,9 @@ function drawVitals(advance = 0) {
   reading?.updated && clock() - reading.updated <= 180 && reading.status === 'up' ? 'History' :
   reading ? 'Stale' : savedHost ? 'Reconnecting' : 'Disconnected';
  const label = `<span class="tag ${status === 'Live' ? 'good' : status === 'Stale' ? 'bad' : ''}">${status}</span>`;
- const host = reading?.name ?? selected?.name ?? 'Host vitals';
- const warning = hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
- const switcher = hosts.length > 1 ? `<select id="switchHost" aria-label="Switch host">${
-  hosts.map(h => `<option value="${esc(h.id)}">${esc(h.name + ' · ' + h.ip + ':' + h.port)}</option>`).join('')}</select>` : '';
+ const host = reading?.name ?? (preview ? (demoHostId === 'demo-3' ? 'sample-edge' : demoHostId === 'demo-2' ? 'sample-rig-2' : 'Sample host') : selected?.name) ?? 'Host vitals';
+ const warning = (preview && demoHostId === 'demo-3' ? 'The agent did not respond.' : '') || hubError || (status === 'Stale' ? 'Showing the last reported readings.' : reading?.warning);
+ const switcherBar = typeof hostSwitcherBar === 'function' ? hostSwitcherBar() : '';
  const action = `<button data-hub="connect">${savedHost || hub ? 'Add or update host' : 'Connect host'}</button>`;
  const point = reading ? (reading.point || reading.stats || {}) : null;
  const gpus = reading ? (reading.gpus || point.gpus || []) : [];
@@ -686,15 +756,14 @@ function drawVitals(advance = 0) {
  const retry = savedHost && !hub ? '<button data-hub="view">Retry</button>' : '';
  const forget = hub || savedHost ? '<button data-hub="disconnect">Forget this host</button>' : '';
  updateReadings(box, `<div class="row hubbar"><div><strong>${esc(host)}</strong>${
-  hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port)}</small>` : ''}</div>
-  <div class="actions">${switcher}${retry}${action}${forget}</div></div>` +
+  hub ? `<small>${esc(hostLabel(hub.source) + ' · ' + hub.ip + ':' + hub.port)}</small>` : preview ? `<small>${esc('Sample data · ' + (demoHostId === 'demo-3' ? '192.168.1.12:9455' : demoHostId === 'demo-2' ? '192.168.1.11:9455' : '192.168.1.10:9455'))}</small>` : ''}</div>
+  <div class="actions">${switcherBar}${retry}${action}${forget}</div></div>` +
   (reading ? vitalBody(reading) : '<div class="standby"><h2>Connect a host</h2><p>Connect the Vast Monitor agent to see hardware telemetry.</p><button data-hub="preview">Preview sample readings</button></div>') +
   (preview ? '<button data-hub="end">Close sample readings</button>' : ''));
- for (const [selector, value] of [['#switchHost', selectedHost], ['#gpuFilter', gpuFilter], ['#containerFilter', containerFilter]]) {
+ for (const [selector, value] of [['#gpuFilter', gpuFilter], ['#containerFilter', containerFilter]]) {
   const control = $(selector);
   if (control) {
    control.value = [...control.options].some(option => option.value === value) ? value : '';
-   if (selector === '#switchHost') control.disabled = hubBusy;
   }
  }
  box.querySelectorAll('button[data-hub]').forEach(button => button.disabled = hubBusy);
@@ -811,11 +880,45 @@ $('#page').addEventListener('click', event => {
   }
   return;
  }
+ const pickerBtn = event.target.closest('#hostPickerBtn');
+ if (pickerBtn) {
+  hostPickerOpen = !hostPickerOpen;
+  hostSearchQuery = '';
+  const pop = $('#hostPopover');
+  if (pop) {
+   pop.hidden = !hostPickerOpen;
+   pickerBtn.setAttribute('aria-expanded', String(hostPickerOpen));
+   if (hostPickerOpen) {
+    const input = $('#hostSearch');
+    if (input) { input.value = ''; input.focus(); }
+    pop.querySelectorAll('.hostOption').forEach(el => { el.hidden = false; });
+    const emptyEl = pop.querySelector('.hostEmpty');
+    if (emptyEl) emptyEl.hidden = true;
+   }
+  }
+  return;
+ }
+ const switchHost = event.target.closest('[data-switch-host]');
+ if (switchHost && !hubBusy) {
+  hostPickerOpen = false;
+  hostSearchQuery = '';
+  const id = switchHost.dataset.switchHost;
+  if (preview) {
+   if (id && id !== demoHostId) { demoHostId = id; ctrlReset(); }
+   ctrlRefreshViews();
+  } else if (id && id !== selectedHost) {
+   hubRequest('select', id);
+  } else {
+   ctrlRefreshViews();
+  }
+  return;
+ }
  const openHost = event.target.closest('[data-open-host]');
  if (openHost) {
   const id = openHost.dataset.openHost;
   (async () => {
-   if (!preview && id && id !== selectedHost) await hubRequest('select', id);
+   if (preview && id) { demoHostId = id; ctrlReset(); ctrlRefreshViews(); }
+   else if (!preview && id && id !== selectedHost) await hubRequest('select', id);
    location.hash = 'vitals';
   })();
   return;
@@ -839,7 +942,6 @@ $('#page').addEventListener('click', event => {
  }
 });
 $('#page').addEventListener('change', event => {
- if (event.target.id === 'switchHost') hubRequest('select', event.target.value);
  if (event.target.id === 'gpuFilter') { gpuFilter = event.target.value; drawVitals(); }
  if (event.target.id === 'containerFilter') { containerFilter = event.target.value; drawVitals(); }
  const gpuRange = event.target.closest?.('[data-gpu-fan-range]');
@@ -855,6 +957,20 @@ $('#page').addEventListener('change', event => {
  }
 });
 $('#page').addEventListener('input', event => {
+ const hostSearch = event.target.closest?.('#hostSearch');
+ if (hostSearch) {
+  hostSearchQuery = hostSearch.value;
+  const q = hostSearchQuery.trim().toLowerCase();
+  let visible = 0;
+  document.querySelectorAll('#hostPopover .hostOption').forEach(row => {
+   const match = !q || (row.dataset.hostSearch || '').includes(q);
+   row.hidden = !match;
+   if (match) visible++;
+  });
+  const blank = document.querySelector('#hostPopover .hostEmpty');
+  if (blank) blank.hidden = visible > 0;
+  return;
+ }
  const queryBox = event.target.closest?.('#containerQuery');
  if (queryBox) {
   containerQuery = queryBox.value;
@@ -897,6 +1013,22 @@ $('#page').addEventListener('pointerdown', event => {
 const ctrlRelease = () => { if (ctrlDragging) { ctrlDragging = false; ctrlRefreshViews(); } };
 document.addEventListener('pointerup', ctrlRelease);
 document.addEventListener('pointercancel', ctrlRelease);
+document.addEventListener('click', event => {
+ if (hostPickerOpen && !event.target.closest?.('.hostPicker')) {
+  hostPickerOpen = false;
+  const pop = $('#hostPopover'), btn = $('#hostPickerBtn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+ }
+});
+document.addEventListener('keydown', event => {
+ if (event.key === 'Escape' && hostPickerOpen) {
+  hostPickerOpen = false;
+  const pop = $('#hostPopover'), btn = $('#hostPickerBtn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+ }
+});
 hubRequest();
 setInterval(() => { if (!login.open && (hub || savedHost) && !hubBusy) hubRequest(); }, 60000);
 

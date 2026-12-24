@@ -84,6 +84,30 @@ public static class Demo
         return r;
     }
 
+    public static PowerInfo PowerFor(string hostId) => hostId == "demo-2" ? new()
+    {
+        Control = true,
+        Gpus =
+        {
+            new PowerGpu { Index = 0, Name = "RTX 3090", Limit = 342, DefaultLimit = 350, Min = 100, Max = 350, Draw = 342 },
+            new PowerGpu { Index = 1, Name = "RTX 3090", Limit = 320, DefaultLimit = 350, Min = 100, Max = 350, Draw = 318 },
+            new PowerGpu { Index = 2, Name = "RTX 3090", Limit = 300, DefaultLimit = 350, Min = 100, Max = 350, Draw = 301 },
+            new PowerGpu { Index = 3, Name = "RTX 3090", Limit = 250, DefaultLimit = 350, Min = 100, Max = 350, Draw = 205 },
+        }
+    } : Power();
+
+    public static FansInfo FansFor(string hostId) => hostId == "demo-2" ? new()
+    {
+        Control = true,
+        Fans =
+        {
+            new FanInfo { Id = "gpu0/fan0", Title = "GPU 0 · Fan 1", Detail = "RTX 3090", Percent = 82, Min = 30, Max = 100, Rpm = 2350, Mode = "auto" },
+            new FanInfo { Id = "gpu1/fan0", Title = "GPU 1 · Fan 1", Detail = "RTX 3090", Percent = 76, Min = 30, Max = 100, Rpm = 2120, Mode = "auto" },
+            new FanInfo { Id = "gpu2/fan0", Title = "GPU 2 · Fan 1", Detail = "RTX 3090", Percent = 72, Min = 30, Max = 100, Rpm = 1980, Mode = "auto" },
+            new FanInfo { Id = "gpu3/fan0", Title = "GPU 3 · Fan 1", Detail = "RTX 3090", Percent = 55, Min = 30, Max = 100, Rpm = 1480, Mode = "auto" },
+        }
+    } : Fans();
+
     public static PowerInfo Power() => new()
     {
         Control = true,
@@ -108,29 +132,47 @@ public static class Demo
     public static List<Reading> History(DateTime now, int count = 30)
         => Enumerable.Range(0, count).Select(i => Reading(now.AddSeconds((i - count + 1) * 60), i * 0.35)).ToList();
 
-    public static List<HostRow> HostRows(Reading? selected, DateTime? now = null)
+    public static Reading? ReadingFor(string hostId, DateTime time, double phase)
+    {
+        if (hostId == "demo-3") return null;
+        if (hostId == "demo-2")
+        {
+            var peer = new Reading
+            {
+                Name = "sample-rig-2", Time = time, Cpu = 71, RamPct = 64.2, RamUsed = 41.1, RamTotal = 64.0,
+                CacheUsed = 11.2, DiskPct = 58, DiskTotal = 1000, DiskUsed = 580,
+                DiskRead = 1.1, DiskWrite = 0.48, NetRx = 3.6, NetTx = 0.42,
+                Load1 = 2.41, Load5 = 2.15, Load15 = 1.98,
+                GpuPeak = 97, GpuTemp = 88, Power = 1166
+            };
+            var specs = new[] { (97.0, 88.0, 342.0), (91.0, 84.0, 318.0), (88.0, 80.0, 301.0), (62.0, 71.0, 205.0) };
+            for (var i = 0; i < specs.Length; i++)
+            {
+                var (u, temp, pwr) = specs[i];
+                peer.Gpus.Add(new GpuReading
+                {
+                    Id = i.ToString(), Name = "RTX 3090", U = u, Mu = 9216, Mt = 24576, P = pwr,
+                    Temp = temp, HotspotTemp = temp + 10, MemoryTemp = temp + 6
+                });
+            }
+            return peer;
+        }
+        return Reading(time, phase);
+    }
+
+    public static List<Reading> HistoryFor(DateTime now, string hostId, int count = 30)
+        => Enumerable.Range(0, count).Select(i => ReadingFor(hostId, now.AddSeconds((i - count + 1) * 60), i * 0.35)).OfType<Reading>().ToList();
+
+    public static List<HostRow> HostRows(Reading? selected, string selectedId = "demo-1", DateTime? now = null)
     {
         var at = (now ?? DateTime.UtcNow).AddSeconds(-4);
-        var peer = new Reading
-        {
-            Name = "sample-rig-2", Time = at, Cpu = 71, RamPct = 64.2, DiskPct = 58, DiskTotal = 1000, DiskUsed = 580,
-            GpuPeak = 97, GpuTemp = 88, Power = 1166
-        };
-        var specs = new[] { (97.0, 88.0, 342.0), (91.0, 84.0, 318.0), (88.0, 80.0, 301.0), (62.0, 71.0, 205.0) };
-        for (var i = 0; i < specs.Length; i++)
-        {
-            var (u, temp, pwr) = specs[i];
-            peer.Gpus.Add(new GpuReading
-            {
-                Id = i.ToString(), Name = "RTX 3090", U = u, Mu = 9216, Mt = 24576, P = pwr,
-                Temp = temp, HotspotTemp = temp + 10, MemoryTemp = temp + 6
-            });
-        }
+        var r1 = selectedId == "demo-1" ? selected : ReadingFor("demo-1", at, 0.5);
+        var r2 = selectedId == "demo-2" ? selected : ReadingFor("demo-2", at, 0.5);
         return new List<HostRow>
         {
-            new() { Id = "demo-1", Name = HostName, Address = "192.168.1.10:9455", Selected = true, Reading = selected, Error = "" },
-            new() { Id = "demo-2", Name = "sample-rig-2", Address = "192.168.1.11:9455", Selected = false, Reading = peer, Error = "" },
-            new() { Id = "demo-3", Name = "sample-edge", Address = "192.168.1.12:9455", Selected = false, Reading = null, Error = "The agent did not respond." },
+            new() { Id = "demo-1", Name = HostName, Address = "192.168.1.10:9455", Selected = selectedId == "demo-1", Reading = r1, Error = "" },
+            new() { Id = "demo-2", Name = "sample-rig-2", Address = "192.168.1.11:9455", Selected = selectedId == "demo-2", Reading = r2, Error = "" },
+            new() { Id = "demo-3", Name = "sample-edge", Address = "192.168.1.12:9455", Selected = selectedId == "demo-3", Reading = null, Error = "The agent did not respond." },
         };
     }
 }

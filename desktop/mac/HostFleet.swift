@@ -237,3 +237,145 @@ extension Reading {
         .contentShape(Rectangle())
     }
 }
+
+/// Compact glass capsule host-picker trigger + searchable vertical popover (scales to many hosts).
+@MainActor struct HostSwitcherPicker: View {
+    @ObservedObject var store: Dashboard
+    @State private var open = false
+    @State private var query = ""
+    @Environment(\.monitorTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let rows = store.hostRows
+        if rows.count > 1, let active = rows.first(where: \.selected) ?? rows.first {
+            let dark = scheme == .dark
+            Button {
+                query = ""
+                open.toggle()
+            } label: {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(active.statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(active.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 160, alignment: .leading)
+                    Text("\(rows.count)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(dark ? 0.22 : 0.16), in: Capsule())
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(Color.secondary.opacity(dark ? 0.16 : 0.11), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(dark ? 0.26 : 0.18), lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.connecting)
+            .help("Switch host (\(rows.count) saved)")
+            .accessibilityLabel("Switch host, \(active.name), \(rows.count) saved")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                popoverContent(rows: rows)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func popoverContent(rows: [HostRow]) -> some View {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = needle.isEmpty ? rows : rows.filter {
+            $0.name.lowercased().contains(needle) || $0.address.lowercased().contains(needle)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search hosts…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            Divider()
+            if filtered.isEmpty {
+                Text("No hosts match this filter.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 16)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(filtered) { host in
+                            Button {
+                                open = false
+                                Task { await store.selectHost(host.id) }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Circle()
+                                        .fill(host.statusColor)
+                                        .frame(width: 7, height: 7)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(host.name)
+                                            .font(.callout.weight(host.selected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                        Text(host.address)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if let detail = summary(for: host) {
+                                        Text(detail)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                    }
+                                    if host.selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color.moss)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(host.selected ? Color.secondary.opacity(0.14) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 9))
+                                .contentShape(RoundedRectangle(cornerRadius: 9))
+                            }
+                            .buttonStyle(.plain)
+                            .help(host.error.isEmpty ? "\(host.address) · \(host.statusLabel)" : host.error)
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+        }
+        .padding(12)
+        .frame(width: 330)
+    }
+
+    private func summary(for host: HostRow) -> String? {
+        guard let reading = host.reading else { return host.statusLabel }
+        if !reading.gpus.isEmpty {
+            let hottest = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
+            let count = reading.gpus.count
+            let gpus = "\(count) GPU\(count == 1 ? "" : "s")"
+            return hottest.map { "\(gpus) · \(Int($0.rounded()))°C" } ?? gpus
+        }
+        return reading.cpu.map { "CPU \(Int($0.rounded()))%" }
+    }
+}

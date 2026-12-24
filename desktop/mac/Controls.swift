@@ -206,22 +206,8 @@ func fanGPUIndex(_ fan: FanControl) -> Int? {
                 }
             }
             Spacer(minLength: 12)
-            if store.savedHosts.count > 1 {
-                Menu("Switch host") {
-                    ForEach(store.savedHosts) { host in
-                        Button {
-                            Task { await store.selectHost(host.id) }
-                        } label: {
-                            if host.id == store.selectedHost {
-                                Label(host.label, systemImage: "checkmark")
-                            } else {
-                                Text(host.label)
-                            }
-                        }
-                    }
-                }
-                .disabled(store.connecting)
-            }
+            HostSwitcherPicker(store: store)
+
             if store.vitalsSource != nil {
                 let status = controlsStatus(store)
                 ControlsStatusChip(label: status.label, color: status.color)

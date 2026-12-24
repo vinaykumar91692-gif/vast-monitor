@@ -2,6 +2,11 @@
 
 All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
 
+## [0.2.36] - 2026-12-24
+
+### Fixed
+- **Vitals** and **Controls** now use a compact glass host-picker pill with a searchable vertical popover across macOS, Windows native and Linux web (showing status dots, IP addresses, and GPU/CPU summaries per host) so switching scales cleanly to many machines in both live and `--demo` / sample modes.
+
 ## [0.2.35] - 2026-12-24
 
 ### Added

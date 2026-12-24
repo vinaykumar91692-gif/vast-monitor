@@ -169,22 +169,8 @@ private func gpuValue(_ value: String, minWidth: CGFloat) -> some View {
                 }
             }
             Spacer(minLength: 12)
-            if store.savedHosts.count > 1 {
-                Menu("Switch host") {
-                    ForEach(store.savedHosts) { host in
-                        Button {
-                            Task { await store.selectHost(host.id) }
-                        } label: {
-                            if host.id == store.selectedHost {
-                                Label(host.label, systemImage: "checkmark")
-                            } else {
-                                Text(host.label)
-                            }
-                        }
-                    }
-                }
-                .disabled(store.connecting)
-            }
+            HostSwitcherPicker(store: store)
+
             if store.vitalsSource != nil || !store.archivedReadings.isEmpty {
                 Picker("Time range", selection: $range) {
                     ForEach(VitalsRange.allCases) { option in
