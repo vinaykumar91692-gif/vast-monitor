@@ -29,9 +29,9 @@
 Linux desktop app in one go — installs to `~/.local/share/vast-monitor` and adds **Vast Monitor** to the app menu:
 
 ```sh
-mkdir -p /tmp/vast-monitor
-curl -fsSL https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz | tar -xz -C /tmp/vast-monitor
-/tmp/vast-monitor/install.sh
+dir=$(mktemp -d)
+curl -fsSL https://github.com/vinaykumar91692-gif/vast-monitor/releases/latest/download/Vast-Monitor-Linux-x64.tar.gz | tar -xz -C "$dir"
+"$dir/install.sh"
 ```
 
 ### Telemetry agent — on each Linux host you want to monitor

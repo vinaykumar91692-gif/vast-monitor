@@ -114,7 +114,7 @@ enum WidgetRefresh {
             let temperature = reading.gpus.keys.compactMap { reading.gpuTemperature($0) }.max()
             let powers = reading.gpus.values.compactMap { number($0["p"]) }
             let network = [reading.network(0), reading.network(1)].compactMap { $0 }
-            let gpus = reading.gpus.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { id in
+            let gpus = reading.gpus.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(16).map { id in
                 let card = reading.gpus[id] ?? [:]
                 return WidgetGPU(id: id, u: number(card["u"]), temp: reading.gpuTemperature(id),
                                  p: number(card["p"]), mu: number(card["mu"]), mt: number(card["mt"]))

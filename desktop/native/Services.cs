@@ -148,10 +148,12 @@ public sealed class VastApi
         var url = baseUrl + version + "/" + path + "/";
         if (query is { Count: > 0 })
             url += "?" + string.Join("&", query.Select(kv => Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(kv.Value)));
-        using var resp = await http.GetAsync(url);
+        using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         if ((int)resp.StatusCode is >= 300 and < 400)
             throw new Exception($"Vast.ai returned an unexpected redirect (HTTP {(int)resp.StatusCode}).");
-        var body = await resp.Content.ReadAsStringAsync();
+        string body;
+        try { body = await HttpBody.ReadTextAsync(resp.Content); }
+        catch (InvalidDataException) { throw new Exception("Vast.ai returned an oversized response."); }
         if (!resp.IsSuccessStatusCode)
             throw new Exception(resp.StatusCode == System.Net.HttpStatusCode.Unauthorized ? "Vast.ai rejected the API key." : $"Vast.ai returned HTTP {(int)resp.StatusCode}.");
         return string.IsNullOrWhiteSpace(body) ? null : JsonNode.Parse(body);

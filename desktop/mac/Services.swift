@@ -29,6 +29,30 @@ private func parseJSON<T>(_ data: Data, as type: T.Type) throws -> T {
         else { throw Problem("Unexpected response format.") }
     return result
 }
+/// Reads a response body while enforcing `limit` bytes. `URLSession.data(for:)` buffers the whole
+/// body first, so the 12 MB check in parseJSON would run only after the memory was already used.
+func boundedResponseData(_ session: URLSession, _ request: URLRequest, limit: Int,
+                         delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, URLResponse) {
+    // `bytes(for:)` does not send the server-trust challenge to the session delegate on macOS,
+    // so a pinned-certificate or redirect-filtering session passes its delegate per task.
+    let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+    if response.expectedContentLength > Int64(limit) { throw Problem("The response was too large.") }
+    var data = Data()
+    if response.expectedContentLength > 0 { data.reserveCapacity(Int(min(response.expectedContentLength, Int64(limit)))) }
+    var chunk: [UInt8] = []
+    chunk.reserveCapacity(65_536)
+    for try await byte in bytes {
+        chunk.append(byte)
+        if chunk.count == 65_536 {
+            data.append(contentsOf: chunk)
+            chunk.removeAll(keepingCapacity: true)
+            if data.count > limit { throw Problem("The response was too large.") }
+        }
+    }
+    data.append(contentsOf: chunk)
+    if data.count > limit { throw Problem("The response was too large.") }
+    return (data, response)
+}
 func jsonString(_ value: Row) throws -> String {
     String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
 }
@@ -96,7 +120,7 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await Self.session.data(for: request)
+        let (data, response) = try await boundedResponseData(Self.session, request, limit: 12_000_000, delegate: Self.shared)
         try Self.check(response)
         return data
     }

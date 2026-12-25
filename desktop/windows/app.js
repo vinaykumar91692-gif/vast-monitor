@@ -340,7 +340,7 @@ function filteredMachines() {
 function machineCard(m) {
  const hw = m.hw || {}, li = m.listing || {}, st = state(m);
  const num = (v, d = 1, u = '') => v == null ? '—' : Number(v).toFixed(d) + u;
- const spec = (title, items) => `<div class="spec"><h4>${title}</h4>${items.map(([k, v]) => `<div class="sr"><span>${k}</span><b title="${String(v == null || v === '' ? '—' : v).replace(/"/g, '&quot;')}">${v == null || v === '' ? '—' : v}</b></div>`).join('')}</div>`;
+ const spec = (title, items) => `<div class="spec"><h4>${esc(title)}</h4>${items.map(([k, v]) => { const t = v == null || v === '' ? '—' : String(v); return `<div class="sr"><span>${esc(k)}</span><b title="${esc(t)}">${esc(t)}</b></div>`; }).join('')}</div>`;
  const pcie = [hw.pciGen != null ? 'PCIe ' + num(hw.pciGen, 0) : '', hw.lanes != null ? '×' + hw.lanes : ''].filter(Boolean).join(' ') || '—';
  const vol = li.volumeSize === 0 ? 'Off' : (li.volumeSize != null ? num(li.volumeSize, 0) + ' GB' : '—');
  const gpuSpecs = [['CUDA max', num(hw.cuda, 1)], ['Compute', num(hw.flops, 2, ' TFLOPS')], ['VRAM / GPU', num(hw.vram, 1, ' GB')], ['Memory BW', num(hw.vramBandwidth, 1, ' GB/s')], ['Driver', m.driver || '—']];

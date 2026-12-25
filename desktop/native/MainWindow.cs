@@ -479,7 +479,9 @@ public sealed partial class MainWindow : Window
         try
         {
             using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            var txt = await http.GetStringAsync("https://open.er-api.com/v6/latest/USD");
+            using var resp = await http.GetAsync("https://open.er-api.com/v6/latest/USD", System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+            resp.EnsureSuccessStatusCode();
+            var txt = await HttpBody.ReadTextAsync(resp.Content, 64 * 1024);
             var node = System.Text.Json.Nodes.JsonNode.Parse(txt);
             var rate = Json.Num(Json.Field(Json.Field(node, "rates"), "INR"));
             var date = Json.Text(Json.Field(node, "time_last_update_utc"));

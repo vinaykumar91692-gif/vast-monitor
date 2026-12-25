@@ -59,6 +59,13 @@ public sealed class UpdateChecker
         => OperatingSystem.IsWindows() ? "Vast-Monitor-Setup-Windows-x64.exe"
          : OperatingSystem.IsMacOS() ? "Vast-Monitor-macOS.dmg" : "Vast-Monitor-Linux-x64.tar.gz";
 
+    static async Task<byte[]> ReadUpdateBytesAsync(HttpClient client, string url, int limit)
+    {
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        return await HttpBody.ReadBytesAsync(response.Content, limit);
+    }
+
     internal sealed record ManifestAsset(string Sha256, long Size);
 
     internal static ManifestAsset VerifyManifest(byte[] manifest, byte[] signature, byte[] publicKey, string version, string assetName)
@@ -94,7 +101,9 @@ public sealed class UpdateChecker
         Message = "Checking…";
         try
         {
-            var body = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            using var releaseResponse = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest", HttpCompletionOption.ResponseHeadersRead);
+            releaseResponse.EnsureSuccessStatusCode();
+            var body = await HttpBody.ReadTextAsync(releaseResponse.Content, 1024 * 1024);
             var release = JsonNode.Parse(body) as JsonObject;
             var tag = (release?["tag_name"]?.GetValue<string>() ?? "").Trim().TrimStart('v', 'V');
             if (tag.Length == 0) throw new Exception("No release found.");
@@ -140,17 +149,27 @@ public sealed class UpdateChecker
         {
             Directory.CreateDirectory(work);
             Message = "Authenticating release…";
-            var manifest = await http.GetByteArrayAsync(update.ManifestUrl);
-            var signature = await http.GetByteArrayAsync(update.SignatureUrl);
+            var manifest = await ReadUpdateBytesAsync(http, update.ManifestUrl, 1024 * 1024);
+            var signature = await ReadUpdateBytesAsync(http, update.SignatureUrl, 1024 * 1024);
             var expected = VerifyManifest(manifest, signature, Convert.FromBase64String(ReleasePublicKey), update.Version, AssetName());
             Message = $"Downloading Vast Monitor {update.Version}…";
             var file = Path.Combine(work, AssetName());
             using (var response = await download.GetAsync(update.Url, HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is long declared && declared > expected.Size)
+                    throw new InvalidDataException("Release asset size mismatch.");
                 await using var output = File.Create(file);
                 await using var input = await response.Content.ReadAsStreamAsync();
-                await input.CopyToAsync(output);
+                var chunk = new byte[64 * 1024];
+                long total = 0;
+                int read;
+                while ((read = await input.ReadAsync(chunk)) > 0)
+                {
+                    total += read;
+                    if (total > expected.Size) throw new InvalidDataException("Release asset size mismatch.");
+                    await output.WriteAsync(chunk.AsMemory(0, read));
+                }
             }
             Message = "Verifying download…";
             await VerifyFileAsync(file, expected);
