@@ -185,6 +185,7 @@ enum Page: String, CaseIterable, Identifiable {
             vastNeedsApproval = false
             guard let key else {
                 savedVast = false
+                WidgetPublishing.source(key: nil, hosts: hostProfiles, currency: moneyUnit, rate: rate)
                 WidgetPublishing.clear(.fleet)
                 WidgetPublishing.clear(.earnings)
                 WidgetPublishing.clear(.overview)

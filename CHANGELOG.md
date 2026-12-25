@@ -2,6 +2,18 @@
 
 All notable changes to Vast Monitor are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows a small incremental `0.x.y` versioning scheme starting from `v0.1.0`.
 
+## [0.2.38] - 2026-12-25
+
+### Security
+- All apps now read responses from Vast.ai, the host agent, the update service and the exchange-rate service with a byte limit instead of buffering the whole body first, and the Windows native host view caps the GPU, sensor, container and history rows it accepts.
+- The macOS update download is written to disk only up to the signed archive size, and the Windows updater caps the manifest, signature and installer downloads the same way.
+- The Linux client escapes machine spec values and agent-supplied power-control fields before rendering, and validates agent control responses.
+- The macOS widgets redact their full content on the lock screen, render at most 16 GPU rows, and a removed Vast.ai key is cleared from the widget credentials file.
+- The README Linux desktop install one-liner extracts into a private temporary directory, and the Windows release build pins Inno Setup 6.7.1.
+
+### Fixed
+- The macOS daily earnings chart no longer crashes on subnormal income values.
+
 ## [0.2.37] - 2026-12-24
 
 ### Fixed

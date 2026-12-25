@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import re
 import ssl
 import time
@@ -138,9 +139,23 @@ def history(target, fingerprint, token):
     return dict(current, history=[points[timestamp] for timestamp in sorted(points)])
 
 
+def _finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def control_state(data, key):
-    if not isinstance(data.get(key), list):
+    items = data.get(key)
+    if not isinstance(items, list) or len(items) > 64:
         raise host_data.HubError("The host returned an unexpected control response.")
+    for item in items:
+        if not isinstance(item, dict):
+            raise host_data.HubError("The host returned an unexpected control response.")
+        if key == "gpus":
+            if (type(item.get("index")) is not int
+                    or not all(_finite_number(item.get(k)) for k in ("limit", "default", "min", "max"))):
+                raise host_data.HubError("The host returned an unexpected control response.")
+        elif not isinstance(item.get("id"), str) or not item["id"]:
+            raise host_data.HubError("The host returned an unexpected control response.")
     return data
 
 

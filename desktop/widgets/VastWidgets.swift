@@ -71,7 +71,6 @@ struct MonitorWidgetView: View {
             Spacer(minLength: 2)
             if let data = entry.data {
                 metrics(data)
-                    .privacySensitive()
                 Spacer(minLength: 0)
                 Text(widgetUpdateLabel(updated: data.updated, reference: entry.date, stale: entry.isStale))
                     .font(.caption2)
@@ -84,6 +83,7 @@ struct MonitorWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .privacySensitive()
         .widgetURL(widget.url)
         .containerBackground(for: .widget) {
             Color(white: 0.075)

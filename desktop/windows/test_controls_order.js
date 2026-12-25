@@ -8,7 +8,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, 'vitals.js'), 'utf8');
 // Use the real Controls functions without booting the account and chart UI.
 const controls = source.slice(source.indexOf('let ctrlPower ='), source.indexOf('\nfunction stopFeed')) + '\n'
-    + source.slice(source.indexOf('function ctrlReset'), source.indexOf('\nfunction ctrlPowerCard'));
+    + source.slice(source.indexOf('function ctrlReset'), source.indexOf('\nfunction ctrlFanRpmHtml'));
 
 function fixture() {
     const pending = [];
@@ -88,6 +88,15 @@ test('a rejected power write keeps the draft available to retry', async () => {
     assert.equal(run('ctrlPower.gpus[1].limit'), 285);
     assert.equal(run('ctrlPowerDraft[1]'), 310);
     assert.equal(run('ctrlError'), 'GPU 1 still reports 285 W.');
+});
+
+test('hostile agent fields are escaped in the power card', () => {
+    const {run} = fixture();
+    run('ctrlPower = {control: true, gpus: [{index: \'0"><img src=x onerror=alert(1)>\', name: "<b>x</b>", limit: 300, default: 300, min: 100, max: 400}]};');
+    const html = run('ctrlPowerCard()');
+    assert.ok(!html.includes('<img'), 'index markup must not reach the card');
+    assert.ok(!html.includes('<b>x</b>'), 'name markup must not reach the card');
+    assert.ok(html.includes('&lt;img'), 'index should be escaped');
 });
 
 test('a reply from a previous host cannot reset the new host controls', async () => {

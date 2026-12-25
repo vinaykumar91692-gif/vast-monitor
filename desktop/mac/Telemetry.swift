@@ -22,9 +22,13 @@ struct IncomeComponent: Identifiable {
         let high = max(0, values.max() ?? 0)
         let range = high - low
         guard range > 0, range.isFinite else { return 0...1 }
-        let power = pow(10, floor(log10(range / 4)))
+        let exponent = floor(log10(range / 4))
+        let power = exponent.isFinite ? pow(10, exponent) : 0
         let unit = ([1.0, 2, 2.5, 5, 10].first { $0 * power >= range / 4 } ?? 10) * power
-        return (floor(low / unit) * unit)...(ceil(high / unit) * unit)
+        guard unit.isFinite, unit > 0 else { return 0...1 }
+        let lower = floor(low / unit) * unit, upper = ceil(high / unit) * unit
+        guard lower.isFinite, upper.isFinite, lower <= upper else { return 0...1 }
+        return lower...upper
     }
     private var axisDays: [Double] {
         stride(from: s.first, through: s.last, by: step).map { Double($0) }

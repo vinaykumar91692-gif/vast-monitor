@@ -162,10 +162,12 @@ public sealed class HostClient
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         }
         if (body != null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        using var resp = await http.SendAsync(req);
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized) throw new HostException("The agent rejected the saved credentials. Check the password.");
         if (resp.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable) throw new HostException("The agent is waiting for its first reading. Try again shortly.");
-        var text = await resp.Content.ReadAsStringAsync();
+        string text;
+        try { text = await HttpBody.ReadTextAsync(resp.Content); }
+        catch (InvalidDataException) { throw new HostException("The host returned an oversized response."); }
         if (!resp.IsSuccessStatusCode)
         {
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound && path is "power" or "fans")
@@ -289,9 +291,9 @@ public sealed class HostClient
         var list = new List<Reading>();
         var data = await AgentGetAsync("history");
         if (Json.Field(data, "samples") is JsonArray samples)
-            foreach (var s in samples)
+            for (var i = 0; i < samples.Count && i < 61; i++)
             {
-                var r = ParseReading(s, string.IsNullOrEmpty(Info.Name) ? "Linux host" : Info.Name);
+                var r = ParseReading(samples[i], string.IsNullOrEmpty(Info.Name) ? "Linux host" : Info.Name);
                 if (r != null) list.Add(r);
             }
         return list;
@@ -343,10 +345,16 @@ public sealed class HostClient
         var temps = Json.Field(stats, "t") as JsonObject;
         if (temps != null)
             foreach (var kv in temps)
+            {
+                if (r.Temps.Count >= 256) break;
                 if (Json.Num(kv.Value) is { } tv && !double.IsNaN(tv)) r.Temps[kv.Key] = tv;
+            }
         if (Json.Field(stats, "f") is JsonObject fans)
             foreach (var kv in fans)
+            {
+                if (r.Fans.Count >= 256) break;
                 if (Json.Num(kv.Value) is { } fv && !double.IsNaN(fv)) r.Fans[kv.Key] = fv;
+            }
         if (Json.Field(stats, "g") is JsonObject gpus)
         {
             var nameCounts = new Dictionary<string, int>();
@@ -354,6 +362,7 @@ public sealed class HostClient
                 if (kv.Value is JsonObject item) { var n = Json.Text(Json.Field(item, "n")); nameCounts[n] = nameCounts.GetValueOrDefault(n) + 1; }
             foreach (var kv in gpus.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
+                if (r.Gpus.Count >= 64) break;
                 if (kv.Value is not JsonObject g) continue;
                 var gpu = new GpuReading
                 {
@@ -382,6 +391,7 @@ public sealed class HostClient
         {
             foreach (var c in cs.OfType<JsonObject>())
             {
+                if (r.Containers.Count >= 256) break;
                 var info = new ContainerInfo
                 {
                     Name = Json.Text(Json.Field(c, "n")), Cpu = Json.Num(Json.Field(c, "c")),

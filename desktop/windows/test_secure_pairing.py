@@ -131,3 +131,21 @@ class SecurePairingTests(unittest.TestCase):
                 self.assertEqual(app.vault.read('vitals')['hosts']['old'], record)
                 self.assertTrue(server.requests)
                 self.assertTrue(all(r[2] == 'Bearer ' + TOKEN for r in server.requests))
+
+
+class ControlStateTests(unittest.TestCase):
+    def test_rejects_malformed_agent_control_payloads(self):
+        self.assertEqual(direct_agent.control_state({'gpus': []}, 'gpus'), {'gpus': []})
+        for bad in [
+            {'gpus': 'nope'},
+            {'gpus': [{'index': '0', 'limit': 300, 'default': 300, 'min': 100, 'max': 400}]},
+            {'gpus': [{'index': 0, 'limit': '300', 'default': 300, 'min': 100, 'max': 400}]},
+            {'gpus': [{'index': 0, 'limit': 300, 'default': 300, 'min': 100, 'max': float('nan')}]},
+        ]:
+            with self.assertRaises(host_data.HubError):
+                direct_agent.control_state(bad, 'gpus')
+        for bad in [{'fans': [{}]}, {'fans': [{'id': ''}]}, {'fans': [{'id': 5}]}]:
+            with self.assertRaises(host_data.HubError):
+                direct_agent.control_state(bad, 'fans')
+        ok = {'fans': [{'id': 'gpu0/fan0', 'mode': 'auto'}]}
+        self.assertEqual(direct_agent.control_state(ok, 'fans'), ok)

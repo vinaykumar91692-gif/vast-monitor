@@ -55,4 +55,20 @@ try
     await RejectAsync("wrong hash", () => UpdateChecker.VerifyFileAsync(file, entry));
 }
 finally { File.Delete(file); }
+using (var small = new StringContent("{\"ok\":true}"))
+{
+    if (await HttpBody.ReadTextAsync(small, 64) != "{\"ok\":true}") throw new Exception("bounded read changed the body");
+}
+await RejectAsync("oversized response body", async () =>
+{
+    using var content = new StringContent(new string('x', 200));
+    _ = await HttpBody.ReadTextAsync(content, 64);
+});
+await RejectAsync("oversized response body without Content-Length", async () =>
+{
+    using var content = new StringContent(new string('x', 200));
+    content.Headers.ContentLength = null;
+    _ = await HttpBody.ReadTextAsync(content, 64);
+});
+Console.WriteLine("PASS bounded response body");
 Console.WriteLine("All update verification tests passed");

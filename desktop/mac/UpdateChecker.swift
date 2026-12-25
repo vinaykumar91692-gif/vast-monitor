@@ -81,7 +81,8 @@ final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
     static let shared = UpdateChecker()
     static let autoKey = "updates.auto"
     static let repo = "vinaykumar91692-gif/vast-monitor"
-    private static let releaseSession = URLSession(configuration: .ephemeral, delegate: ReleaseDownloadPolicy(), delegateQueue: nil)
+    private static let releasePolicy = ReleaseDownloadPolicy()
+    private static let releaseSession = URLSession(configuration: .ephemeral, delegate: releasePolicy, delegateQueue: nil)
 
     @Published private(set) var checking = false
     @Published private(set) var installing = false
@@ -117,7 +118,7 @@ final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 12
-            let (data, response) = try await Self.releaseSession.data(for: request)
+            let (data, response) = try await boundedResponseData(Self.releaseSession, request, limit: 1024 * 1024, delegate: Self.releasePolicy)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
             struct Release: Decodable {
                 struct Asset: Decodable { let name: String; let browser_download_url: URL; let digest: String? }
@@ -160,9 +161,12 @@ final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
                 var req = URLRequest(url: base.appendingPathComponent(name))
                 req.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
                 req.timeoutInterval = 30
-                let (data, response) = try await Self.releaseSession.data(for: req)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      data.count <= 1024 * 1024 else { throw UpdateInstallError("Couldn’t download the signed update manifest.") }
+                let (data, response): (Data, URLResponse)
+                do { (data, response) = try await boundedResponseData(Self.releaseSession, req, limit: 1024 * 1024, delegate: Self.releasePolicy) }
+                catch { throw UpdateInstallError("Couldn’t download the signed update manifest.") }
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                    throw UpdateInstallError("Couldn’t download the signed update manifest.")
+                }
                 return data
             }
             message = "Verifying update signature…"
@@ -173,10 +177,6 @@ final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
             var request = URLRequest(url: archive)
             request.setValue("VastMonitor/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 180
-            let (temp, response) = try await Self.releaseSession.download(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw UpdateInstallError("The download failed. Check your connection and try again.")
-            }
             let fm = FileManager.default
             let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let updates = support.appendingPathComponent("Vast Monitor", isDirectory: true).appendingPathComponent("Updates", isDirectory: true)
@@ -184,7 +184,40 @@ final class ReleaseDownloadPolicy: NSObject, URLSessionTaskDelegate {
             let work = updates.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
             let zipURL = work.appendingPathComponent("update.zip")
-            try fm.moveItem(at: temp, to: zipURL)
+            let (bytes, response) = try await Self.releaseSession.bytes(for: request, delegate: Self.releasePolicy)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                throw UpdateInstallError("The download failed. Check your connection and try again.")
+            }
+            guard response.expectedContentLength <= signedAsset.size else {
+                throw UpdateInstallError("The downloaded update didn’t pass its integrity check.")
+            }
+            guard fm.createFile(atPath: zipURL.path, contents: nil),
+                  let handle = try? FileHandle(forWritingTo: zipURL) else {
+                throw UpdateInstallError("Couldn’t save the update.")
+            }
+            do {
+                var received: Int64 = 0
+                var chunk: [UInt8] = []
+                chunk.reserveCapacity(65_536)
+                for try await byte in bytes {
+                    chunk.append(byte)
+                    if chunk.count == 65_536 {
+                        received += Int64(chunk.count)
+                        guard received <= signedAsset.size else { throw UpdateInstallError("The downloaded update didn’t pass its integrity check.") }
+                        try handle.write(contentsOf: Data(chunk))
+                        chunk.removeAll(keepingCapacity: true)
+                    }
+                }
+                if !chunk.isEmpty {
+                    received += Int64(chunk.count)
+                    guard received <= signedAsset.size else { throw UpdateInstallError("The downloaded update didn’t pass its integrity check.") }
+                    try handle.write(contentsOf: Data(chunk))
+                }
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
 
             message = "Verifying download…"
             try signedAsset.verify(file: zipURL)

@@ -58,9 +58,10 @@ struct AgentIdentity: Sendable {
     func authenticate(password: String) async throws -> String {
         let normalized = password.precomposedStringWithCanonicalMapping
         guard (1...1024).contains(normalized.utf8.count) else { throw Problem("Enter the agent password.") }
-        let session = makeAgentSession(AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint))
+        let trust = AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint)
+        let session = makeAgentSession(trust)
         defer { session.invalidateAndCancel() }
-        let response = try await agentRequest("auth", endpoint: endpoint, session: session,
+        let response = try await agentRequest("auth", endpoint: endpoint, session: session, trust: trust,
                                               method: "POST", body: ["password": normalized])
         let salt = text(response["salt"])
         guard Self.isHexDigest(salt) else { throw Problem("Invalid authentication parameters.") }
@@ -160,6 +161,16 @@ private final class AgentTrust: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        evaluate(challenge, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        evaluate(challenge, completionHandler: completionHandler)
+    }
+
+    private func evaluate(_ challenge: URLAuthenticationChallenge,
+                          completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         guard space.host == host, space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = space.serverTrust, let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
@@ -201,8 +212,8 @@ struct AgentNotReady: LocalizedError {
     var errorDescription: String? { "The agent is waiting for its first reading. Try again in a few seconds." }
 }
 
-private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, token: String? = nil,
-                          method: String = "GET", body: Row? = nil) async throws -> Row {
+private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLSession, trust: AgentTrust,
+                          token: String? = nil, method: String = "GET", body: Row? = nil) async throws -> Row {
     let url = URL(string: "https://\(endpoint.address)/v1/\(path)")!
     var request = URLRequest(url: url)
     request.httpMethod = method
@@ -214,7 +225,7 @@ private func agentRequest(_ path: String, endpoint: AgentEndpoint, session: URLS
     }
     let (data, response): (Data, URLResponse)
     do {
-        (data, response) = try await session.data(for: request)
+        (data, response) = try await boundedResponseData(session, request, limit: 12_000_000, delegate: trust)
     } catch let error as URLError where [.cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,
                                            .serverCertificateHasUnknownRoot, .secureConnectionFailed].contains(error.code) {
         try Task.checkCancellation()
@@ -247,6 +258,7 @@ final class DirectAgent: @unchecked Sendable {
     var port: Int { endpoint.port }
     private let token: String
     private let session: URLSession
+    private let trust: AgentTrust
 
     init(endpoint: AgentEndpoint, fingerprint: String, token: String) throws {
         guard AgentIdentity.isHexDigest(fingerprint), AgentIdentity.isHexDigest(token) else {
@@ -254,17 +266,19 @@ final class DirectAgent: @unchecked Sendable {
         }
         self.endpoint = endpoint
         self.token = token
-        session = makeAgentSession(AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint))
+        let trust = AgentTrust(host: endpoint.ip, expectedFingerprint: fingerprint)
+        self.trust = trust
+        session = makeAgentSession(trust)
     }
 
     deinit { session.invalidateAndCancel() }
 
     private func request(_ path: String) async throws -> Row {
-        try await agentRequest(path, endpoint: endpoint, session: session, token: token)
+        try await agentRequest(path, endpoint: endpoint, session: session, trust: trust, token: token)
     }
 
     private func post(_ path: String, body: Row) async throws -> Row {
-        try await agentRequest(path, endpoint: endpoint, session: session, token: token, method: "POST", body: body)
+        try await agentRequest(path, endpoint: endpoint, session: session, trust: trust, token: token, method: "POST", body: body)
     }
 
     func power() async throws -> PowerState {
